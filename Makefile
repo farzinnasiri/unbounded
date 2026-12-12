@@ -1,0 +1,80 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+PORT ?= 8081
+
+.PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
+	check test typecheck doctor bench qa build-web deploy \
+	build-ios-dev build-ios-internal build-ios-sim build-android-dev build-android-internal \
+	builds credentials
+
+help: ## List commands
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "make %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+install: ## Install the pinned dependencies
+	pnpm install --frozen-lockfile
+
+dev: ## Start the dev client and web through Portless, with LAN Metro
+	pnpm run dev
+
+dev-portless expo-dev dev-client: dev
+
+start: ## Start Metro for the installed dev client without Portless
+	pnpm run start --port $(PORT)
+
+expo: start
+
+web: ## Open the browser build on PORT (default 8081)
+	pnpm run web --port $(PORT)
+
+ios: ## Open the installed dev client in iOS Simulator
+	pnpm run start --ios --port $(PORT)
+
+android: ## Open the installed dev client on Android
+	pnpm run start --android --port $(PORT)
+
+check: ## Run type checks and unit tests
+	pnpm run check
+
+typecheck: ## Check TypeScript
+	pnpm run typecheck
+
+test: ## Run unit tests
+	pnpm run test
+
+doctor: ## Check Expo SDK and dependencies
+	pnpm run doctor
+
+qa: ## Run browser checks
+	pnpm run qa
+
+bench: ## Run performance measurements
+	pnpm run bench
+
+build-web: ## Export the browser build into dist/
+	pnpm run build
+
+deploy: ## Deploy the browser build to Cloudflare
+	pnpm run deploy
+
+# The public runner never receives a signing key, profile or install URL.
+# BUILD=<GitHub run ID> resumes the local steps of a completed build.
+build-ios-dev: ## Build Unbounded Dev and show its private install QR
+	python3 scripts/ios-build.py development-device
+
+build-ios-internal: ## Build the offline iPhone app and show its private install QR
+	python3 scripts/ios-build.py internal
+
+build-ios-sim: ## Build an unsigned arm64 Simulator app on GitHub
+	rnd build --platform ios --profile development
+
+build-android-dev: ## Build the Android dev client APK on GitHub
+	rnd build --platform android --profile development-device
+
+build-android-internal: ## Build the Android offline test APK on GitHub
+	rnd build --platform android --profile internal
+
+builds: ## List recent cloud builds and their GitHub run IDs
+	gh run list --workflow eas-build.yml
+
+credentials: ## Check local iPhone signing and install access without publishing
+	python3 scripts/ios-build.py --check

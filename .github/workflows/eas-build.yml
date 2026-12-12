@@ -1,0 +1,128 @@
+# rnd 0.3.0 sends five inputs and finds its own run by the marker in run-name.
+# Runner, checkout and commands are fixed here. No keys or device profiles in CI.
+name: EAS Build
+run-name: >-
+  ${{ inputs.platform }} ${{ inputs.profile }} build
+  [eas:dispatch_id=${{ inputs.dispatch_id }};platform=${{ inputs.platform }};profile=${{ inputs.profile }};distribution=internal;simulator=${{ inputs.platform == 'ios' && inputs.profile == 'development' }}]
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [ios, android]
+        required: true
+      profile:
+        type: choice
+        options: [development-device, internal, development]
+        required: true
+      dispatch_id:
+        description: Optional rnd correlation ID
+        type: string
+      runner:
+        description: Ignored for compatibility with rnd
+        type: string
+      config_json:
+        description: Ignored in favor of the committed eas.json
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'farzinnasiri/unbounded' && !github.event.repository.private &&
+      github.ref == 'refs/heads/main'
+    runs-on: ${{ inputs.platform == 'ios' && 'xcode-27' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    env:
+      PLATFORM: ${{ inputs.platform }}
+      PROFILE: ${{ inputs.profile }}
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: inputs.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Read profile and install pinned packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'JS' >> "$GITHUB_ENV"
+          const profile = require('./eas.json').build[process.env.PROFILE]
+          if (profile?.distribution !== 'internal') throw Error('Expected an internal profile')
+          console.log('APP_VARIANT=' + profile.env.APP_VARIANT)
+          console.log('CONFIGURATION=' + profile.ios.buildConfiguration)
+          JS
+          npm install -g "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile
+      - name: Generate the native project
+        run: pnpm exec expo prebuild --platform "$PLATFORM" --no-install
+      - name: Install pods
+        if: inputs.platform == 'ios'
+        working-directory: ios
+        env:
+          RCT_USE_PREBUILT_RNCORE: '1'
+          RCT_USE_RN_DEP: '1'
+        run: pod install
+      - name: Build unsigned iOS app
+        if: inputs.platform == 'ios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspaces=(ios/*.xcworkspace)
+          [[ ${#workspaces[@]} == 1 && -d "${workspaces[0]}" ]]
+          scheme=$(basename "${workspaces[0]}" .xcworkspace)
+          sdk=iphoneos
+          destination="generic/platform=iOS"
+          if [[ "$PROFILE" == development ]]; then
+            sdk=iphonesimulator
+            destination="generic/platform=iOS Simulator"
+          fi
+          xcodebuild -version
+          xcodebuild build -quiet -jobs 3 \
+            -workspace "${workspaces[0]}" -scheme "$scheme" \
+            -configuration "$CONFIGURATION" -sdk "$sdk" -destination "$destination" \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO ENABLE_DEBUG_DYLIB=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO SKIP_BUNDLING_METRO_IP=1 \
+            > "$RUNNER_TEMP/xcode.log" 2>&1 || {
+              grep -E 'error:|fatal:|Undefined symbols|Command .* failed' "$RUNNER_TEMP/xcode.log" | tail -25
+              exit 1
+            }
+          apps=("$RUNNER_TEMP/derived/Build/Products/$CONFIGURATION-$sdk/"*.app)
+          [[ ${#apps[@]} == 1 && -f "${apps[0]}/Info.plist" ]]
+          app=${apps[0]}
+          test ! -f "$app/embedded.mobileprovision"
+          if [[ "$PROFILE" == internal ]]; then test -s "$app/main.jsbundle"; fi
+          mkdir -p build
+          COPYFILE_DISABLE=1 tar -czf build/unsigned.app.tar.gz -C "$(dirname "$app")" "$(basename "$app")"
+      - name: Build Android test APK
+        if: inputs.platform == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew ":app:assemble$CONFIGURATION" --no-daemon --max-workers=2
+          mkdir -p ../build
+          cp app/build/outputs/apk/*/*.apk ../build/
+      - name: Upload only the unsigned iOS app or Android test APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-archive
+          path: |
+            build/unsigned.app.tar.gz
+            build/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

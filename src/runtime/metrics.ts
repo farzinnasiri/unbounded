@@ -1,0 +1,54 @@
+import { clamp } from '../core/math'
+export type Timing={ hz:number; ticks:number; interval:number; simulation:number; render:number; gpu:number|null; calls:number; triangles:number; chunks:number; bytes:number; width:number; height:number; dropped:number }
+export const blankTiming:Timing={hz:0,ticks:0,interval:0,simulation:0,render:0,gpu:null,calls:0,triangles:0,chunks:0,bytes:0,width:0,height:0,dropped:0}
+
+export class Metrics {
+  readonly live={...blankTiming}
+  private readonly samples=new Float32Array(1800*4)
+  private cursor=0
+  private count=0
+  private elapsed=0
+  private frames=0
+  private steps=0
+  private slow=0
+  private quick=0
+  scale=1
+  reset(){
+    this.cursor=this.count=this.elapsed=this.frames=this.steps=this.slow=this.quick=0
+    Object.assign(this.live,blankTiming)
+    this.scale=1
+  }
+  append(delta:number,steps:number,sim:number,render:number,adaptive:boolean){
+    const {live:l}=this
+    l.interval=delta;l.simulation=sim;l.render=render
+    const j=this.cursor*4
+    this.samples[j]=delta;this.samples[j+1]=sim;this.samples[j+2]=render;this.samples[j+3]=l.gpu??-1
+    this.count=Math.min(this.count+1,this.samples.length/4)
+    this.cursor=(this.cursor+1)%(this.samples.length/4)
+    this.elapsed+=delta;this.frames++;this.steps+=steps
+    if(this.elapsed>=500){
+      l.hz=this.frames*1000/this.elapsed
+      l.ticks=this.steps*1000/this.elapsed
+      this.slow=l.hz<54?this.slow+1:0
+      this.quick=l.hz>58?this.quick+1:0
+      if(adaptive&&(this.slow>=3||this.quick>=14)){
+        this.scale=clamp(this.scale+(this.slow>=3?-.10:.045),.52,1)
+        this.slow=this.quick=0
+      }
+      this.elapsed=this.frames=this.steps=0
+    }
+    if(!adaptive)this.scale=1
+  }
+  recent(count=96,channel=0){
+    const n=this.samples.length/4,len=Math.min(count,this.count)
+    return Array.from({length:len},(_,i)=>this.samples[((n+this.cursor-len+i)%n)*4+channel])
+  }
+  report(){
+    const summary=(channel:number)=>{
+      const list=this.recent(this.count,channel).filter(n=>n>=0).sort((a,b)=>a-b)
+      const p=(f:number)=>list[Math.floor((list.length-1)*f)]??null
+      return {p50:p(.5),p95:p(.95),p99:p(.99),worst:p(1)}
+    }
+    return {samples:this.count,latest:{...this.live},submittedMs:summary(0),simulationMs:summary(1),renderCpuMs:summary(2),gpuMs:summary(3),displayPresentMs:null}
+  }
+}

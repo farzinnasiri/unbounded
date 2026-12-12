@@ -1,0 +1,198 @@
+import {
+  type RNCanvasContext, requestAnimationFrame as nextFrame, cancelAnimationFrame as cancelFrame,
+  getGpuMemory,
+} from 'react-native-webgpu'
+import { Platform } from 'react-native'
+import { WebGPURenderer, UnsignedByteType } from 'three/webgpu'
+import { debugFlags, type Signature, preferences, type Options } from '../core/config'
+import { Clock, DT, Simulation, interpolate } from '../core/sim'
+import { Controls } from '../core/controls'
+import { World } from '../core/world'
+import { Landscape } from '../render/scene'
+import { Metrics } from './metrics'
+
+type Queries = {trackTimestamp:boolean;resolveTimestampsAsync:(type:string)=>Promise<number|undefined>}
+const now=()=>performance.now()
+const browser=Platform.OS==='web'
+
+export class Game {
+  readonly controls=new Controls()
+  readonly clock=new Clock()
+  readonly metrics=new Metrics()
+  readonly flags={...debugFlags}
+  readonly options:Options={...preferences}
+  sim!:Simulation
+  land!:Landscape
+  renderer!:WebGPURenderer
+  private device?:GPUDevice
+  private width=1
+  private height=1
+  private dpi=1
+  private frame=0
+  private next=0
+  private last=0
+  private handle:number|null=null
+  private lost=false
+  private timing=false
+  private background=false
+  private loading=false
+  private paused=false
+  private playing=true
+  private disposed=false
+  private nativeBytes=0
+  private prevQuality=''
+  onError:(why:string)=>void=()=>{}
+  onWorld:(spec:Signature)=>void=()=>{}
+  constructor(readonly context:RNCanvasContext){}
+  async start(spec:Signature){
+    if(!navigator.gpu)throw Error('Use a WebGPU browser on HTTPS or localhost, or install the Unbounded development build.')
+    const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'})
+    if(!adapter)throw Error('WebGPU could not find a compatible graphics adapter.')
+    const timestamps=adapter.features.has('timestamp-query')
+    const device=await adapter.requestDevice({requiredFeatures:timestamps?['timestamp-query']:[]})
+    if(this.disposed){device.destroy();return}
+    this.device=device
+    const r=this.renderer=new WebGPURenderer({
+      device,canvas:this.context.canvas,context:this.context,antialias:false,alpha:false,
+      outputBufferType:UnsignedByteType,trackTimestamp:timestamps,
+    })
+    r.info.autoReset=false
+    r.onDeviceLost=()=>this.fail('The graphics device was interrupted. Reopen this world.')
+    r.onError=(error:unknown)=>{
+      const message=(error as {message?:string})?.message??String(error)
+      this.fail(message)
+    }
+    await r.init()
+    if(this.disposed)return
+    await this.load(spec)
+  }
+  async load(spec:Signature){
+    if(this.loading||this.disposed)return
+    const world=new World(spec)
+    this.loading=true
+    this.stop()
+    try{
+      this.land?.dispose()
+      const tune=world.wing>.5?.79:.38
+      this.sim=new Simulation(world,world.launch(),tune)
+      this.land=new Landscape(world)
+      this.controls.reset(tune)
+      this.clock.dropped=0;this.metrics.reset()
+      this.prevQuality=''
+      this.prepare(this.sim.p,0,0)
+      await this.land.warm(this.renderer)
+      if(this.disposed)return
+      this.draw(true)
+      this.onWorld(world.spec)
+    }finally{
+      this.loading=false
+      this.schedule()
+    }
+  }
+  private fail(reason:string){
+    if(this.lost||this.disposed)return
+    this.lost=true
+    this.stop()
+    console.error(reason)
+    this.onError(reason)
+  }
+  get suspended(){return this.lost||this.loading||this.disposed||this.background||this.paused||!this.playing}
+  resize(width:number,height:number,dpi:number){
+    this.width=Math.max(1,width);this.height=Math.max(1,height);this.dpi=dpi
+    if(this.land&&this.suspended&&!this.loading)this.refresh()
+  }
+  private prepare(p:Simulation['p'],time:number,dt:number){
+    const o=this.options, info=this.metrics.live
+    const cap=o.quality==='ultra'?3:o.quality==='balanced'?2:1.45
+    const maxPixels=o.quality==='ultra'?3600000:o.quality==='balanced'?1750000:940000
+    const scale=Math.min(cap,this.dpi,Math.sqrt(maxPixels/(this.width*this.height)))*o.resolution*this.metrics.scale
+    const width=Math.max(2,Math.round(this.width*scale)),height=Math.max(2,Math.round(this.height*scale))
+    if(width!==info.width||height!==info.height||o.quality!==this.prevQuality){
+      this.renderer.setSize(width,height,false)
+      this.land.resize(width,height,o.quality)
+      info.width=width;info.height=height
+      this.prevQuality=o.quality
+    }
+    this.land.prepare(p,this.sim.wind,time,o,this.flags,this.width/this.height,dt)
+  }
+  private draw(force=false){
+    const m=this.metrics.live, r=this.renderer
+    const q=r.backend as unknown as Queries
+    this.land.draw(r,this.options,++this.frame,force)
+    if(!browser)this.context.present()
+    m.calls=r.info.render.drawCalls;m.triangles=r.info.render.triangles;m.chunks=this.land.terrain.count
+    if(q.trackTimestamp && this.frame%15===0&&!this.timing){
+      this.timing=true
+      const metrics=this.metrics
+      q.resolveTimestampsAsync('render').then(value=>{
+        if(value!=null&&value>0)metrics.live.gpu=value
+      }).catch(()=>{m.gpu=null}).finally(()=>{this.timing=false})
+    }
+    if(!browser&&this.device&&this.frame%180===1){
+      const memory=getGpuMemory(this.device)
+      if(memory)this.nativeBytes=memory.textures+memory.buffers
+    }
+    m.bytes=this.nativeBytes||r.info.memory.total
+    m.dropped=this.clock.dropped
+  }
+  refresh(){
+    if(!this.land||this.disposed||this.loading||this.lost||this.background)return
+    this.prepare(this.sim.p,this.sim.tick*DT,0)
+    this.draw(true)
+  }
+  private fixed=()=>this.sim.step(this.controls.read(),this.options.sensitivity)
+  private loop=(stamp:number)=>{
+    this.handle=null
+    if(this.suspended)return
+    this.schedule()
+    if(this.next && stamp<this.next-.75)return
+    const delta=this.last?stamp-this.last:0
+    this.next=Math.max(this.next+1000/60,stamp+1000/60-4)
+    this.last=stamp
+    const start=now()
+    try{
+      const ticks=this.clock.advance(delta*.001,this.fixed)
+      const middle=now()
+      const s=this.sim
+      const pose=interpolate(s.previous,s.p,this.clock.alpha,s.frame)
+      this.prepare(pose,(s.tick+this.clock.alpha-1)*DT,Math.min(.1,delta*.001))
+      this.draw()
+      if(delta>0)this.metrics.append(delta,ticks,middle-start,now()-middle,this.options.adaptive)
+    }catch(error){this.fail(String(error))}
+  }
+  private schedule(){
+    if(!this.suspended&&this.handle===null&&this.land)this.handle=nextFrame(this.loop)
+  }
+  private stop(){
+    if(this.handle!==null)cancelFrame(this.handle)
+    this.handle=null;this.last=0;this.next=0;this.clock.remainder=0
+    this.controls.cancel()
+  }
+  setBackground(value:boolean){
+    this.background=value
+    if(value)this.stop()
+    else this.schedule()
+  }
+  setMenu(value:boolean){
+    this.paused=value
+    if(value)this.stop()
+    else this.schedule()
+  }
+  play(value:boolean){
+    this.playing=value
+    if(!value)this.stop()
+    else this.schedule()
+  }
+  restart(){
+    this.sim.restart();this.controls.reset(this.sim.p.tune);this.land.camera.reset()
+    this.stop();this.refresh();this.schedule()
+  }
+  dispose(){
+    this.disposed=true
+    this.stop()
+    this.land?.dispose()
+    this.renderer?.dispose()
+    this.context.unconfigure?.()
+    this.device?.destroy()
+  }
+}
