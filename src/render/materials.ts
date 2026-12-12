@@ -57,6 +57,26 @@ fn layers(p:vec2f) -> f32 {
 fn toLinear(c:vec3f) -> vec3f { return pow(max(c,vec3f(0)),vec3f(2.2)); }
 `
 
+// A distant ridge dissolves into exactly the same atmospheric gradient
+// as the sky above it. At sunrise this also removes hard polygon silhouettes.
+const atmosphere = `
+fn washSky(h:f32,loom:f32,day:f32,f:f32,elev:f32)->vec3f {
+  let sunset=1.-smoothstep(.0,.56,elev);
+  let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
+  let zenith=mix(vec3f(.0,.511,.908),vec3f(.016,.318,.57),loom);
+  let low=mix(vec3f(.0,.744,.925),vec3f(.04,.691,.786),loom);
+  var light=mix(horizon,low,smoothstep(.0,.21,h));
+  light=mix(light,zenith,smoothstep(.13,.74,h));
+  light=mix(light,vec3f(.015,.237,.57),smoothstep(.54,1.,h)*.82);
+  light=mix(light,vec3f(.998,.47,.3),sunset*(.37+.53*f*f)*exp(-h*4.));
+  return mix(mix(vec3f(.135,.244,.421),vec3f(.015,.033,.125),smoothstep(.0,.34,h)),light,day);
+}
+fn disk(d:vec3f,sun:vec3f,day:f32,f:f32)->vec3f {
+  let sunDist=length(d-sun);
+  let glow=vec3f(1.,.82,.48)*(.47*pow(f,20.)+.41*pow(f,340.)+(1.-smoothstep(.037,.0385,sunDist)))*day;
+  return glow+vec3f(.98,.89,.67)*.17*(1.-smoothstep(.0008,.0028,abs(sunDist-.064)))*day;
+}
+`
 const skyCode =
   `
 fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:vec4f) -> vec3f {
@@ -65,15 +85,7 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   let loom=climate.x;
   let day=climate.y;
   let f=clamp(dot(d,sun),0.,1.);
-  let sunset=1.-smoothstep(.0,.56,sun.y);
-  let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
-  let zenith=mix(vec3f(.0,.511,.908),vec3f(.016,.318,.57),loom);
-  let low=mix(vec3f(.0,.744,.925),vec3f(.04,.691,.786),loom);
-  var light=mix(horizon,low,smoothstep(.0,.21,h));
-  light=mix(light,zenith,smoothstep(.13,.74,h));
-  light=mix(light,vec3f(.015,.237,.57),smoothstep(.54,1.,h)*.82);
-  light=mix(light,vec3f(.998,.47,.3),sunset*(.37+.53*f*f)*exp(-h*4.));
-  var c=mix(mix(vec3f(.135,.244,.421),vec3f(.015,.033,.125),smoothstep(.0,.34,h)),light,day);
+  var c=washSky(h,loom,day,f,sun.y);
   // A cut-paper cumulus bank with a sunlit lip, a blue underside and
   // a second transparent impression carried by the same prevailing air.
   let bulge=.82*skyTex.x+.115*skyTex.y+.063*skyTex.z;
@@ -91,16 +103,16 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   let brume=smoothstep(.556,.661,wisp.r+.08*(skyTex.g-.5));
   c=mix(c,warm*(.18+.82*day),brume*clear*.20);
   c=mix(c,tint*(.16+.84*day),cloud*(.77+.22*loom));
-  let sunDist=length(d-sun);
-  c+=vec3f(1.,.82,.48)*(.47*pow(f,20.)+.41*pow(f,340.)+(1.-smoothstep(.037,.0385,sunDist)))*day;
-  c+=vec3f(.98,.89,.67)*.17*(1.-smoothstep(.0008,.0028,abs(sunDist-.064)))*day;
+  c+=disk(d,sun,day,f);
   let stargrid=d.xz*410./(.9+h);
   let stars=step(.994,rand2(floor(stargrid)))*(1.-smoothstep(.0,.32,length(fract(stargrid)-.5)));
-  c+=(1.-day)*stars;
+  c+=(1.-day)*stars*smoothstep(.04,.31,h)*(1.-cloud);
   c+=(rand2(screen*vec2f(1130.,2030.))-.5)*.032+(skyTex.b-.5)*.03;
   return toLinear(c);
 }
-` + noiseCode
+` +
+  noiseCode +
+  atmosphere
 
 const skyUV = `
 fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
@@ -112,7 +124,7 @@ fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
 const rockCode =
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,
-   patinaTex:vec4f,grainMap:vec4f,hatch:vec4f,clouds:vec4f) -> vec3f {
+   patinaTex:vec4f,grainMap:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
@@ -196,7 +208,14 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let base=rel+gap*dirSun;
   let along=clamp(dot(-base,dirSun)/max(.01,dot(dirSun,dirSun)),.0,1.63);
   let footShadow=length(base+along*dirSun)/blur;
-  let occlude=exp(-dot(rel,rel)*4.5-2.8*gap);
+  var occlude=0.;
+  if (dot(rel,rel)<4. && gap<2.) {
+    let a1=p.xz-leftSole.xy;
+    let a2=p.xz-rightSole.xy;
+    let heel=exp(-dot(a1,a1)*48.-8.*abs(leftSole.z-p.y));
+    let toe=exp(-dot(a2,a2)*48.-8.*abs(rightSole.z-p.y));
+    occlude=.54*exp(-dot(rel,rel)*4.5-2.8*gap)+.91*max(heel,toe);
+  }
   let penumbra=(1.-smoothstep(.21,.56+scout.w,footShadow))*smoothstep(-.08,.16,sun.y)/(1.+gap*.21);
   c*=1.-vec3f(.73,.56,.45)*clamp(.69*occlude+.53*penumbra,0.,.82);
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
@@ -208,9 +227,10 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let haze=mix(fogColor,horizon,clamp(.45*fog+sundust*.55,0.,1.));
   c=mix(c,haze*mix(vec3f(.24,.31,.52),vec3f(1.),day),fog);
   let far=smoothstep(vapor.z*.59,vapor.z*.947,dist);
-  let low=mix(vec3f(.0,.744,.925),vec3f(.04,.691,.786),loom);
-  let fadedSky=mix(horizon,low,smoothstep(0.,.21,d.y));
-  c=mix(c,mix(vec3f(.135,.244,.421),fadedSky,day),far);
+  if(far>0.) {
+    let light=washSky(max(d.y,0.),loom,day,f,sun.y)+disk(d,sun,day,f);
+    c=mix(c,light,far);
+  }
   c+=grain*.047;
   let cell=fract(p.xz/(${CELLS}.*a.w));
   let cellEdge=min(cell,1.-cell);
@@ -218,11 +238,14 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   if (debug.y>.5) { c=mix(c,.5+.48*cos(log2(a.w)*2.+vec3f(0,2,4)),.44)+phase*.19; }
   return toLinear(c);
 }
-` + noiseCode
+` +
+  noiseCode +
+  atmosphere
 
 export class Pigments {
   readonly print = paper()
   readonly fabric = uniform(new Vector2())
+  readonly soles = [uniform(new Vector3()), uniform(new Vector3())]
   readonly scout = uniform(new Vector4())
   readonly focus = uniform(new Vector2())
   readonly sun = uniform(new Vector3())
@@ -317,6 +340,8 @@ export class Pigments {
       grain,
       streaks,
       shade,
+      this.soles[0],
+      this.soles[1],
     )
     return m
   }

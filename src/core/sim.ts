@@ -19,6 +19,8 @@ import type { Environment, Launch } from './world'
 // Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
 export const HZ = 120
 export const DT = 1 / HZ
+// One stride, from left heel strike to left heel strike, in metres.
+export const STRIDE_LENGTH = 1.56
 export type Input = { steer: number; drive: number; tune: number; brake: boolean }
 export const neutral = (tune = 0.4): Input => ({ steer: 0, drive: 0, tune, brake: false })
 export type Pose = {
@@ -371,7 +373,7 @@ export class Simulation {
     p.flutter += DT * (2.76 + Math.min(airspeed, 36) * 0.192)
     p.airborneBlend = approach(p.airborneBlend, smooth(0.032, 0.26, p.airTime), support ? 12 : 9, DT)
     const stride = length(v) * DT
-    if (support) p.gait += Math.min(0.18, stride * 3.35)
+    if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
     this.distance += stride
     this.trace.write(w, p, this.wind, this.tick, this.distance)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {

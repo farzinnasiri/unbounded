@@ -1,3 +1,4 @@
+import { takeFilm } from './take.mjs'
 import { chromium, webkit } from 'playwright-core'
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -25,7 +26,7 @@ const browser = safari
 const errors = []
 const context = await browser.newContext({
   viewport,
-  ...(recording ? { recordVideo: { dir: output, size: { width: 804, height: 1748 } } } : {}),
+  ...(recording ? { recordVideo: { dir: output, size: viewport } } : {}),
   deviceScaleFactor: dpr,
   hasTouch: !desktop,
   isMobile: !desktop,
@@ -463,6 +464,10 @@ try {
       await api('pause')
       await api('reset')
       if (process.env.QA_SEED) await api('seed', Number(process.env.QA_SEED))
+      if (mode === 'film') {
+        await takeFilm({ page, api, family, output, json })
+        continue
+      }
       if (mode === 'stress') {
         await stress(family)
         continue

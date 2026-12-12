@@ -64,13 +64,26 @@ export class ChaseCamera {
       const h = world.height(p.x - fx * back * t, p.z - fz * back * t)
       extra = Math.max(extra, (h + 0.46 - anchor) / t - high)
     }
-    this.lift = Math.max(extra, follow(this.lift, extra, 5.2))
-    c.position.set(p.x - fx * back, anchor + high + this.lift, p.z - fz * back)
-    const lead = reach * 0.35
+    // A cliff can require tens of metres of clearance at the intended
+    // horizontal distance. Slide inward on the same clear ray, keeping
+    // the boom length and the character's apparent size stable. Damp the
+    // angle so a very tall cliff doesn't leave the camera stuck overhead.
+    const delta = Math.atan2(high + extra, back) - this.rise
+    this.lift = Math.max(delta, Math.min(1.54 - this.rise, follow(this.lift, delta, 5.2)))
+    const elevation = this.rise + this.lift
+    const cos = Math.cos(elevation),
+      sin = Math.sin(elevation)
+    c.position.set(p.x - fx * reach * cos, anchor + reach * sin, p.z - fz * reach * cos)
+    // At steep angles a horizontal lead would put the feet behind the
+    // thumb controls. Measure it in the view plane as the camera rises.
+    const cliff = smooth(0.58, 1.15, elevation)
+    const led = reach * 0.35
+    const lead = mix(led, reach * 0.148 * sin, cliff)
+    const aim = (reduced ? 0.16 : 0.22) + 0.04 * wing + this.pitch * led
     const anticipate = p.turn * (reduced ? 0.14 : 0.43)
     this.target.set(
       p.x + fx * lead - fz * anticipate,
-      anchor + (reduced ? 0.16 : 0.22) + 0.04 * wing + this.pitch * lead + this.lift * 0.035,
+      anchor + mix(aim, reach * 0.148 * cos, cliff),
       p.z + fz * lead + fx * anticipate,
     )
     c.up.set(0, 1, 0)

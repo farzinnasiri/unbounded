@@ -1,7 +1,7 @@
 import { type PerspectiveCamera, Vector3 } from 'three/webgpu'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
-import { speed, type Pose } from '../core/sim'
+import { speed, STRIDE_LENGTH, type Pose } from '../core/sim'
 import { type Pigments } from './materials'
 import { Ink } from './ink'
 
@@ -47,27 +47,30 @@ export class Traveler {
     bend: number,
     glide: number,
     planted: boolean,
+    spray: number,
   ) {
     const b = this.brush
-    const kx = mix(x, footX, 0.48) + side * (0.059 + bend * 0.105 - 0.072 * glide)
+    const kx = mix(x, footX, 0.48) + side * (0.025 + bend * 0.139 - 0.038 * glide)
     const ky = mix(y, footY, 0.46) + 0.085 * bend
     const front = side > 0
     const drop = front ? 0.012 : -0.017
     const ankleY = footY + 0.125
-    const toe = footX + side * (0.118 - 0.071 * glide)
+    const toe = footX + side * (0.094 - 0.072 * glide + 0.024 * bend)
+    const start = b.mark()
     if (planted) {
-      b.oval(footX, footY + 0.006, 0.135, 0.022, 0x186c89)
-      b.leaf(
-        footX - 0.17,
-        footY + 0.003,
-        footX - 0.06,
-        footY - 0.019,
-        footX + 0.03,
-        footY + 0.032,
-        footX + 0.16,
-        footY + 0.01,
-        0xd4fafa,
-      )
+      b.oval(footX, footY + 0.003, 0.092, 0.014, this.world.spec.family === 'salt' ? 0x115076 : 0x776a58)
+      if (spray > 0.18)
+        b.leaf(
+          footX - 0.17,
+          footY + 0.003,
+          footX - 0.06,
+          footY - 0.019,
+          footX + 0.03,
+          footY + 0.032,
+          footX + 0.16,
+          footY + 0.01,
+          0xd4fafa,
+        )
     }
     b.line(x, y + 0.057, kx - 0.1 * side, ky + 0.171, kx, ky, 0.128, 0.145, 0.108, black)
     b.line(
@@ -103,6 +106,40 @@ export class Traveler {
       kx + 0.105 * side,
       ky + 0.062,
       front ? sea : slate,
+    )
+    // Block-print a wide trouser cuff and two sharp folds over the boot.
+    b.leaf(
+      x - 0.102 * side,
+      y + 0.005,
+      kx - 0.088 * side,
+      ky + 0.065,
+      kx + 0.124 * side,
+      ky + 0.143,
+      kx + 0.123 * side,
+      ky + 0.021,
+      front ? navy : black,
+    )
+    b.leaf(
+      x - 0.036 * side,
+      y + 0.018,
+      kx - 0.096 * side,
+      ky + 0.068,
+      kx - 0.05 * side,
+      ky + 0.069,
+      kx + 0.128 * side,
+      ky + 0.098,
+      front ? 0x418592 : slate,
+    )
+    b.leaf(
+      kx - 0.096 * side,
+      ky + 0.027,
+      kx + 0.051 * side,
+      ky + 0.073,
+      kx + 0.084 * side,
+      ky - 0.008,
+      kx + 0.104 * side,
+      ky + 0.101,
+      slate,
     )
     b.line(kx, ky + 0.015, kx + 0.027 * side, ky - 0.08, footX, ankleY, 0.1, 0.078, 0.054, black)
     b.line(
@@ -198,6 +235,64 @@ export class Traveler {
       0xb87943,
       4,
     )
+    // The heels point toward the lens as the body lies out in the air.
+    if (glide > 0.07) {
+      const t = smooth(0.07, 0.82, glide)
+      const heel = footY + 0.044 - t * 0.041
+      const nose = footX - 0.048 * side - 0.015
+      b.line(
+        footX,
+        ankleY - 0.026,
+        footX,
+        heel,
+        nose,
+        heel - 0.081 * t,
+        0.066 * t,
+        0.074 * t,
+        0.045 * t,
+        black,
+        6,
+      )
+      b.line(
+        footX + 0.008,
+        ankleY - 0.035,
+        footX + 0.005,
+        heel,
+        nose + 0.006,
+        heel - 0.077 * t,
+        0.042 * t,
+        0.054 * t,
+        0.029 * t,
+        0x71412f,
+        6,
+      )
+      b.leaf(
+        footX - 0.046 * t,
+        ankleY - 0.039,
+        footX - 0.019,
+        heel - 0.051,
+        footX - 0.064 * t,
+        heel,
+        nose - 0.006,
+        heel - 0.099 * t,
+        0xca8251,
+        6,
+      )
+      b.line(
+        footX - 0.045 * t,
+        heel + 0.018,
+        footX,
+        heel + 0.045,
+        footX + 0.054 * t,
+        heel + 0.016,
+        0.001,
+        0.012 * t,
+        0.001,
+        black,
+        5,
+      )
+    }
+    b.fit(start, footX, footY, 0.8 + 0.2 * Math.max(bend, glide), 1)
   }
   private arm(
     x: number,
@@ -211,10 +306,18 @@ export class Traveler {
     const b = this.brush
     const outer = side * turn
     const reach = carve * (0.36 + 0.19 * outer)
-    const elbowX = x + side * (0.095 + reach * 0.7 + 0.38 * glide)
-    const elbowY = y - 0.253 + 0.111 * carve - 0.11 * outer + 0.2 * glide + 0.046 * swing
-    const wx = x + side * (0.19 + reach * 1.17 + 0.75 * glide - 0.053 * swing)
-    const wy = elbowY - 0.245 - 0.065 * outer + 0.12 * glide + 0.028 * swing
+    const elbowX = x + side * (0.057 + 0.043 * carve + reach * 0.7 + 0.38 * glide)
+    const elbowY = y - 0.319 + 0.177 * carve - 0.11 * outer + 0.133 * glide + 0.046 * swing
+    const wx = x + side * (0.102 + 0.088 * carve + reach * 1.17 + 0.841 * glide - 0.053 * swing)
+    const wy =
+      elbowY -
+      0.287 +
+      0.042 * carve -
+      0.065 * outer +
+      0.18 * glide +
+      0.028 * swing +
+      side * 0.026 * (1 - carve)
+    const armStart = b.mark()
     b.line(x, y, elbowX, elbowY + 0.091, elbowX, elbowY, 0.102, 0.107, 0.079, black)
     b.line(
       x,
@@ -275,7 +378,31 @@ export class Traveler {
       0.043,
       black,
     )
+    b.leaf(
+      elbowX + 0.043 * side,
+      elbowY + 0.006,
+      elbowX + (wx - elbowX) * 0.53,
+      elbowY - 0.063,
+      elbowX + (wx - elbowX) * 0.62,
+      elbowY - 0.047,
+      wx + 0.024 * side,
+      wy + 0.082,
+      0xffc190,
+    )
+    b.leaf(
+      x - 0.038 * side,
+      y + 0.055,
+      elbowX + 0.12 * side,
+      elbowY + 0.244,
+      elbowX - 0.051 * side,
+      elbowY + 0.203,
+      elbowX + 0.055 * side,
+      elbowY + 0.097,
+      0xff6532,
+    )
     b.line(wx - 0.046, wy + 0.044, wx, wy + 0.025, wx + 0.048, wy + 0.044, 0.003, 0.012, 0.003, ochre, 4)
+    b.fit(armStart, x, y, 0.86 + 0.14 * carve, 1)
+    const palm = b.mark()
     const palmX = wx + side * 0.041,
       palmY = wy - 0.042
     if (side === 1) {
@@ -309,6 +436,7 @@ export class Traveler {
         j === 0 ? plum : hand,
         4,
       )
+    b.fit(palm, wx, wy, 0.759 + 0.198 * carve)
   }
 
   private head(x: number, y: number, side: number, time: number, rush: number) {
@@ -371,8 +499,64 @@ export class Traveler {
           j % 2 ? 0x355771 : 0x74433e,
         )
     }
-    b.line(x - 0.08, y + 0.255, x + 0.077, y + 0.358, x + 0.159, y + 0.136, 0.002, 0.034, 0.002, black)
-    b.leaf(x - 0.05, y + 0.274, x + 0.09, y + 0.359, x + 0.079, y + 0.294, x + 0.148, y + 0.173, 0x814333)
+    // Irregular curls interrupt the round silhouette even in still air.
+    for (let i = 0; i < 6; i++) {
+      const u = i / 5,
+        jitter = Math.sin(1.7 * time + i * 2.9)
+      const px = x - 0.118 + u * 0.247
+      const py = y + 0.207 + 0.065 * Math.sin(Math.PI * u) + 0.014 * Math.cos(i * 3.86)
+      const end = px - side * (0.068 + rush * 0.115) + 0.016 * jitter
+      const crest = py + 0.066 + 0.023 * jitter
+      b.line(
+        px + 0.039,
+        py - 0.035,
+        px + 0.022,
+        crest,
+        end,
+        py + 0.016 + rush * 0.056,
+        0.03,
+        0.021,
+        0.001,
+        black,
+      )
+      b.line(
+        px + 0.024,
+        py - 0.008,
+        px + 0.011,
+        crest - 0.006,
+        end,
+        py + 0.008 + rush * 0.053,
+        0.001,
+        0.005,
+        0.001,
+        i % 3 === 0 ? 0x985938 : 0x26415a,
+      )
+      b.leaf(
+        px - 0.021,
+        py - 0.074,
+        px + 0.051,
+        py + 0.015,
+        px + 0.027,
+        py + 0.011,
+        end - 0.026 * side,
+        py + 0.011,
+        i % 2 ? 0x132940 : black,
+      )
+    }
+    b.line(x - 0.025, y + 0.209, x + 0.131, y + 0.36, x + 0.167, y + 0.086, 0.002, 0.023, 0.004, black)
+    b.line(x + 0.037, y + 0.272, x + 0.111, y + 0.326, x + 0.168, y + 0.16, 0.001, 0.006, 0.001, 0xc57844)
+    b.line(
+      x - 0.057,
+      y + 0.182,
+      x - 0.015,
+      y + 0.103,
+      x - 0.233 * side,
+      y + 0.19 + 0.048 * rush,
+      0.002,
+      0.009,
+      0.001,
+      0x254058,
+    )
     b.leaf(x + 0.044, y + 0.23, x + 0.111, y + 0.24, x + 0.069, y + 0.061, x + 0.114, y - 0.027, black)
     b.oval(x + 0.12 * side, y + 0.011, 0.013, 0.024, ochre, 6)
   }
@@ -390,12 +574,19 @@ export class Traveler {
     const gait = p.gait,
       walk = smooth(0.05, 1.25, vel) * (1 - fast) * (1 - glide)
     const lean = clamp(p.roll, -0.91, 0.91)
-    const breath = 0.016 * Math.sin(3.2 * time) + 0.043 * walk * Math.sin(2 * gait)
+    const breath = 0.011 * Math.sin(3.2 * time) + 0.022 * walk * Math.cos(2 * gait)
     const side = 2 * smooth(-0.49, 0.055, lean - cross * 0.012) - 1
-    const hipX = 0.179 * lean + 0.055 * Math.sin(gait) * walk
-    const hipY = 0.909 - 0.265 * curve + breath + 0.008 * glide
-    const x = hipX + 0.44 * lean + 0.18 * curve * side
-    const y = hipY + 0.55 - 0.176 * curve - 0.08 * Math.abs(lean) + 0.095 * glide
+    const rest = (1 - smooth(0.09, 1.63, vel)) * (1 - p.airborneBlend)
+    const upright = (1 - glide) * (1 - curve)
+    const hipX =
+      0.179 * lean -
+      0.038 * Math.cos(gait) * walk -
+      0.095 * wing * lean -
+      0.058 * rest +
+      0.01 * rest * Math.sin(1.37 * time)
+    const hipY = 1.015 - 0.371 * curve + breath - (0.088 + 0.051 * Math.sin(p.pitch)) * glide
+    const x = hipX + 0.44 * lean + 0.18 * curve * side + 0.059 * rest
+    const y = hipY + 0.594 - 0.22 * curve - 0.08 * Math.abs(lean) + 0.051 * glide
     const b = this.brush
     b.begin()
     this.mesh.quaternion.copy(cam.quaternion)
@@ -409,27 +600,51 @@ export class Traveler {
     b.eye.value.set(anchorX, anchorY, d)
     for (let k = 0; k < 2; k++) {
       const sign = k === 0 ? -1 : 1
-      const step = Math.sin(gait) * sign * walk
-      const sx = sign * (0.169 + curve * 0.373)
-      const sz = step * 0.394 - sign * (0.042 + 0.64 * curve * side) + 0.15 * curve
+      // In support the sole retreats at ground speed. During the swing
+      // the heel rises, the knee passes through and the toe settles.
+      const stride = (gait / (2 * Math.PI) + 0.5 * k) % 1
+      const swing = clamp(2 * (stride - 0.25))
+      const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
+      const step = STRIDE_LENGTH * plant * walk
+      const sx = sign * (0.127 + curve * 0.415) + 0.012 * rest
+      const sz = step - sign * (0.024 + 0.085 * rest + 0.018 * curve + 0.64 * curve * side) + 0.15 * curve
       const tx = cy * sx - sy * sz,
         tz = sy * sx + cy * sz
       const ground = p.grounded ? clamp(this.world.height(p.x + tx, p.z + tz) - p.y, -0.46, 0.46) : 0
       const lift =
-        0.184 * Math.max(0, -sign * Math.cos(gait)) * walk +
+        (0.123 + 0.025 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing) * walk +
         0.21 * (1 - glide) * smooth(0, 0.1, p.airTime)
+      this.palette.soles[k].value.set(p.x + tx, p.z + tz, p.y + ground + lift)
       delta.set(tx, ground + lift, tz)
       const perspective = d / Math.max(0.24, d - delta.dot(forward))
       const footX = mix(
         anchorX + (delta.dot(right) - anchorX) * perspective,
-        sign * 0.097 - 0.52 * lean - 0.098 * rush,
+        sign * (0.112 + 0.018 * Math.sin(p.flutter * 0.63)) -
+          0.58 * lean -
+          0.122 * rush +
+          0.037 * Math.cos(p.flutter * 0.71),
         glide,
       )
-      const footY = mix(anchorY + (delta.dot(up) - anchorY) * perspective, 0.004 + 0.054 * sign, glide)
+      const footY = mix(
+        anchorY + (delta.dot(up) - anchorY) * perspective,
+        0.048 + 0.045 * sign + 0.017 * Math.cos(p.flutter * 0.72 + sign) - 0.125 * Math.sin(p.pitch),
+        glide,
+      )
       b.feet.value.setComponent(k * 2, footX)
       b.feet.value.setComponent(k * 2 + 1, (1 - glide) * delta.dot(forward))
-      this.leg(hipX + 0.094 * sign, hipY, footX, footY, sign, curve, glide, p.grounded)
+      this.leg(
+        hipX + 0.094 * sign,
+        hipY,
+        footX,
+        footY,
+        sign,
+        curve,
+        glide,
+        p.grounded && lift < 0.041,
+        fast,
+      )
     }
+    const shirt = b.mark()
     b.line(hipX, hipY - 0.069, hipX, hipY + 0.24, x, y, 0.245, 0.164, 0.213, black)
     b.leaf(
       hipX - 0.206,
@@ -466,17 +681,18 @@ export class Traveler {
       0.003,
       ochre,
     )
+    b.fit(shirt, hipX, hipY, 1 - 0.225 * upright, 1)
     for (let s = -1; s <= 1; s += 2)
       this.arm(
-        x + 0.207 * s,
-        y - 0.035 - 0.18 * s * lean,
+        x + (0.207 - 0.041 * upright) * s,
+        y - 0.035 - 0.18 * s * lean - 0.018 * s * rest,
         s,
         lean,
         curve,
-        Math.sin(gait) * s * walk,
+        -Math.sin(gait - 0.35) * s * walk + 0.16 * s * rest,
         glide,
       )
-    const pull = clamp(cross * 0.073 - lean * 1.61 - 0.77 * rush, -1.83, 1.59)
+    const pull = clamp(cross * 0.073 - lean * 1.61 - 0.77 * rush - 0.148 * upright, -1.83, 1.59)
     const clock = p.flutter
     const swell = clamp(wind.y, -4, 7) * 0.026
     const cols = 43,
@@ -488,7 +704,8 @@ export class Traveler {
         t2 = t * t
       const arc = Math.sin(t * Math.PI)
       const sweep = t * (0.084 + 0.092 * rush) * Math.sin(4.8 * t - clock * 0.75)
-      const width = 0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc
+      const width =
+        0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc - upright * (0.043 + 0.072 * t + 0.051 * arc)
       const fan = 2.162 - 0.55 * t + 0.104 * Math.sin(t * 4.8)
       const billow = Math.sin(6.6 * t - clock * 0.97) * 0.103 * t
       for (let i = 0; i < cols; i++) {
@@ -497,20 +714,23 @@ export class Traveler {
           e2 = e * e
         const flank = 0.033 * Math.sin(11 * u + 1) + 0.022 * Math.sin(u * 19) + 0.047 * e
         const ripple = Math.sin(6 * u - t * 6 + clock * 0.81) * 0.046 * t
-        const drape = (1.017 - 0.574 * rush - 0.165 * curve) * t
+        const drape = (1.017 - 0.574 * rush - 0.165 * curve - 0.066 * upright) * t
         const coastX = width * u + pull * (t * 0.52 + 0.48 * t2) + sweep
         const coastY =
           -drape -
           0.136 * e -
           0.21 * u * lean +
           (billow + ripple + swell - flank) * t +
-          0.125 * rush * arc
+          0.125 * rush * arc +
+          upright * (0.167 * u + 0.132 * (1 - smooth(0, 0.59, Math.abs(u - 0.13)))) * t2
         const wingX = fan * u - 0.13 * lean + 0.023 * e * Math.sin(8 * t - clock)
         const wingY =
           -0.1 * e -
           1.01 * t * (1 - 0.19 * e2) +
-          0.13 * e2 +
-          0.23 * Math.cos(4.1 * u + clock * 0.34) * e2 -
+          0.22 * e2 -
+          0.063 * Math.sin(3.14 * e) +
+          0.21 * Math.cos(4.1 * u + clock * 0.34) * e2 +
+          (swell + 0.082 * Math.cos(4 * u - 0.55 * clock)) * (e + arc * 0.39) -
           fan * u * lean * (0.57 - 0.29 * t) +
           0.35 * (1 - smooth(0.015, 0.46, e)) * t +
           0.09 * arc +
@@ -531,9 +751,20 @@ export class Traveler {
     // Long split ends move on a slower phase than the body of the mantle.
     for (let i = -1; i <= 1; i += 2) {
       const ext = 1.1 - 0.4 * wing
-      const tx = x + pull * ext + i * (0.51 + 0.16 * rush) + 0.24 * Math.sin(clock * 0.54 + i)
+      const tx =
+        x +
+        pull * ext +
+        i * (0.51 + 0.16 * rush - 0.225 * upright) +
+        (0.24 - 0.104 * upright) * Math.sin(clock * 0.54 + i)
       const ty =
-        y - 1.11 + 0.54 * rush + 0.21 * curve + 0.16 * wing + 0.163 * Math.cos(clock * 0.8 + i) + swell
+        y -
+        1.11 +
+        0.54 * rush +
+        0.21 * curve +
+        0.16 * wing +
+        0.163 * Math.cos(clock * 0.8 + i) +
+        swell +
+        0.181 * upright * i
       const ax = x + 0.167 * i,
         ay = y + 0.022
       const cx = x + 0.21 * i + pull * 0.43,
@@ -541,15 +772,36 @@ export class Traveler {
       b.line(ax, ay, cx, cy, tx, ty, 0.035, 0.038, 0.002, ox, 12)
       b.leaf(ax, ay, cx - 0.057, cy, cx + 0.015, cy + 0.031, tx, ty, i === 1 ? chili : scar, 11)
     }
-    this.head(x + 0.068 * lean, y + 0.049, side, time, rush)
+    const hx = x + 0.068 * lean + 0.019 * rest,
+      hy = y + 0.049 + 0.027 * upright
+    b.line(x, y - 0.05, x, y + 0.071, hx, hy + 0.038, 0.076, 0.073, 0.064, black)
+    const head = b.mark()
+    this.head(hx, hy, side, time, rush)
+    b.fit(head, hx, hy, 0.697 + 0.137 * glide + 0.125 * curve, 0.757 + 0.116 * glide + 0.118 * curve)
+    const collar = b.mark()
     // Cowl and brooch sit over the wing roots.
     b.line(x - 0.306, y - 0.123, x - 0.04, y + 0.141, x + 0.294, y - 0.088, 0.026, 0.13, 0.04, ox)
     b.leaf(x - 0.323, y - 0.101, x - 0.09, y + 0.257, x + 0.04, y - 0.078, x + 0.286, y + 0.005, chili)
     b.leaf(x - 0.251, y + 0.038, x - 0.028, y - 0.208, x + 0.057, y - 0.062, x + 0.252, y + 0.024, plum)
     b.leaf(x - 0.26, y - 0.026, x - 0.08, y - 0.17, x + 0.021, y + 0.052, x + 0.191, y + 0.032, scar)
     b.line(x - 0.21, y + 0.038, x - 0.073, y + 0.157, x + 0.216, y + 0.053, 0.002, 0.023, 0.002, flame)
+    b.leaf(x - 0.25, y + 0.031, x - 0.165, y + 0.097, x - 0.099, y + 0.007, x + 0.15, y + 0.038, 0xff5d2f)
+    b.leaf(x - 0.23, y - 0.036, x - 0.18, y - 0.17, x - 0.049, y - 0.049, x + 0.151, y + 0.004, 0x591028)
+    b.line(
+      x - 0.292,
+      y - 0.099,
+      x - 0.036,
+      y - 0.085,
+      x + 0.167,
+      y - 0.002,
+      0.001,
+      0.007,
+      0.002,
+      0xf39744,
+    )
     b.halo(x + 0.193, y - 0.044, 0.038, 0.012, ochre)
     b.leaf(x + 0.175, y - 0.061, x + 0.201, y - 0.1, x + 0.22, y - 0.118, x + 0.186, y - 0.169, ochre)
+    b.fit(collar, x, y, 1 - 0.211 * upright, 1 - 0.227 * upright)
     b.finish()
   }
   dispose() {

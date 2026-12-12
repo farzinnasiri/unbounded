@@ -33,7 +33,7 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f) -> vec3f {
   let fieldValue=f+.47*pleat+.61*sin(7.*u-t*1.4)+.09*(grain-.5);
   let wrinkle=abs(sin(29.*fork+10.*t+.9*sin(u*11.+wind)));
   let shade=smoothstep(-.78,-.60,fieldValue);
-  let red=mix(vec3f(.83,.084,.093),vec3f(1.,.232,.105),smoothstep(.0,.63,fieldValue));
+  let red=mix(vec3f(.76,.048,.095),vec3f(1.,.196,.092),smoothstep(.0,.63,fieldValue));
   var cloth=mix(vec3f(.52,.026,.13),red,shade);
   let base=(1.-smoothstep(.12,.49,t))*(1.-hem);
   cloth=mix(cloth,vec3f(.975,.204,.085),base*.67);
@@ -114,6 +114,17 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f) -> vec3f {
   }
   begin() {
     this.count = this.v = this.first = 0
+  }
+  // Scale a completed group of brush strokes about a joint. Keeping this
+  // local avoids changing the projected foot contacts or the flowing cloth.
+  mark() {
+    return this.v
+  }
+  fit(start: number, x: number, y: number, sx: number, sy = sx) {
+    for (let i = start * 3; i < this.v * 3; i += 3) {
+      this.pos[i] = x + (this.pos[i] - x) * sx
+      this.pos[i + 1] = y + (this.pos[i + 1] - y) * sy
+    }
   }
   start() {
     this.first = this.v
