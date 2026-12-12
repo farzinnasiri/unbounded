@@ -34,6 +34,7 @@ export class World implements Environment {
   readonly waves = new Float64Array(24)
   private readonly inv: number
   readonly shear: number
+  readonly remnants: number
   private readonly heating: number
 
   constructor(input: Signature) {
@@ -49,12 +50,48 @@ export class World implements Environment {
     this.inv = 1 / s.wavelength
     this.heightScale =
       s.relief * Math.pow(9.81 / s.gravity, 0.29 - 0.18 * s.hardness) * (1.12 - 0.36 * s.erosion)
+    this.remnants = (1 - smooth(0.22, 0.72, s.hardness)) * smooth(0.08, 0.43, s.erosion)
     this.shear = clamp(s.wind * s.density * 0.012, 0, 0.38)
     for (let i = 0; i < 6; i++) {
       const dir = rng() * TAU
       const k = (2.1 + rng() * 1.25) * 1.57 ** i
       this.waves.set([Math.cos(dir) * k, Math.sin(dir) * k, rng() * TAU, 0.46 * 0.64 ** i], i * 4)
     }
+  }
+
+  // Wind cuts an elongated skirt around resistant fragments of the
+  // dissolved crust. Evaluate the distance to the block and its broken
+  // companion in a single cell. Both vanish before any border.
+  private remnant(u: number, v: number, raw: number, fluting: number, fine: number, bed: number) {
+    if (!this.remnants || raw <= -0.54 || raw >= 0.56) return bed
+    const a = this.air
+    const along = (u * a.x + v * a.z) * 2.43 + 0.037 * fluting
+    const across = (v * a.x - u * a.z) * 2.43 + 0.033 * fluting
+    const i = Math.floor(along),
+      j = Math.floor(across)
+    const word = cell(this.spec.seed + 9, i, j)
+    if ((word & 255) > 134) return bed
+    const dx = along - i - 0.4 - (0.122 * ((word >>> 8) & 255)) / 255 + 0.012 * fine
+    const dz = across - j - 0.356 - (0.186 * ((word >>> 16) & 255)) / 255
+    const strength = ((word >>> 24) & 127) / 127
+    const width = 0.063 + 0.05 * strength
+    const y = dz * (word >>> 31 ? 1 : -1)
+    const broad = Math.max(
+      Math.abs(dx) - 0.099,
+      Math.abs(y) - width,
+      (Math.abs(dx) + Math.abs(y) - width - 0.153) * 0.71,
+    )
+    const broken = Math.max(Math.abs(dx + 0.041) - 0.067, Math.abs(y - 0.183) - 0.045)
+    const d = Math.min(broad, broken + 0.019)
+    const lee = Math.max(0, dx) * 0.46
+    const ridge =
+      0.2 * smooth(0.157 + lee, 0.002, d) +
+      0.64 * smooth(0.043, -0.004, d) +
+      0.16 * smooth(-0.006, -0.028, d)
+    const cap = (0.205 + 0.362 * strength) * ridge * (1 - 0.35 * smooth(0.102, 0.183, y))
+    const fade = smooth(0, 0.089, Math.min(along - i, i + 1 - along, across - j, j + 1 - across))
+    const rock = fade * this.remnants * smooth(-0.54, -0.13, raw) * (1 - smooth(0.11, 0.56, raw))
+    return bed + rock * (Math.max(0, cap - Math.max(0, bed)) + 0.037 * ridge)
   }
 
   // Signed bed elevation also feeds salinity and wetness in the material.
@@ -79,7 +116,7 @@ export class World implements Environment {
     // resistant material. Warp the fracture band before depositing the cap.
     const rough = (1 - s.erosion) * (0.137 * fluting + 0.047 * fine)
     const raw = p + 0.42 * long - s.basin + rough
-    if (raw <= 0) return raw * this.heightScale * 0.45
+    if (raw <= 0) return this.heightScale * this.remnant(u, v, raw, fluting, fine, raw * 0.45)
     const bank = (raw * raw) / (0.44 + raw)
     const stratum = smooth(0.17, 0.57, raw)
     // Alternating beds of soluble sediment and resistant limestone. A
@@ -103,7 +140,10 @@ export class World implements Environment {
     // Exposed peaks abrade fastest. A resistant surface wears toward
     // a broad table with a gently undulating cap above fluted walls.
     const tip = Math.max(0, strata - 1.12)
-    return this.heightScale * (strata - (s.hardness * tip * tip) / (0.18 + tip))
+    return (
+      this.heightScale *
+      this.remnant(u, v, raw, fluting, fine, strata - (s.hardness * tip * tip) / (0.18 + tip))
+    )
   }
 
   height(x: number, z: number) {

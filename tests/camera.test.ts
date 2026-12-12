@@ -1,11 +1,50 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { defaults, preferences } from '../src/core/config'
-import { Simulation } from '../src/core/sim'
-import { World } from '../src/core/world'
+import { angle, set, unit } from '../src/core/math'
+import { Simulation, neutral } from '../src/core/sim'
+import { World, type Environment } from '../src/core/world'
 import { ChaseCamera } from '../src/render/camera'
 
 describe('chase camera', () => {
+  it('eases through the downhill reversal when the stick is released', () => {
+    for (const grade of [1.6, 3.3]) {
+      const world: Environment = {
+        spec: { ...defaults.wind, density: 0, wind: 0 },
+        height: (_x: number, z: number) => -z * grade,
+        grip: () => 0.19,
+        normal: (_x, _z, n) => unit(set(n, 0, 1, grade)),
+        windAt: (_x, _y, _z, v) => set(v, 0, 0, 0),
+      }
+      const s = new Simulation(world, { x: 0, y: 0, z: 0, yaw: 0 }, 0.53),
+        camera = new ChaseCamera()
+      const forward = 8 / Math.hypot(1, grade)
+      Object.assign(s.p, { vz: -forward, vy: grade * forward })
+      const input = neutral(0.53)
+      let turn = 0,
+        pitchRate = 0,
+        prevYaw = 0,
+        prevPitch = 0
+      for (let i = 0; i < 480; i++) {
+        s.step(input)
+        s.step(input)
+        camera.update(world, s.p, preferences, 1 / 60, 402 / 874)
+        const v = camera.target.clone().sub(camera.lens.position).normalize()
+        const yaw = Math.atan2(v.x, -v.z),
+          pitch = Math.asin(v.y)
+        if (i > 0) {
+          turn = Math.max(turn, Math.abs(angle(yaw - prevYaw)) * 60)
+          pitchRate = Math.max(pitchRate, Math.abs(pitch - prevPitch) * 60)
+        }
+        prevPitch = pitch
+        prevYaw = yaw
+      }
+      expect(turn).toBeLessThan(1.43)
+      expect(pitchRate).toBeLessThan(1.5)
+      expect(s.p.vz).toBeGreaterThan(0)
+      expect(Math.abs(angle(prevYaw - Math.atan2(s.p.vx, -s.p.vz)))).toBeLessThan(0.08)
+    }
+  })
   it('keeps constant scale and a clear sight line descending a steep canyon', () => {
     const world = new World(defaults.wind)
     const chase = new ChaseCamera()

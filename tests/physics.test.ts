@@ -114,6 +114,25 @@ describe('edge and contact', () => {
       expect(speed(floor.p)).toBeLessThan(2.2)
     }
   })
+  it('stalls on a steep face under full drive but keeps momentum up to the lip', () => {
+    const grade = 2
+    const bank = field({}, (_x, z) => -grade * z)
+    const s = new Simulation(bank, origin)
+    const initial = 18 / Math.sqrt(1 + grade * grade)
+    Object.assign(s.p, { vz: -initial, vy: grade * initial })
+    run(s, 0.7, { drive: 1 })
+    expect(s.p.y).toBeGreaterThan(7)
+    expect(s.p.vy).toBeGreaterThan(6)
+    run(s, 2.1, { drive: 1 })
+    expect(s.p.vy).toBeLessThan(0)
+    expect(s.p.y).toBeLessThan(20)
+    const slope = new Simulation(
+      field({}, (_x, z) => -0.28 * z),
+      origin,
+    )
+    run(slope, 1.8, { drive: 1 })
+    expect(slope.p.y).toBeGreaterThan(2)
+  })
   it('coasts under low friction, brakes, then stays stopped', () => {
     const s = new Simulation(field({ friction: 0.014 }), origin)
     s.place(origin, v3(0, 0, -18))
@@ -209,7 +228,8 @@ describe('aerodynamic response', () => {
     expect(compute(v3()).lift.x).toBeGreaterThan(0)
   })
   it('flares under the centre press, slows even out of a dive, and lands without thrust', () => {
-    const world = new World(defaults.wind)
+    // The steep landing recorded in the first phone session.
+    const world = new World({ ...defaults.wind, seed: 1957 })
     const s = new Simulation(world, world.launch(), 0.79)
     const launch = run(s, 3, { drive: 1 })
     const before = speed(launch)
@@ -273,6 +293,26 @@ describe('aerodynamic response', () => {
     expect(load).toBeGreaterThan(2)
     expect(speed(s.p)).toBeGreaterThan(8)
     expect(s.p.vz).toBeLessThan(0)
+  })
+  it('lets the opening dive clear the ridge and ride a real updraft', () => {
+    const world = new World(defaults.wind),
+      sim = new Simulation(world, world.launch(), 0.79)
+    const start = sim.p.y
+    run(sim, 5.75, { drive: 1 })
+    expect(start - sim.p.y).toBeGreaterThan(50)
+    expect(sim.p.vy).toBeLessThan(-11)
+    expect(speed(sim.p)).toBeGreaterThan(23)
+    let up = 0,
+      loaded = 0
+    for (let i = 0; i < 5 * HZ; i++) {
+      sim.step({ ...neutral(0.79), drive: i < 1.6 * HZ ? -0.45 : 0 })
+      up = Math.max(up, sim.wind.y)
+      loaded = Math.max(loaded, sim.p.load)
+      expect(sim.p.grounded).toBe(false)
+    }
+    expect(up).toBeGreaterThan(3)
+    expect(loaded).toBeGreaterThan(2)
+    expect(sim.p.vy).toBeGreaterThan(1)
   })
   it('trades height for speed while diving and climbs in rising air', () => {
     function flight(input: number, up: number) {

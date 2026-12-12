@@ -28,7 +28,7 @@ export const CAPACITY = 64 + 6 * 48
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.
 const bedCode = `
-fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
+fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
  let wind=law.xy;
  let shear=law.z;
  let warp=law.w;
@@ -48,7 +48,7 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,w0:vec4f,w1:vec4f,w2
  let fine=field2(ab*14.3,seed+6u);
  let weather=1.-erosion;
  let raw=p+.42*region-basin+weather*(.137*fluting+.047*fine);
- if(raw<=0.){return raw*scale*.45;}
+ if(raw<=0.){return scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);}
  let bank=raw*raw/(.44+raw);
  let stratum=smoothstep(.17,.57,raw);
  let fault=field2(vec2f(a*3.1+v*.46,b*2.7),seed+7u)+.21*fluting+.07*fine;
@@ -60,15 +60,39 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,w0:vec4f,w1:vec4f,w2
    .09*smoothstep(.55,.604,raw+.026*fluting)+.12*smoothstep(.83,1.12,raw);
  let strata=mix(bank,shelf,hardness)+cap*weak+crag;
  let tip=max(0.,strata-1.12);
- return scale*(strata-hardness*tip*tip/(.18+tip));
+ return scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
 }
 fn harmonic(ab:vec2f,w:vec4f)->f32{return sin(dot(ab,w.xy)+w.z)*w.w;}
-fn lattice(ij:vec2i,seed:u32)->f32{
+fn resistant(uv:vec2f,wind:vec2f,seed:u32,raw:f32,fluting:f32,fine:f32,remaining:f32,bed:f32)->f32{
+ if(remaining<=0.||raw<=-.54||raw>=.56){return bed;}
+ let axis=vec2f(dot(uv,wind),uv.y*wind.x-uv.x*wind.y)*2.43+vec2f(.037,.033)*fluting;
+ let word=wordAt(vec2i(floor(axis)),seed+9u);
+ if((word&255u)>134u){return bed;}
+ let dx=fract(axis.x)-.4-.122*f32((word>>8u)&255u)/255.+.012*fine;
+ let dz=fract(axis.y)-.356-.186*f32((word>>16u)&255u)/255.;
+ let strength=f32((word>>24u)&127u)/127.;
+ let width=.063+.050*strength;
+ let y=dz*select(-1.,1.,(word>>31u)!=0u);
+ let broad=max(max(abs(dx)-.099,abs(y)-width),(abs(dx)+abs(y)-width-.153)*.71);
+ let broken=max(abs(dx+.041)-.067,abs(y-.183)-.045);
+ let d=min(broad,broken+.019);
+ let lee=max(0.,dx)*.46;
+ let ridge=.20*(1.-smoothstep(.002,.157+lee,d))+.64*(1.-smoothstep(-.004,.043,d))+.16*(1.-smoothstep(-.028,-.006,d));
+ let cap=(.205+.362*strength)*ridge*(1.-.35*smoothstep(.102,.183,y));
+ let border=min(fract(axis),1.-fract(axis));
+ let fade=smoothstep(.0,.089,min(border.x,border.y));
+ let rock=fade*remaining*smoothstep(-.54,-.13,raw)*(1.-smoothstep(.11,.56,raw));
+ return bed+rock*(max(0.,cap-max(0.,bed))+.037*ridge);
+}
+fn wordAt(ij:vec2i,seed:u32)->u32{
  let c=bitcast<vec2u>(ij);
  var word=seed^(c.x*0x1635d1b3u)^(c.y*0xd8163841u);
  word=(word^(word>>16u))*0x7feb352du;
  word=(word^(word>>15u))*0x846ca68bu;
- return f32(word^(word>>16u))*4.656612873077393e-10-1.;
+ return word^(word>>16u);
+}
+fn lattice(ij:vec2i,seed:u32)->f32{
+ return f32(wordAt(ij,seed))*4.656612873077393e-10-1.;
 }
 fn field2(xz:vec2f,seed:u32)->f32{
  let i=vec2i(floor(xz));
@@ -94,6 +118,7 @@ export class HeightAtlas {
     const laws = uniform(new Vector4(w.air.x, w.air.z, w.shear, s.warp))
     const strata = uniform(new Vector4(s.erosion, s.hardness, s.basin, 1 / s.wavelength))
     const scale = uniform(w.heightScale)
+    const remaining = uniform(w.remnants)
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode)
     this.kernel = Fn(() => {
@@ -101,7 +126,7 @@ export class HeightAtlas {
       const id = instanceIndex.mod(uint(STRIDE))
       const uv = vec2(float(id.mod(uint(HALO))), float(id.div(uint(HALO)))).sub(2)
       const coords = tile.xy.add(uv.mul(tile.z))
-      const y = deposit(coords, seed, laws, strata, scale, ...waves) as Node<'float'>
+      const y = deposit(coords, seed, laws, strata, scale, remaining, ...waves) as Node<'float'>
       dest.element(uint(tile.w).add(id)).assign(y)
     })()
       .computeKernel([64])

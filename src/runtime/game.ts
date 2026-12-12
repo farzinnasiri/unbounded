@@ -107,6 +107,7 @@ export class Game {
       this.controls.reset(spot?.tune ?? tune)
       this.clock.dropped = 0
       this.metrics.reset()
+      this.feedback.beginSample()
       this.prevQuality = ''
       this.prepare(this.sim.p, 0, 0)
       await this.land.warm(this.renderer)
@@ -196,6 +197,10 @@ export class Game {
     this.prepare(this.sim.p, this.sim.tick * DT, this.paused ? -1 : 0)
     this.draw(true)
   }
+  beginSample() {
+    this.metrics.beginSample()
+    this.feedback.beginSample()
+  }
   beginTrial(finish: () => void) {
     if (this.trial || !this.paused || this.loading || this.lost) return
     this.stop()
@@ -203,6 +208,7 @@ export class Game {
     this.trial = new Trial({ sim, clock, metrics, frame, playing: this.playing }, finish)
     this.playing = true
     this.sim = sim.fromStart()
+    this.feedback.beginTrial()
     this.metrics = new Metrics()
     this.clock = new Clock()
     this.frame = 0
@@ -215,6 +221,7 @@ export class Game {
     const { sim, clock, metrics, frame, playing } = this.trial.original
     this.playing = playing
     this.trial = undefined
+    this.feedback.endTrial()
     this.sim = sim
     this.clock = clock
     this.metrics = metrics

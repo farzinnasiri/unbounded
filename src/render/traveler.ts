@@ -576,6 +576,11 @@ export class Traveler {
     const flight = p.airborneBlend
     const soaring = smooth(0.18, 1.4, this.world.spec.density * this.world.spec.lift)
     const glide = flight * mix(0.18, 1, soaring)
+    // Tuck while clear of the salt, then reach for the ground before
+    // the body absorbs the impact. A loaded wing streams both boots aft.
+    const hop = flight * (1 - soaring)
+    const tuck =
+      hop * smooth(0.068, 0.39, p.airTime) * smooth(0.062, 0.36, p.clearance / Math.max(3, -p.vy))
     const dive = glide * smooth(0.14, 0.92, 0.42 * p.trim - 0.81 * p.pitch) * (1 - p.flare)
     const wing = clamp(p.spread * 1.15) * flight
     const lean = clamp(mix(0.71 * p.roll + 0.115 * p.lateral, p.roll * 0.84, glide), -0.86, 0.86)
@@ -641,7 +646,8 @@ export class Traveler {
       }
       const lift =
         (0.123 + 0.025 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing) * walk +
-        0.149 * (1 - glide) * flight
+        0.053 * (1 - glide) * flight +
+        tuck * (0.245 + 0.076 * sign + 0.064 * Math.sin(p.pitch * 2))
       this.palette.soles[k].value.set(p.x + tx, p.z + tz, p.y + ground + lift)
       delta.set(tx, ground + lift, tz)
       const perspective = d / Math.max(0.24, d - delta.dot(forward))
@@ -722,7 +728,7 @@ export class Traveler {
         y - 0.035 - 0.181 * s * Math.sin(angle),
         s,
         lean,
-        curve,
+        curve + 0.45 * tuck,
         -Math.sin(gait - 0.35) * s * walk + 0.16 * s * rest,
         glide,
       )
@@ -740,7 +746,8 @@ export class Traveler {
       const sweep = t * (0.084 + 0.092 * rush) * Math.sin(4.8 * t - clock * 0.75)
       const width =
         0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc - upright * (0.043 + 0.072 * t + 0.051 * arc)
-      const fan = (2.12 - 0.55 * t + 0.104 * Math.sin(t * 4.8)) * (1 - 0.32 * dive + 0.043 * p.flare)
+      const tension = clamp(0.37 * p.load)
+      const fan = (2.12 - 0.55 * t + 0.104 * Math.sin(t * 4.8)) * (1 - 0.25 * dive + 0.043 * p.flare)
       const billow = Math.sin(6.6 * t - clock * 0.97) * 0.103 * t
       for (let i = 0; i < cols; i++) {
         const u = (i / (cols - 1)) * 2 - 1,
@@ -756,13 +763,14 @@ export class Traveler {
           0.21 * u * lean +
           (billow + ripple + swell - flank) * t +
           0.125 * rush * arc +
+          0.18 * tuck * t +
           upright * (0.167 * u + 0.132 * (1 - smooth(0, 0.59, Math.abs(u - 0.13)))) * t2
         const wingX = fan * u - 0.13 * lean - 0.39 * layback * t + 0.023 * e * Math.sin(8 * t - clock)
         const wingY =
           -0.1 * e -
-          1.01 * t * (1 - 0.19 * e2) +
-          0.22 * e2 +
-          (0.31 * p.flare - 0.63 * dive) * e2 -
+          (1.01 - 0.17 * dive) * t * (1 - 0.22 * e2) +
+          0.17 * e2 +
+          (0.34 * p.flare + 0.24 * tension - 0.65 * dive) * e2 -
           0.063 * Math.sin(3.14 * e) +
           0.21 * Math.cos(4.1 * u + clock * 0.34) * e2 +
           (swell + 0.082 * Math.cos(4 * u - 0.55 * clock)) * (e + arc * 0.39) -
@@ -797,6 +805,7 @@ export class Traveler {
         0.32 * rush +
         0.162 * curve +
         0.16 * wing +
+        0.16 * tuck +
         0.163 * Math.cos(clock * 0.8 + i) +
         swell +
         0.181 * upright * i

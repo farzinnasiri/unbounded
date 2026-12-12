@@ -43,14 +43,14 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec
   let dist=distance(eye,p);
   let v=f.y;
   let time=climate.w;
-  let up=smoothstep(.35,5.,f.z);
+  let up=smoothstep(1.1,7.5,f.z);
   let down=smoothstep(.6,4.2,-f.z);
   let speed=clamp(f.w*.122,0.,1.);
   let seed=life.y;
   // Fade by emission point too, so no distant tip can appear when its
   // parent cell enters the scrolling window at three cells of separation.
   let coverage=1.-smoothstep(178.,255.,distance(life.zw,focus));
-  let view=smoothstep(11.,41.,dist)*(1.-smoothstep(140.,263.,dist));
+  let view=smoothstep(13.,47.,dist)*(1.-smoothstep(119.,254.,dist));
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
   return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
@@ -66,7 +66,7 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
   let phase=life.x;
   let seed=life.y;
   let fold=u+band.x+sin(7.*u+16.*v-.22*time)*.039;
-  let stripe=fold*13.8+sin(u*14.+v*9.)*.65;
+  let stripe=fold*17.3+sin(u*9.+v*7.)*.6;
   let grain=abs(fract(stripe)-.5);
   let width=clamp(fwidth(stripe)*.81,.01,.57);
   let fine=(1.-smoothstep(.009,.051+width,grain))*(1.-smoothstep(.04,.51,width));
@@ -81,12 +81,13 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
   let ripples=smoothstep(.31,.77,.5+.5*cos(17.*fold+6.*v+.25*flow+seed));
   // The strokes carry cool descending air, green level wind and the
   // warmer flashes of updrafts. Distance keeps each ink at its own value.
-  let green=mix(vec3f(.005,.46,.39),vec3f(.062,.995,.675),core);
-  var c=mix(green,vec3f(.84,.72,.084),up*.96);
+  let green=mix(vec3f(.002,.259,.329),vec3f(.014,.936,.531),core);
+  var c=mix(green,vec3f(.52,.909,.124),up*.64);
   c=mix(c,vec3f(.015,.195,.716),down*.94);
-  let highlight=mix(vec3f(.677,1.,.648),vec3f(1.,.945,.389),up);
+  let highlight=mix(vec3f(.34,1.,.768),vec3f(1.,.794,.224),up);
   c=mix(c,highlight,clamp(glint*.97+fine*.20+beam*.28+second*.46,0.,1.));
-  var alpha=(.036+core*.27+glint*.56+second*.28+fine*.146+beam*.215+.071*ripples)*(.81+.29*pulse);
+  var alpha=(.029+core*.51+glint*.65+second*.143+fine*.091+beam*.16+.043*ripples)*(.85+.26*pulse);
+  alpha*=.50+.60*smoothstep(.11,.82,.5+.5*cos(seed*2.7));
   alpha*=band.z*fringe;
   return vec4f(c*(.36+.73*climate.y),clamp(alpha,0.,.78));
 }

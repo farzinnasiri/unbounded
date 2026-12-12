@@ -41,7 +41,14 @@ export class ContactCues {
       this.landed = tick
     }
     this.skating = wet
-    if (p.grounded && step !== this.stride && sp > 0.28 && sp < 5 && tick - this.landed > HZ * 0.15)
+    if (
+      p.grounded &&
+      s.n.y > 0.74 &&
+      step !== this.stride &&
+      sp > 0.28 &&
+      sp < 5 &&
+      tick - this.landed > HZ * 0.15
+    )
       play('step', (0.27 + 0.5 * smooth(0.28, 2, sp)) * (1 - smooth(3, 5, sp)), tick)
     this.stride = step
     if (p.grounded) {
@@ -59,6 +66,12 @@ export class ContactCues {
         this.lastEdge = tick
       }
     } else this.turn = 0
+    // A wing takes a few ticks to settle after touchdown. Its old lift
+    // must not retrigger a pulse as airTime resets at every ground step.
+    if (p.grounded) {
+      this.diving = this.rising = this.loaded = false
+      return
+    }
     const extension = air * p.spread
     if (
       extension > 0.42 &&
@@ -68,21 +81,22 @@ export class ContactCues {
       this.opening = tick
       play('open', 0.46 + 0.47 * smooth(7, 26, sp), tick)
     }
+    if (p.airTime < 0.12 || tick - this.landed < 0.2 * HZ) return
     if (!this.diving && air > 0.64 && p.trim > 0.62 && p.pitch < -0.24 && p.load < 0.78) {
       this.diving = true
       play('drop', 0.38 + 0.51 * smooth(8, 25, sp), tick)
     }
-    if (p.trim < 0.28 || p.grounded) this.diving = false
+    if (p.trim < 0.28) this.diving = false
     if (!this.loaded && air > 0.78 && p.load > 1.84 && tick - this.opening > HZ * 0.38) {
       this.loaded = true
       play('catch', 0.4 + 0.55 * smooth(1.3, 3.3, p.load + 0.32), tick)
     }
-    if (p.load < 1.17 || p.grounded) this.loaded = false
+    if (p.load < 1.17) this.loaded = false
     if (!this.rising && extension > 0.36 && wind.y > 3.2 && p.vy > 1 && tick - this.opening > 0.58 * HZ) {
       this.rising = true
       play('lift', clamp(0.29 + wind.y * 0.055), tick)
     }
-    if (wind.y < 1.1 || p.grounded) this.rising = false
+    if (wind.y < 1.1) this.rising = false
   }
 }
 

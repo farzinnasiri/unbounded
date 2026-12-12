@@ -33,26 +33,49 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const stick = useRef(new Animated.ValueXY()).current
   const anchor = useRef(new Animated.ValueXY()).current
   const dial = useRef(new Animated.Value(c.input.tune)).current
+  const arrow = useRef(new Animated.Value(0)).current
+  const push = useRef(new Animated.Value(0)).current
   const active = useRef(new Animated.Value(0)).current
   const touched = useRef(new Animated.Value(0)).current
   const hold = useRef(new Animated.Value(0)).current
   useEffect(() => {
+    let previous: typeof c.visual | undefined
     c.changed = () => {
       const v = c.visual
-      const mx = Math.min(1, 1 / (Math.hypot(v.x, v.y) || 1)) * r * 0.646
-      stick.setValue({ x: mx * v.x, y: -mx * v.y })
-      active.setValue(+v.active)
-      touched.setValue(+(v.dial && !v.braking))
-      anchor.setValue({ x: v.active ? v.ox - p.x : 0, y: v.active ? v.oy - p.y : 0 })
-      dial.setValue(v.tune)
-      hold.setValue(+v.braking)
+      const old = previous
+      previous = v
+      // The touch stream can run faster than rendering. Only notify
+      // the parts of the pad that actually changed on this sample.
+      if (old?.x !== v.x || old.y !== v.y) {
+        const strength = Math.hypot(v.x, v.y)
+        const mx = Math.min(1, 1 / (strength || 1)) * r * 0.646
+        const destination = { x: mx * v.x, y: -mx * v.y }
+        if (!v.active && old?.active && !game.options.reducedMotion) {
+          Animated.spring(stick, {
+            toValue: destination,
+            stiffness: 610,
+            damping: 32,
+            mass: 0.48,
+            useNativeDriver: false,
+            isInteraction: false,
+          }).start()
+        } else stick.setValue(destination)
+        arrow.setValue(strength > 0.03 ? Math.atan2(v.x, v.y) : 0)
+        push.setValue(Math.min(1, strength))
+      }
+      if (old?.active !== v.active) active.setValue(+v.active)
+      if (old?.dial !== v.dial || old.braking !== v.braking) touched.setValue(+(v.dial && !v.braking))
+      if (old?.active !== v.active || old.ox !== v.ox || old.oy !== v.oy)
+        anchor.setValue({ x: v.active ? v.ox - p.x : 0, y: v.active ? v.oy - p.y : 0 })
+      if (old?.tune !== v.tune) dial.setValue(v.tune)
+      if (old?.braking !== v.braking) hold.setValue(+v.braking)
     }
     c.resize(p)
     return () => {
       c.changed = () => {}
       c.cancel()
     }
-  }, [c, anchor, dial, hold, stick, r, p, active, touched])
+  }, [c, game, anchor, dial, hold, stick, r, p, active, touched, arrow, push])
   useEffect(() => {
     if (Platform.OS !== 'web' || !area.current) return
     const el = area.current as unknown as HTMLDivElement
@@ -138,6 +161,10 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)
   const tuning = game.land.world.spec.family === 'salt' ? 'EDGE' : 'WING'
+  const direction = arrow.interpolate({
+    inputRange: [-Math.PI, Math.PI],
+    outputRange: ['-180deg', '180deg'],
+  })
   return (
     <View style={StyleSheet.absoluteFill} ref={area} testID="controls" {...native}>
       <Animated.View
@@ -172,6 +199,14 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
         </Svg>
         <Animated.View style={[styles.grip, { opacity: active }]} />
         <Animated.View
+          style={[StyleSheet.absoluteFill, { opacity: push, transform: [{ rotate: direction }] }]}
+        >
+          <Svg width="100%" height="100%" viewBox="0 0 128 128">
+            <Path d="M56 14L64 6 72 14 67 15 67 55 61 55 61 15Z" fill={gold} />
+            <Path d="M44 4Q64 -2 84 4" stroke={gold} strokeWidth={4} fill="none" strokeLinecap="round" />
+          </Svg>
+        </Animated.View>
+        <Animated.View
           style={[
             styles.knob,
             {
@@ -180,6 +215,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
               borderRadius: knob / 2,
               transform: [
                 ...stick.getTranslateTransform(),
+                { rotate: direction },
                 { scale: active.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] }) },
               ],
             },
@@ -280,7 +316,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(12,48,68,.29)',
+    backgroundColor: 'rgba(12,48,68,.33)',
   },
   grip: { position: 'absolute', inset: -3, borderRadius: 100, borderWidth: 3, borderColor: '#fffce8' },
   knob: {

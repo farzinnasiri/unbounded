@@ -69,6 +69,22 @@ describe('sound and haptic drivers', () => {
     expect(f.ground).toBe(0)
     expect(s.p).toEqual(reference.p)
   })
+  it('suppresses leftover wing cues on a high-speed landing in a thermal', () => {
+    const world = new World({ ...defaults.wind, seed: 1957 }),
+      sim = new Simulation(world, world.launch(), 0.79)
+    const input = { ...neutral(0.79), drive: 1 }
+    const cues = new ContactCues()
+    const hits: Cue[] = []
+    for (let i = 0; i < 10 * HZ; i++) {
+      sim.step(input)
+      cues.update(sim, (cue) => {
+        hits.push(cue)
+        if (['drop', 'lift', 'catch', 'open'].includes(cue)) expect(sim.p.grounded).toBe(false)
+      })
+    }
+    expect(hits).toContain('land')
+    expect(hits.filter((x) => x === 'lift').length).toBeLessThan(3)
+  })
   it('makes a single edge bite during a sustained carve and distinguishes brine from rock', () => {
     const w = new World({ ...defaults.salt, relief: 0 }),
       s = new Simulation(w, w.launch())

@@ -66,12 +66,16 @@ export class ChaseCamera {
     const reach = (6.14 + this.boom) * o.follow
     const ahead = world.height(p.x + fx * reach * 1.45, p.z + fz * reach * 1.45)
     const path = Math.atan2(ahead - p.y, reach * 1.45)
-    const tilt = clamp(path, -0.45, 0.56) * mix(0.48, 0.24, wing) + clamp(p.pitch, -0.7, 0.67) * 0.32
+    // Close to a slope, lead along its tangent. In free flight, follow
+    // the path through the air so a pullout brings the horizon back down.
+    const tilt =
+      clamp(path, -0.45, 0.56) * mix(0.48, 0.073, wing) +
+      clamp(p.pitch, -0.88, 0.8) * mix(0.32, 0.54, flight)
     this.pitch = follow(this.pitch, tilt, 3.8)
     const trail = reduced ? 0 : 0.046 * fast * (1 - wing)
     this.rise = follow(
       this.rise,
-      0.303 - trail + wing * 0.122 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
+      0.303 - trail + wing * 0.094 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
       5,
     )
     const high = reach * Math.sin(this.rise)
@@ -94,7 +98,9 @@ export class ChaseCamera {
     let brace = 0
     if (p.clearance < 5) {
       const ny = world.normal(p.x, p.z, this.ground).y
-      brace = Math.acos(clamp(ny)) * 0.82 * smooth(0.77, 0.24, ny) * smooth(5, 0, p.clearance)
+      const ascent = -(this.ground.x * fx + this.ground.z * fz)
+      const ease = 1 - 0.89 * smooth(0.05, 0.81, ascent) * smooth(2, 14, p.vy)
+      brace = Math.acos(clamp(ny)) * 0.82 * smooth(0.77, 0.24, ny) * smooth(5, 0, p.clearance) * ease
     }
     const delta = Math.max(brace, Math.atan2(high + extra, back)) - this.rise
     this.lift = Math.max(delta, Math.min(1.54 - this.rise, follow(this.lift, delta, 5.2)))
@@ -111,7 +117,7 @@ export class ChaseCamera {
       (reduced ? 0.16 : 0.22) +
       0.04 * wing +
       this.pitch * led +
-      reach * (0.102 * this.dive + 0.026 * fast * (1 - wing)) -
+      reach * (0.079 * this.dive + 0.026 * fast * (1 - wing)) -
       (reduced ? 0 : 0.072 * p.landing)
     const anticipate = p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight)
     this.target.set(

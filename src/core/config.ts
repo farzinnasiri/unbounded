@@ -46,7 +46,7 @@ export const defaults: Record<Family, Signature> = {
   wind: {
     version: 1,
     family: 'wind',
-    seed: 1957,
+    seed: 136,
     gravity: 8.35,
     friction: 0.19,
     density: 2.7,

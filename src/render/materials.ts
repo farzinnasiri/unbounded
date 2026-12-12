@@ -124,7 +124,7 @@ fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
 const rockCode =
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,
-   patinaTex:vec4f,grainMap:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f) -> vec3f {
+   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
@@ -137,6 +137,13 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let wet=1.-smoothstep(-.25,.04,a.z);
   let sky=1.-clamp(dot(n,-d),0.,1.);
   let close=1.-smoothstep(20.,155.,dist);
+  // Two upright plates retain a readable grain on steep faces where
+  // a planar texture stretches to a single streak. Cut horizontal beds
+  // through both plates at the same elevation.
+  let wall=smoothstep(.071,.43,slope);
+  let split=n.x*n.x/max(.0001,dot(n.xz,n.xz));
+  let plates=mix(faceZ,faceX,split);
+  let grainMap=mix(surfaceGrain,plates,.82*wall);
   let pigment=patinaTex.x-.5;
   let wash=grainMap.x-.5;
   let chip=grainMap.y-.5;
@@ -149,6 +156,12 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let aa=fwidth(bed)*.073;
   let contour=(1.-smoothstep(.004,.006+aa,edge))*(1.-smoothstep(.026,.13,aa));
   let seam=smoothstep(.15,.26,brush+.49*chip);
+  let slip=plates.x-.5;
+  let knot=plates.y-.5;
+  let layersY=(p.y+4.4*pigment+.66*slip+.15*knot)*.226;
+  let ridgeWidth=fwidth(layersY);
+  let floorBand=(1.-smoothstep(.007,.032+ridgeWidth,abs(fract(layersY)-.5)))*(1.-smoothstep(.08,.38,ridgeWidth));
+  let splits=smoothstep(.074,.21,.65*knot+slip+.28*dry)*wall;
   let soleil=smoothstep(-.096,.04,direct+scatter);
   let crisp=smoothstep(.16,.232,direct+scatter);
   let coat=smoothstep(.165,.23,slope+.19*pigment+.63*scatter);
@@ -158,9 +171,14 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   // is white on a flat or sunlit shelf and inky on a cut bank.
   let powder=mix(vec3f(.655,.867,.943),vec3f(1.,.992,.973),crisp);
   let ice=mix(vec3f(.035,.264,.436),vec3f(.23,.684,.826),soleil);
-  let cutRock=mix(vec3f(.026,.173,.287),vec3f(.71,.886,.929),crisp);
+  let lit=smoothstep(.1,.20,direct+.18*slip+.12*knot);
+  let cutRock=mix(vec3f(.019,.185,.282),vec3f(.766,.915,.952),lit);
   var basin=mix(powder,mix(ice,cutRock,face),coat);
-  basin=mix(basin,vec3f(.994,.992,.962),abrasion*face*.62);
+  basin=mix(basin,vec3f(.994,.992,.962),abrasion*face*.47);
+  let shaleCut=floorBand*wall*smoothstep(-.21,.17,slip+.6*knot);
+  let fracture=clamp(.65*shaleCut+.47*splits,0.,.9);
+  basin=mix(basin,mix(vec3f(.061,.586,.779),vec3f(.068,.206,.341),lit),fracture);
+  basin+=vec3f(.041,.125,.162)*wall*(slip+1.6*knot);
   basin=mix(basin,vec3f(.0,.63,.876),contour*.32*(1.-.76*face)*smoothstep(-.095,.071,wash+.4*brush));
   basin+=vec3f(.072,.062,.047)*seam-vec3f(.033,.026,.015)*(1.-soleil);
   basin+=.15*pigment+.074*wash+.081*chip+.059*dry;
@@ -180,7 +198,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let film=mix(brine,mirror,wet*clamp(.48+.29*sky*sky+.13*brush,0.,.9));
   let glass=film+vec3f(.08,.063,.071)*brush+gleam+shine*(.4+glint*.76);
   basin=mix(basin,glass,shoal*(1.-coat*.76));
-  basin+=vec3f(.7,.44,.28)*foam;
+  basin+=vec3f(.7,.44,.28)*foam*(1.-smoothstep(.051,.4,p.y))*(1.-wall);
   // Dried rafts break into short veined scales in the shallows. Give the
   // eye a few stable marks to pass before the far wall of the basin.
   let local=1.-smoothstep(8.,39.,dist);
@@ -190,8 +208,8 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   basin=mix(basin,mix(vec3f(.167,.667,.765),vec3f(.994,1.,1.),shoal),crust);
   // Laminated blue shale and a dry ochre cap. Lighting is deliberately
   // quantised into printed planes, with thin chips breaking the joins.
-  let shale=mix(vec3f(.003,.180,.387),vec3f(.009,.540,.650),smoothstep(-.33,.18,direct+pigment*.46));
-  let verdigris=mix(shale,vec3f(.081,.687,.638),.75*crisp);
+  let shale=mix(vec3f(.012,.139,.341),vec3f(.009,.484,.672),smoothstep(-.33,.18,direct+pigment*.46));
+  let verdigris=mix(shale,vec3f(.062,.632,.654),.78*crisp);
   let cap=mix(vec3f(.386,.732,.678),vec3f(.997,.895,.68),smoothstep(.006,.15,direct+scatter));
   let mesa=smoothstep(.764,.841,n.y+scatter+.117*pigment);
   let abrasionValue=.076*brush+.045*wash+.082*chip+.022*dry+.059*grain;
@@ -202,9 +220,11 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let cliffs=sin(bed*1.52+pigment*8.+.3*chip);
   let striae=(1.-smoothstep(.0,.11+aa,abs(cliffs)))*(1.-smoothstep(.002,.059,aa));
   loomRock+=abrasionValue+pigment*.28+.05*seam+.065*striae*(1.-mesa);
+  loomRock+=vec3f(.19,.132,.034)*shaleCut+vec3f(.078,.127,.097)*splits;
+  loomRock*=1.-.12*smoothstep(.017,.095,abs(knot))*wall;
   loomRock+=vec3f(.123,.078,.011)*smoothstep(.36,.79,direct)*mesa;
-  let mist=exp(-max(0.,p.y)*.019)*.54;
-  loomRock=mix(loomRock,vec3f(.012,.312,.699),mist);
+  let mist=exp(-max(0.,p.y)*.015)*.59;
+  loomRock=mix(loomRock,vec3f(.005,.258,.644),mist);
   var c=mix(basin,loomRock,loom);
   let overcast=smoothstep(.56,.62,clouds.r+.16*(clouds.g-.5));
   c*=mix(1.,.81,overcast*(.35+.65*loom));
@@ -229,7 +249,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.38*penumbra,0.,.82);
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
   c+=vec3f(.092,.012,-.066)*(1.-smoothstep(.18,.6,sun.y))*day;
-  let fogColor=mix(vec3f(.163,.714,.914),vec3f(.141,.631,.698),loom);
+  let fogColor=mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom);
   let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
   let fog=1.-exp(-dist*climate.z*(1.+loom*mist*1.6));
   let sundust=pow(f,6.)*day;
@@ -351,6 +371,8 @@ export class Pigments {
       shade,
       this.soles[0],
       this.soles[1],
+      texture(this.print, positionWorld.zy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
+      texture(this.print, positionWorld.xy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
     )
     return m
   }

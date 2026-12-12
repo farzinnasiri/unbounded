@@ -32,16 +32,35 @@ export class Controls {
   private pad = pads(390, 844)
   changed: () => void = () => {}
   touch: (cue: TouchCue) => void = () => {}
+  private get steer() {
+    const k = this.keys
+    return clamp(
+      this.stickX + +(k.has('KeyD') || k.has('ArrowRight')) - +(k.has('KeyA') || k.has('ArrowLeft')),
+      -1,
+      1,
+    )
+  }
+  private get drive() {
+    const k = this.keys
+    return clamp(
+      this.stickY + +(k.has('KeyW') || k.has('ArrowUp')) - +(k.has('KeyS') || k.has('ArrowDown')),
+      -1,
+      1,
+    )
+  }
   get visual() {
+    const x = this.steer,
+      y = this.drive,
+      move = this.move !== -1
     return {
-      x: this.stickX,
-      y: this.stickY,
+      x,
+      y,
       tune: this.input.tune,
       braking: this.mode === 'brake' || this.keys.has('Space'),
-      active: this.move !== -1,
-      dial: this.dial !== -1,
-      ox: this.ox,
-      oy: this.oy,
+      active: move || !!(x || y),
+      dial: this.dial !== -1 || this.keys.has('KeyE') || this.keys.has('KeyQ'),
+      ox: move ? this.ox : this.pad.x,
+      oy: move ? this.oy : this.pad.y,
     }
   }
   resize(pad: Pads) {
@@ -142,16 +161,8 @@ export class Controls {
   read() {
     const k = this.keys,
       i = this.input
-    i.steer = clamp(
-      this.stickX + +(k.has('KeyD') || k.has('ArrowRight')) - +(k.has('KeyA') || k.has('ArrowLeft')),
-      -1,
-      1,
-    )
-    i.drive = clamp(
-      this.stickY + +(k.has('KeyW') || k.has('ArrowUp')) - +(k.has('KeyS') || k.has('ArrowDown')),
-      -1,
-      1,
-    )
+    i.steer = this.steer
+    i.drive = this.drive
     i.brake = this.mode === 'brake' || k.has('Space')
     if (k.has('KeyE') || k.has('KeyQ')) this.wheel((+k.has('KeyE') - +k.has('KeyQ')) * DT * 0.68)
     return i

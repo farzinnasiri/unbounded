@@ -33,6 +33,16 @@ function Play({ retry }: { retry: () => void }) {
   const [menu, setMenu] = useState<'world' | 'lab' | 'test' | 'report' | null>(null)
   const [hud, setHud] = useState<Hud>('fps')
   const [busy, setBusy] = useState(true)
+  const [waiting, setWaiting] = useState(false)
+  useEffect(() => {
+    // Leave the previous frame visible during a quick world switch.
+    if (!game || !busy) {
+      setWaiting(false)
+      return
+    }
+    const delay = setTimeout(() => setWaiting(true), 215)
+    return () => clearTimeout(delay)
+  }, [game, busy])
   const insets = useSafeAreaInsets()
   const { width, height } = useWindowDimensions()
   const openLab = useCallback(() => setMenu('lab'), [])
@@ -222,7 +232,7 @@ function Play({ retry }: { retry: () => void }) {
           }}
         />
       )}
-      {(busy || error !== '') && (
+      {((busy && (!game || waiting)) || error !== '') && (
         <View style={styles.loading}>
           <View style={styles.seal} />
           <Text style={styles.kicker}>UNBOUNDED</Text>

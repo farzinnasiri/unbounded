@@ -106,7 +106,7 @@ export class Landscape {
     m.dome.position.copy(cam.position)
     this.traveler.update(p, wind, sim.n, time, cam)
     this.passage.tracks.update(trace, time, this.traveler.tips, p)
-    this.passage.flecks.update(p, trace, time, wind)
+    this.passage.flecks.update(p, trace, time, wind, o.reducedMotion || !!this.camera.manual)
   }
   private mirror(enabled: boolean) {
     const c = this.camera.lens

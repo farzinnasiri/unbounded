@@ -28,6 +28,7 @@ export class Feedback {
   private sound?: Soundscape
   private motion = new Resonance()
   private counts: Partial<Record<Cue, number>> = {}
+  private saved?: { counts: Partial<Record<Cue, number>>; peak: number; contacts: ContactCues }
   private unlocked = false
   private pending = false
   private paused = true
@@ -165,6 +166,22 @@ export class Feedback {
       this.suspendTimer = undefined
       if (this.paused || this.options.volume === 0) void audio.ctx.suspend().catch(this.failure)
     }, 82)
+  }
+  beginSample() {
+    this.counts = {}
+    if (this.sound) this.sound.peak = 0
+  }
+  beginTrial() {
+    this.saved = { counts: this.counts, peak: this.sound?.peak ?? 0, contacts: this.contacts }
+    this.contacts = new ContactCues()
+    this.beginSample()
+  }
+  endTrial() {
+    if (!this.saved) return
+    this.counts = this.saved.counts
+    this.contacts = this.saved.contacts
+    if (this.sound) this.sound.peak = this.saved.peak
+    this.saved = undefined
   }
   report() {
     const engine = this.sound

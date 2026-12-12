@@ -289,14 +289,21 @@ export class Simulation {
       const free = drive <= 0.01 && Math.abs(steering) < 0.01 && !input.brake
       // On a steep bank total speed can be high while the horizontal
       // bearing is undefined. Never whip the camera through a half-turn.
-      if (free) {
-        const confidence = smooth(1.35, 5, Math.hypot(v.x, v.z))
-        p.yaw = angle(p.yaw + DT * confidence * clamp(2.35 * angle(bearing - p.yaw), -1.32, 1.32))
+      // When the climb runs out the boots start sliding backwards. Let
+      // gravity carry them down the fall line even if a thumb is still
+      // pushing up. Steering keeps priority over passive alignment.
+      const slipping = smooth(0.9, 0.64, n.y) * smooth(0.12, 0.68, -v.y / (sp || 1))
+      const align = free
+        ? smooth(1.35, 5, Math.hypot(v.x, v.z))
+        : slipping * smooth(0.28, 2.1, sp) * (1 - smooth(0.12, 0.68, Math.abs(p.turn)))
+      if (align) {
+        p.yaw = angle(p.yaw + DT * align * clamp(2.35 * angle(bearing - p.yaw), -1.32, 1.32))
       }
       const delta = angle(p.yaw - bearing)
       if (sp > 1e-5) {
         const maxTurn = DT * (1.15 + edge * 2 + 2 * smooth(10, 0, sp))
-        const carve = clamp(delta * (2.5 + edge * 12) * DT, -maxTurn, maxTurn) * (free ? 0.13 : 1)
+        const authority = free ? 0.13 : 1 - slipping * smooth(0.65, 2.12, Math.abs(delta))
+        const carve = clamp(delta * (2.5 + edge * 12) * DT, -maxTurn, maxTurn) * authority
         const dir = unit(set(this.d, Math.sin(bearing + carve), 0, -Math.cos(bearing + carve)))
         dir.y = -(n.x * dir.x + n.z * dir.z) / n.y
         scale(unit(dir), sp)
@@ -317,10 +324,15 @@ export class Simulation {
             smooth(0.015, 0.14, throttle) *
             smooth(8, 3, sp)
           : 0
+      // A boot can push along a bank, but loses purchase when its
+      // direction points up a wall. Keep the existing velocity intact so
+      // a fast approach still carries the traveler over a steep lip.
+      const purchase =
+        (1 - 0.94 * smooth(0.39, 0.83, d.y)) * (1 - slipping * smooth(0.52, 2.01, Math.abs(delta)))
       const power = input.brake
         ? 0
         : Math.min(11.8 * throttle + traction, Math.max(0, (target - dot(v, d)) * 5 + traction))
-      add(f.drive, d, power)
+      add(f.drive, d, power * purchase)
       add(v, f.drive, DT)
     } else {
       // Velocity leads the camera and scout in flight, with a small wind

@@ -8,9 +8,10 @@ import {
   InstancedBufferAttribute,
   Mesh,
   MeshBasicNodeMaterial,
+  Vector4,
 } from 'three/webgpu'
-import { attribute, cameraWorldMatrix, positionGeometry, vec4 } from 'three/tsl'
-import { type Trace, HISTORY, span } from '../core/trace'
+import { attribute, cameraWorldMatrix, positionGeometry, uniform, screenUV, varying } from 'three/tsl'
+import { type Trace, HISTORY, span, TRACE_TICKS } from '../core/trace'
 import type { World } from '../core/world'
 import { DT, type Pose } from '../core/sim'
 import { hash, mix, smooth, clamp, type V3 } from '../core/math'
@@ -23,33 +24,35 @@ const wakeCode =
 fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
   let wing=step(1.5,t.w);
   let u=t.x;
-  let age=t.z;
+  let signedAge=t.z;
+  let age=max(.0,signedAge);
   let strength=t.w-2.*wing;
   let wet=contact.x;
   let load=contact.y;
-  let uv=vec2f(u*24.,t.y*3.1);
+  let uv=vec2f(u*29.,t.y*4.8);
   let fiber=value2(uv);
   let grit=value2(uv*vec2f(3.2,1.8));
   let brush=smoothstep(.22,.62,.65*fiber+.35*grit);
-  let spread=age*(.072+.53*wet)*(1.+.21*abs(load));
-  let tooth=(fiber-.5)*(.081+.36*age)+(grit-.5)*(.044+.12*age);
+  let spread=age*(.18+1.67*wet)*(1.+.37*abs(load))*(.65+.74*fiber);
+  let tooth=(fiber-.5)*(.101+.63*age)+(grit-.5)*(.071+.34*age);
   let left=u-contact.z+spread*(1.+.64*load);
   let right=u-contact.w-spread*(1.-.64*load);
   let delta=min(abs(left),abs(right));
   let outside=clamp(.5-sign(u)*load*.5,0.,1.);
-  let width=(.012+.023*wet+.022*outside+.22*age)*(.51+.76*brush);
+  let width=(.019+.061*wet+.048*outside+.37*age)*(.37+.89*brush);
   let edge=abs(delta+tooth);
   let core=1.-smoothstep(.0,width*1.15,edge);
-  let foam=(1.-smoothstep(.001,.017+.022*age,abs(edge-width)))*brush*smoothstep(.22,.7,grit);
-  let wash=(1.-smoothstep(.006,.18+.18*age,edge))*wet*(.04+.26*brush);
+  let foam=(1.-smoothstep(.0,.048+.067*age,abs(edge-width)))*smoothstep(.44,.9,grit*.65+fiber*.55);
+  let wash=(1.-smoothstep(.006,.16+.49*age,edge))*wet*(.07+.31*brush);
   let ink=mix(vec3f(.029,.36,.53),vec3f(.017,.107,.695),wet);
-  var c=mix(ink,vec3f(.9,1.,1.),clamp(foam*(1.55+wet)+.58*grit*brush,0.,1.));
-  var a=min(1.,.53*core+1.23*foam+wash)*(.68+.33*outside);
+  var c=mix(ink,vec3f(.94,1.,1.),clamp(foam*(1.3+wet)+.27*grit*brush,0.,1.));
+  var a=min(1.,.78*core+1.32*foam+wash)*(.57+.57*outside);
   let loom=climate.x;
   c=mix(c,vec3f(1.,.91,.54),loom);
-  let life=mix(.36,.79,wet)*(.49+.55*fiber);
-  let fade=1.-smoothstep(.015,life,age);
-  a*=fade*fade*(.38+.53*wet)*(.35+.71*brush)*(1.-.86*loom);
+  let life=mix(.15,.168,wet)*(.46+.77*fiber)*(.58+.88*outside);
+  let fade=1.-smoothstep(.007,life,age);
+  a*=fade*fade*(.34+.62*wet)*(.17+.85*brush)*(1.-.86*loom);
+  a*=(1.-smoothstep(.81,1.14,abs(u)))*smoothstep(-.018,.0,signedAge);
   let mist=1.-smoothstep(.0,.97,abs(u));
   let tipFade=1.-smoothstep(.045,.5,age);
   c=mix(c,vec3f(1.,.93,.63),wing);
@@ -124,18 +127,22 @@ export class Tracks {
         }
       }
       const root = !i && p.grounded && s.foot > 0
+      // Extend the front row to the leading boot. At the rear one
+      // the pigment starts later by the actual distance between soles.
+      const forward = root ? s.wet * Math.abs(s.lead) : 0
+      const delay = s.wet * s.lead * Math.sign(s.right - s.left)
       for (let u = 0; u < 5; u++) {
         const d = (u * 0.5 - 1) * span
-        out[j++] = (root ? p.x : s.x) + s.dx * d
+        out[j++] = (root ? p.x : s.x) + s.dx * d + s.dz * forward
         out[j++] = s.ground[u] + 0.018 + (root ? p.y - s.y : 0)
-        out[j++] = (root ? p.z : s.z) + s.dz * d
+        out[j++] = (root ? p.z : s.z) + s.dz * d - s.dx * forward
         this.contact[k] = s.wet
         this.contact[k + 1] = s.edge
         this.contact[k + 2] = s.left
         this.contact[k + 3] = s.right
         data[k++] = d
         data[k++] = s.path
-        data[k++] = age
+        data[k++] = age + (clamp(2.6 * d, -1, 1) * delay - forward) / Math.max(s.speed, 4)
         data[k++] = s.foot
       }
       for (let side = -1; side <= 1; side += 2) {
@@ -178,25 +185,63 @@ export class Tracks {
 
 // Instanced camera-facing splinters of salt, windborne seeds and flecks of
 // sunlight. Each instance has one centre/radius and one style parameter.
+// Near particles sit in a moving lattice around the eye. Project a
+// short exposure of the actual air-relative velocity into the image
+// plane. A dive or a crosswind makes a different streak. Keep the centre
+// clear, avoid a postprocess and pass no history between render frames.
+const fleckPosition = `
+fn drifting(local:vec3f,instance:vec4f,style:vec2f,basis:mat4x4f,velocity:vec4f,flow:vec4f) -> vec4f {
+  let eye=basis[3].xyz;
+  let right=basis[0].xyz;
+  let up=basis[1].xyz;
+  let back=basis[2].xyz;
+  if (style.x<1.5) {
+    return vec4f(instance.xyz+(local.x*right+local.y*up)*instance.w,style.y);
+  }
+  let drifted=instance.xyz+flow.xyz*(.73+.27*style.y)-eye;
+  let p=drifted-16.*round(drifted/16.);
+  let dist=length(p);
+  let forward=-dot(p,back);
+  if(forward<1.3 || dist>=7.95 || velocity.w<.001){
+    return vec4f(eye-back,0.);
+  }
+  let projected=vec2f(dot(p,right),dot(p,up))/forward;
+  let motion=vec2f(dot(velocity.xyz,right),dot(velocity.xyz,up))+projected*dot(velocity.xyz,back);
+  let magnitude=length(motion);
+  let along=(motion+vec2f(0.,.0001))/max(.0001,magnitude);
+  let across=vec2f(along.y,-along.x);
+  let label=instance.w;
+  let extension=min(.32,magnitude*.013)*velocity.w;
+  let q=along*(local.y*(label+extension))+across*(local.x*label);
+  let fade=smoothstep(1.3,3.,forward)*(1.-smoothstep(5.2,7.95,dist));
+  return vec4f(eye+p+q.x*right+q.y*up,fade*(.31+.64*style.y)*velocity.w);
+}`
 const dustCode = `
-fn fleck(q:vec2f,style:vec2f,climate:vec4f) -> vec4f {
-  let fire=style.x;
+fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
+  let streak=step(1.5,style.x);
+  let fire=style.x-2.*streak;
   let d=length(q*vec2f(1.52,.98));
   let edge=1.-smoothstep(.27,.65,d);
   let bloom=(1.-smoothstep(.1,1.13,d))*.46;
   let flame=mix(vec3f(1.,.49,.035),vec3f(1.,.96,.6),edge);
   let spray=mix(vec3f(.19,.82,.98),vec3f(.97,1.,1.),edge);
   let c=mix(spray,flame,fire);
-  return vec4f(c*(.41+.84*climate.y),min(1.,edge+bloom)*style.y);
+  let side=length((screen-vec2f(.5,.53))*vec2f(1.,.83));
+  let window=mix(1.,smoothstep(.15,.43,side),streak);
+  return vec4f(c*(.41+.84*climate.y),min(1.,edge+bloom)*alpha*window);
 }
 `
-const motes = 510
+const nearCount = 228
+// Contact at most 26 stamps × 9 grains, plus 228 dust and the close layer.
+const motes = 26 * 9 + 228 + nearCount
 class Flecks {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly centers = new Float32Array(motes * 4)
   private readonly styles = new Float32Array(motes * 2)
   private count = 0
   private readonly cloud = new Float32Array(228 * 4)
+  private readonly velocity = uniform(new Vector4())
+  private readonly flow = uniform(new Vector4())
   constructor(
     readonly world: World,
     palette: Pigments,
@@ -210,16 +255,40 @@ class Flecks {
     g.setIndex([0, 1, 2, 2, 1, 3])
     const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
     const center = attribute('particle', 'vec4')
-    m.positionNode = center.xyz.add(cameraWorldMatrix.mul(vec4(positionGeometry.mul(center.w), 0)).xyz)
+    const offset = shader<'vec4'>(
+      fleckPosition,
+      positionGeometry,
+      center,
+      attribute('style', 'vec2'),
+      cameraWorldMatrix,
+      this.velocity,
+      this.flow,
+    )
+    m.positionNode = offset.xyz
     m.colorNode = shader<'vec4'>(
       dustCode,
       attribute('corner', 'vec2'),
       attribute('style', 'vec2'),
       palette.climate,
+      varying(offset.w),
+      screenUV,
     )
     this.mesh = new Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
+    const fire = world.spec.family === 'wind' ? 3 : 2
+    for (let i = 0; i < nearCount; i++) {
+      const n = Math.imul(i + 1, 0x7359a) ^ world.spec.seed
+      const h = hash(n)
+      this.put(
+        (16 * (h & 1023)) / 1024,
+        (16 * ((h >>> 10) & 1023)) / 1024,
+        (16 * ((h >>> 20) & 1023)) / 1024,
+        0.009 + 0.017 * ((hash(n + 15) & 255) / 255),
+        fire,
+        (hash(n + 11) & 255) / 255,
+      )
+    }
     for (let i = 0; i < this.cloud.length; i++)
       this.cloud[i] = hash(i + world.spec.seed) * 2.3283064365386963e-10
   }
@@ -232,8 +301,8 @@ class Flecks {
     this.styles[i * 2] = type
     this.styles[i * 2 + 1] = opacity
   }
-  update(p: Pose, trace: Trace, time: number, wind: { x: number; y: number; z: number }) {
-    this.count = 0
+  update(p: Pose, trace: Trace, time: number, wind: V3, reducedMotion: boolean) {
+    this.count = nearCount
     const loom = +(this.world.spec.family === 'wind')
     const seed = this.world.spec.seed
     for (let i = 0; i < Math.min(trace.count, 26); i++) {
@@ -241,7 +310,7 @@ class Flecks {
         age = time - s.tick * DT
       if (age < 0 || s.foot <= 0) continue
       const pressure = clamp((0.31 * s.speed) / 25 + 0.13 * s.load + 0.55 * Math.abs(s.edge) + s.shock)
-      const count = 2 + Math.floor(pressure * 5.2 + s.wet * 2)
+      const count = 1 + Math.floor(pressure * 5.2 + s.wet * 1.8)
       for (let k = 0; k < count; k++) {
         const h = hash(seed + Math.imul(s.tick, 0x75abc1) + k * 79)
         const a = (h & 1023) / 1024,
@@ -251,12 +320,12 @@ class Flecks {
         const high = age * (a * impulse + 0.35 - 0.5 * age * this.world.spec.gravity)
         if (high < 0) continue
         const d = (side === 1 ? s.right : s.left) + side * (b * 0.081 + age * (0.24 + b * 1.16) * impulse)
-        const drift = age * (0.8 + 1.7 * b)
+        const drift = age * (0.8 + 1.7 * b) + side * s.lead * s.wet
         this.put(
           s.x + s.dx * d + s.dz * drift + age * s.wx * 0.14,
           s.y + 0.034 + high + (s.ground[side > 0 ? 3 : 1] - s.y) * 0.65,
           s.z + s.dz * d - s.dx * drift + age * s.wz * 0.14,
-          (0.008 + 0.029 * b) * (0.52 + pressure),
+          (0.007 + 0.024 * b) * (0.52 + pressure),
           loom * 0.67,
           s.foot * (1 - smooth(0.09, 0.62, age)) * (1 - 0.5 * loom),
         )
@@ -269,11 +338,20 @@ class Flecks {
       az = 0
     for (let i = 0; i < Math.min(trace.count, 46); i++) {
       const s = trace.ago(i),
-        factor = (1 - i / 46) * 4 * DT
+        factor = (1 - i / 46) * TRACE_TICKS * DT
       ax += s.wx * factor
       ay += s.wy * factor
       az += s.wz * factor
     }
+    const vx = wind.x - p.vx,
+      vy = wind.y - p.vy,
+      vz = wind.z - p.vz
+    const exposure = reducedMotion
+      ? 0
+      : smooth(9, 28, Math.hypot(vx, vy, vz)) * smooth(3, 14, Math.hypot(p.vx, p.vy, p.vz))
+    this.velocity.value.set(vx, vy, vz, exposure)
+    const drift = time * this.world.spec.wind * 0.43
+    this.flow.value.set(this.world.air.x * drift + ax, ay * 0.63, this.world.air.z * drift + az, 0)
     const cloud = this.cloud,
       volume = loom ? 38 : 29
     for (let i = 0; i < (loom ? 228 : 82) * 4; i += 4) {

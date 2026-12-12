@@ -91,6 +91,20 @@ describe('world fields', () => {
       expect(still.windAt(x, 35, 18, v3())).toEqual(v3())
     }
   })
+  it('keeps dissolved mineral shelves continuous across the wind-aligned grid', () => {
+    const w = new World(defaults.salt)
+    const f = w.air
+    // Probe both axes near each seam of the unwarped field. Wind
+    // shear and local fluting displace the actual fracture slightly.
+    for (let i = -9; i < 10; i++)
+      for (let j = -9; j < 10; j++) {
+        const delta = 0.0001
+        const x = ((i * f.x - j * f.z) * w.spec.wavelength) / 2.43
+        const z = ((i * f.z + j * f.x) * w.spec.wavelength) / 2.43
+        expect(Math.abs(w.bed(x + delta, z) - w.bed(x - delta, z))).toBeLessThan(0.009)
+        expect(Math.abs(w.bed(x, z + delta) - w.bed(x, z - delta))).toBeLessThan(0.009)
+      }
+  })
   it('rejects invalid signatures without trusting extra fields', () => {
     for (const bad of [
       { seed: 1.55 },

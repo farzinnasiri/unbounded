@@ -300,7 +300,7 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
           <Button
             title="Clear trace"
             onPress={() => {
-              game.metrics.beginSample()
+              game.beginSample()
               clear()
               setNotice('Trace cleared. Resume to sample.')
             }}

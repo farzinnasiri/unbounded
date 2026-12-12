@@ -81,6 +81,7 @@ describe('portrait steering', () => {
     c.keys.add('Space')
     for (let i = 0; i < 200; i++) c.read()
     expect(c.read()).toMatchObject({ drive: 1, brake: true, tune: 1 })
+    expect(c.visual).toMatchObject({ active: true, x: 0, y: 1, braking: true, dial: true })
     c.wheel(-1.3)
     c.keys.clear()
     expect(c.read()).toEqual(neutral(0))
