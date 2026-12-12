@@ -207,6 +207,7 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
   const [stamp, clear] = useReducer((n) => n + 1, 0)
   const [notice, setNotice] = useState('')
   const report = useMemo(() => game.metrics.report(), [game, stamp])
+  const audio = game.feedback.report()
   async function copyRun() {
     try {
       const payload = {
@@ -227,6 +228,7 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
         flags: game.flags,
         adaptiveScale: game.metrics.scale,
         timing: report,
+        feedback: game.feedback.report(),
         intervalsMs: game.metrics.recent(1800).map((n) => Math.round(n * 100) / 100),
       }
       const ok = await Clipboard.setStringAsync(JSON.stringify(payload))
@@ -331,6 +333,16 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
           ? 'GPU timing unavailable.'
           : 'GPU times sample render passes. Terrain compute is separate.'}
       </Text>
+      <Section>Audio & touch</Section>
+      <Reading
+        label="Synth"
+        value={audio.error ?? (audio.sampleRate ? audio.sampleRate + ' Hz' : 'Touch to start')}
+      />
+      <Reading
+        label="Sampled peak"
+        value={audio.peak ? (20 * Math.log10(audio.peak)).toFixed(1) + ' dBFS' : '—'}
+      />
+      <Reading label="Haptic API" value={audio.haptics} />
       <Section>Renderer</Section>
       <Reading label="Render size" value={`${m.width} × ${m.height} px`} />
       <Reading label="Adaptive scale" value={Math.round(game.metrics.scale * 100) + '%'} />

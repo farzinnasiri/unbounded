@@ -83,6 +83,8 @@ export function signature(value: unknown): Signature {
 }
 export type Quality = 'eco' | 'balanced' | 'ultra'
 export type Options = {
+  volume: number
+  haptics: boolean
   sensitivity: number
   follow: number
   fov: number
@@ -94,6 +96,8 @@ export type Options = {
   reducedMotion: boolean
 }
 export const preferences: Options = {
+  volume: 0.78,
+  haptics: true,
   sensitivity: 1,
   follow: 1,
   fov: 63,

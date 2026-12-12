@@ -45,6 +45,13 @@ final class Traversal: XCTestCase {
         XCTAssertTrue(element("Cancel test").waitForExistence(timeout: 20))
         XCTAssertTrue(element("Ride report").waitForExistence(timeout: 120))
         observe("wind-report")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.51, dy: 0.82))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.51, dy: 0.34))
+        start.press(forDuration: 0.16, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+        XCTAssertTrue(element("Sampled peak").waitForExistence(timeout: 12))
+        observe("wind-sound")
+        let db = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'dBFS'")).firstMatch
+        XCTAssertTrue(db.waitForExistence(timeout: 12), "Audio output stayed silent")
         tap("Resume")
         XCTAssertTrue(element("Worlds").waitForExistence(timeout: 20))
     }

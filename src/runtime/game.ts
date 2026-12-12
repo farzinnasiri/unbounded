@@ -12,6 +12,7 @@ import { Controls } from '../core/controls'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
 import { Landscape } from '../render/scene'
+import { Feedback } from './feedback'
 import { Metrics } from './metrics'
 import { Trial } from './trial'
 
@@ -30,6 +31,7 @@ export class Game {
   metrics = new Metrics()
   readonly flags = { ...debugFlags }
   readonly options: Options = { ...preferences }
+  readonly feedback = new Feedback(this.options)
   sim!: Simulation
   land!: Landscape
   renderer!: WebGPURenderer
@@ -52,7 +54,9 @@ export class Game {
   private prevQuality = ''
   onError: (why: string) => void = () => {}
   onWorld: (spec: Signature) => void = () => {}
-  constructor(readonly context: RNCanvasContext) {}
+  constructor(readonly context: RNCanvasContext) {
+    this.controls.touch = (kind) => this.feedback.touch(kind, this.sim.tick, this.controls.input.tune)
+  }
   async start(spec: Signature, spot?: Spot) {
     if (!navigator.gpu)
       throw Error(
@@ -84,6 +88,7 @@ export class Game {
       const message = (error as { message?: string })?.message ?? String(error)
       this.fail(message)
     }
+    this.feedback.prepare()
     await r.init()
     if (this.disposed) return
     await this.load(spec, spot)
@@ -222,14 +227,15 @@ export class Game {
     if (this.trial) {
       // A late display frame can straddle the last step. End at precisely
       // the same physics tick on every device.
-      if (this.sim.tick < this.trial.ticks)
-        this.sim.step(this.trial.input(this.sim.tick), this.options.sensitivity)
-      return
+      if (this.sim.tick >= this.trial.ticks) return
+      this.sim.step(this.trial.input(this.sim.tick), this.options.sensitivity)
+    } else {
+      this.sim.step(
+        __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read(),
+        this.options.sensitivity,
+      )
     }
-    this.sim.step(
-      __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read(),
-      this.options.sensitivity,
-    )
+    this.feedback.step(this.sim)
   }
   private loop = (stamp: number) => {
     this.handle = null
@@ -247,6 +253,7 @@ export class Game {
       const ticks = this.sim.tick - before
       const middle = now()
       const s = this.sim
+      this.feedback.frame(s)
       const pose = interpolate(s.previous, s.p, this.clock.alpha, s.frame)
       this.prepare(pose, (s.tick + this.clock.alpha - 1) * DT, Math.min(0.1, delta * 0.001))
       this.metrics.prepare = now() - middle
@@ -275,6 +282,7 @@ export class Game {
     this.clock.remainder = 0
     this.rehearsal = undefined
     this.controls.cancel()
+    this.feedback.pause()
   }
   setBackground(value: boolean) {
     if (value && !this.background && this.trial && !this.paused) this.trial.interruptions++
@@ -312,6 +320,7 @@ export class Game {
     this.disposed = true
     this.stop()
     this.land?.dispose()
+    this.feedback.dispose()
     this.renderer?.dispose()
     this.context.unconfigure?.()
     this.device?.destroy()

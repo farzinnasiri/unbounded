@@ -70,6 +70,7 @@ export function readJournal(json: string | null): Journal {
     const o = j.options
     if (o) {
       const acceptable = {
+        volume: [0, 1],
         sensitivity: [0.35, 2],
         fov: [45, 85],
         follow: [0.68, 1.6],
@@ -83,6 +84,7 @@ export function readJournal(json: string | null): Journal {
       }
       if (o.quality === 'eco' || o.quality === 'balanced') book.options.quality = o.quality
       if (typeof o.adaptive === 'boolean') book.options.adaptive = o.adaptive
+      if (typeof o.haptics === 'boolean') book.options.haptics = o.haptics
       if (typeof o.reducedMotion === 'boolean') book.options.reducedMotion = o.reducedMotion
     }
     for (const f of ['salt', 'wind'] as const) {

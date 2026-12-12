@@ -68,7 +68,10 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
         c.down(e.pointerId, x, y)
       } else if (e.type === 'pointermove') {
         if (el.hasPointerCapture(e.pointerId)) c.drag(e.pointerId, x, y)
-      } else c.release(e.pointerId)
+      } else {
+        c.release(e.pointerId)
+        if (e.type === 'pointerup') game.feedback.unlock()
+      }
     }
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
@@ -206,7 +209,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
             strokeDasharray={[arcLength, arcLength + 1]}
             strokeDashoffset={dial.interpolate({ inputRange: [0, 1], outputRange: [arcLength, 0] })}
           />
-          <Path d={notches} stroke={ivory} strokeWidth={1.6} strokeOpacity={.87}/>
+          <Path d={notches} stroke={ivory} strokeWidth={1.6} strokeOpacity={0.87} />
           <Path d="M29 108h8 M91 108h8 M95 104v8" stroke={ivory} strokeWidth={2} />
         </Svg>
         <Text style={styles.label}>{tuning}</Text>
@@ -225,7 +228,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
             style={[StyleSheet.absoluteFill, styles.press, { opacity: hold, borderRadius: p.brake }]}
           />
           <Svg
-            style={{position:"relative"}}
+            style={{ position: 'relative' }}
             width={24}
             height={19}
             viewBox="0 0 24 20"
@@ -262,13 +265,15 @@ const ivory = '#fffcf1',
   gold = '#ffdc94'
 const arc = 'M25.109 102.891A55 55 0 1 1 102.891 102.891'
 const arcLength = 2 * 55 * sweep
-const notches=Array.from({length:13},(_,i)=>{
-  const a=(i-6)*sweep/6
-  const p=(d:number)=>(64+Math.sin(a)*d).toFixed(2)+" "+(64-Math.cos(a)*d).toFixed(2)
-  return "M"+p(47)+"L"+p(i%2?44.7:41)
-}).join(" ")
+const notches = Array.from({ length: 13 }, (_, i) => {
+  const a = ((i - 6) * sweep) / 6
+  const p = (d: number) => (64 + Math.sin(a) * d).toFixed(2) + ' ' + (64 - Math.cos(a) * d).toFixed(2)
+  return 'M' + p(47) + 'L' + p(i % 2 ? 44.7 : 41)
+}).join(' ')
 // Animated injects a native layout prop that is invalid on a DOM path.
-const Arc=forwardRef<Path,PathProps&{collapsable?:boolean}>(({collapsable:_,...props},ref)=><Path {...props} ref={ref}/>)
+const Arc = forwardRef<Path, PathProps & { collapsable?: boolean }>(
+  ({ collapsable: _, ...props }, ref) => <Path {...props} ref={ref} />,
+)
 const ActiveArc = Animated.createAnimatedComponent(Arc)
 const styles = StyleSheet.create({
   disc: {

@@ -105,6 +105,14 @@ function ViewSettings({ options, refresh }: { options: Options; refresh: () => v
         value={options.distance}
         onChange={(distance) => change({ distance })}
       />
+      <Section>Sound & touch</Section>
+      <Slider
+        scale={['Volume', 0.05, '']}
+        range={[0, 1]}
+        value={options.volume}
+        onChange={(volume) => change({ volume })}
+      />
+      <Toggle label="Haptics" value={options.haptics} onChange={(haptics) => change({ haptics })} />
       <Section>Controls & camera</Section>
       <Toggle
         label="Reduced motion"

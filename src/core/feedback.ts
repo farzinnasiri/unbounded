@@ -1,0 +1,130 @@
+import { clamp, smooth } from './math'
+import { HZ, speed, type Simulation } from './sim'
+import type { TouchCue } from './controls'
+
+export type Cue = TouchCue | 'step' | 'open' | 'edge' | 'catch' | 'lift' | 'land' | 'splash' | 'drop'
+export type PlayCue = (kind: Cue, strength: number, tick: number) => void
+
+// Edge-triggered, with hysteresis measured in simulation ticks. The same
+// pass over a ridge should make one impact at any display refresh rate.
+export class ContactCues {
+  private landed = -HZ
+  private opening = -HZ
+  private lastEdge = -HZ
+  private turn = 0
+  private loaded = false
+  private rising = false
+  private diving = false
+  private skating = false
+  private stride = 0
+  private last = -1
+  update(s: Simulation, play: PlayCue) {
+    const { tick, p, previous, wind, world } = s
+    const air = p.airborneBlend
+    const wet = world.spec.family === 'salt' && p.grounded && p.y < 0.03
+    const step = Math.floor(p.gait / Math.PI + 0.5)
+    if (tick !== this.last + 1 || this.last < 0) {
+      this.opening = this.landed = this.lastEdge = -HZ
+      this.loaded = this.diving = this.rising = false
+      this.turn = 0
+      this.skating = wet
+      this.stride = step
+    }
+    this.last = tick
+    const sp = speed(p)
+    if (tick === s.impactTick && tick - this.landed > HZ * 0.22 && s.impactSpeed > 1.5) {
+      const amount = 0.18 + 0.82 * smooth(1.5, 11, s.impactSpeed)
+      play(wet ? 'splash' : 'land', amount, tick)
+      this.landed = tick
+    } else if (!this.skating && wet && previous.grounded && sp > 9 && tick - this.landed > HZ * 0.5) {
+      play('splash', 0.24 * smooth(6, 23, sp), tick)
+      this.landed = tick
+    }
+    this.skating = wet
+    if (p.grounded && step !== this.stride && sp > 0.28 && sp < 5 && tick - this.landed > HZ * 0.15)
+      play('step', (0.27 + 0.5 * smooth(0.28, 2, sp)) * (1 - smooth(3, 5, sp)), tick)
+    this.stride = step
+    if (p.grounded) {
+      const edge = p.lateral
+      if (Math.abs(edge) < 0.22) this.turn = 0
+      if (
+        Math.abs(edge) > 0.54 &&
+        Math.sign(edge) !== this.turn &&
+        sp > 8 &&
+        tick - this.lastEdge > HZ * 0.28 &&
+        tick - this.landed > HZ * 0.24
+      ) {
+        play('edge', clamp(0.17 + 0.37 * p.tune + 0.34 * smooth(8, 28, sp)), tick)
+        this.turn = Math.sign(edge)
+        this.lastEdge = tick
+      }
+    } else this.turn = 0
+    const extension = air * p.spread
+    if (
+      extension > 0.42 &&
+      previous.airborneBlend * previous.spread <= 0.42 &&
+      tick - this.opening > HZ * 0.48
+    ) {
+      this.opening = tick
+      play('open', 0.46 + 0.47 * smooth(7, 26, sp), tick)
+    }
+    if (!this.diving && air > 0.64 && p.trim > 0.62 && p.pitch < -0.24 && p.load < 0.78) {
+      this.diving = true
+      play('drop', 0.38 + 0.51 * smooth(8, 25, sp), tick)
+    }
+    if (p.trim < 0.28 || p.grounded) this.diving = false
+    if (!this.loaded && air > 0.78 && p.load > 1.84 && tick - this.opening > HZ * 0.38) {
+      this.loaded = true
+      play('catch', 0.4 + 0.55 * smooth(1.3, 3.3, p.load + 0.32), tick)
+    }
+    if (p.load < 1.17 || p.grounded) this.loaded = false
+    if (!this.rising && extension > 0.36 && wind.y > 3.2 && p.vy > 1 && tick - this.opening > 0.58 * HZ) {
+      this.rising = true
+      play('lift', clamp(0.29 + wind.y * 0.055), tick)
+    }
+    if (wind.y < 1.1 || p.grounded) this.rising = false
+  }
+}
+
+// All continuous timbres use relative wind or mechanical contact. Keep
+// the result on a mutable record so audio updates don't allocate per frame.
+export class Resonance {
+  air = 0
+  brine = 0
+  slip = 0
+  rush = 0
+  pressure = 0
+  ground = 0
+  turn = 0
+  lift = 0
+  wing = 0
+  flutter = 0
+  dive = 0
+  cloth = 0
+  flow = 0
+  sample(s: Simulation) {
+    const { wind, p, world } = s
+    const relX = wind.x - p.vx,
+      relY = wind.y - p.vy,
+      relZ = wind.z - p.vz
+    const airspeed = Math.hypot(relX, relY, relZ)
+    const cross = relX * Math.cos(p.yaw) + relZ * Math.sin(p.yaw)
+    const groundSpeed = Math.hypot(p.vx, p.vz)
+    this.air = smooth(1, 38, airspeed)
+    this.flow = smooth(0, 20, Math.hypot(wind.x, wind.y, wind.z))
+    this.wing = p.airborneBlend * p.spread
+    this.turn = clamp(p.lateral * 0.67, -1, 1)
+    this.ground = (1 - smooth(0.02, 0.36, p.clearance)) * smooth(1, 22, groundSpeed)
+    this.brine = world.spec.family === 'salt' ? 1 - smooth(0.02, 0.4, p.y) : 0
+    this.slip =
+      clamp(Math.abs(this.turn) * 0.84 + smooth(0, 16, Math.abs(cross)) * 0.32 + 0.74 * clamp(-p.surge)) *
+      this.ground
+    this.dive = this.wing * smooth(0.08, 0.74, -p.pitch) * clamp(1 - p.load * 0.72)
+    this.pressure = this.wing * smooth(0.12, 2.4, p.load)
+    this.rush = this.air * (1 - smooth(1.5, 15, p.clearance))
+    this.lift = this.wing * smooth(0.3, 8, wind.y)
+    this.flutter = p.flutter
+    this.cloth = clamp(0.12 * this.flow + 0.47 * this.air + 0.45 * this.pressure)
+    return this
+  }
+}

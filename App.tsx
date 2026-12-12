@@ -210,7 +210,10 @@ function Play({ retry }: { retry: () => void }) {
           onApply={load}
           onTest={() => {
             game.beginTrial(() => setMenu('report'))
-            if (game.trial) setMenu('test')
+            if (game.trial) {
+              game.feedback.beginRide()
+              setMenu('test')
+            }
           }}
           hud={hud}
           onHud={(mode) => {

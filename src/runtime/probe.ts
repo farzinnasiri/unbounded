@@ -19,6 +19,7 @@ export function attachProbe(game: Game) {
     speed: speed(game.sim.p),
     options: { ...game.options },
     flags: { ...game.flags },
+    feedback: game.feedback.report(),
     agl: game.sim.p.y - game.land.world.height(game.sim.p.x, game.sim.p.z),
     recoveries: game.sim.recoveries,
     wind: { ...game.sim.wind },
