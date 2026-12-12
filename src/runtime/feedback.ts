@@ -134,11 +134,12 @@ export class Feedback {
     this.tune = s.p.tune
     this.contacts.update(s, this.play)
   }
+  continuePlay() {
+    if (!this.paused) return
+    this.paused = false
+    this.resume()
+  }
   frame(s: Simulation) {
-    if (this.paused) {
-      this.paused = false
-      this.resume()
-    }
     if (!this.sound) return
     if (!this.options.volume) {
       this.sound.level(0)

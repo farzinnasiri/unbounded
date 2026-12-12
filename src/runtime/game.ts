@@ -300,7 +300,11 @@ export class Game {
     }
   }
   private schedule() {
-    if (!this.suspended && this.handle === null && this.land) this.handle = nextFrame(this.loop)
+    if (!this.suspended && this.handle === null && this.land) {
+      // The first input can arrive between restart and the first display callback.
+      if (!this.last) this.feedback.continuePlay()
+      this.handle = nextFrame(this.loop)
+    }
   }
   private stop() {
     if (this.handle !== null) cancelFrame(this.handle)

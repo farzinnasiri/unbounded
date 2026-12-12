@@ -494,6 +494,17 @@ const stepUI = async () => {
     await touch.detach()
     console.log('Simultaneous steering, tuning, brake and release passed')
   }
+  // A hard restart and a key press can land in the same display interval.
+  // Simulate the pair synchronously before sending the real key hold.
+  const cues = await page.evaluate(() => {
+    const game = globalThis.__unbounded
+    const before = game.state().feedback.cues.move ?? 0
+    game.reset()
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }))
+    return (game.state().feedback.cues.move ?? 0) - before
+  })
+  assert.equal(cues, 1, 'Missed the first control cue after a restart')
   await page.keyboard.press('r')
   await page.keyboard.down('w')
   await page.waitForFunction(() => globalThis.__unbounded.state().distance > 7)
