@@ -39,6 +39,7 @@ sleep 9
 xcrun simctl io "$udid" screenshot "$out/launch.png"
 sleep 12
 xcrun simctl io "$udid" screenshot "$out/settled.png"
-# Fail on a process crash. WebGPU availability can be read from the two
-# frames. A software simulator isn't a source of physical frame timings.
-xcrun simctl terminate "$udid" "$bundle"
+bash scripts/ios-ui/test.sh "$udid"
+# XCUITest already asserted app liveness. It may terminate the app
+# automatically after the suite has finished.
+xcrun simctl terminate "$udid" "$bundle" || true

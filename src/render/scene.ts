@@ -13,6 +13,7 @@ import { Terrain } from './terrain'
 import { HeightAtlas } from './elevation'
 import { Traveler } from './traveler'
 import { Pigments } from './materials'
+import { Weather } from './weather'
 import { Air } from './air'
 import { Clouds } from './clouds'
 import { Passage } from './passage'
@@ -29,6 +30,7 @@ export class Landscape {
   readonly pigments: Pigments
   readonly traveler: Traveler
   readonly passage: Passage
+  readonly weather?: Weather
   readonly air?: Air
   readonly clouds?: Clouds
   private overlay?: Inspector
@@ -45,12 +47,27 @@ export class Landscape {
     if (world.spec.family === 'wind') {
       this.air = new Air(world, m)
       this.clouds = new Clouds(world, m)
-      this.scene.add(this.air.root, this.clouds.mesh)
+      this.weather = new Weather(this.terrain, m.terrain)
+      this.scene.add(this.air.root, this.clouds.mesh, this.weather.mesh)
     }
     this.scene.add(this.traveler.mesh, this.terrain.root, m.dome, this.passage.root)
   }
   resize(width: number, height: number, quality: Options['quality']) {
     const scale = quality === 'ultra' ? 0.53 : quality === 'balanced' ? 0.39 : 0.27
+    if (this.weather) {
+      // Keep the finest lines legible at 1× and 2× while limiting
+      // overdraw on very dense displays.
+      const pixels = width * height
+      const wash = Math.min(
+        0.95,
+        Math.sqrt((quality === 'ultra' ? 850000 : quality === 'balanced' ? 540000 : 302000) / pixels),
+      )
+      this.weather.plate.setSize(
+        Math.max(1, Math.round(width * wash)),
+        Math.max(1, Math.round(height * wash)),
+      )
+      return
+    }
     this.reflection.setSize(
       Math.max(1, Math.round(width * scale)),
       Math.max(1, Math.round(height * scale)),
@@ -87,7 +104,7 @@ export class Landscape {
     m.update(focus.x, focus.z, time, o.distance, flags)
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
-    this.traveler.update(p, wind, time, cam)
+    this.traveler.update(p, wind, sim.n, time, cam)
     this.passage.tracks.update(trace, time, this.traveler.tips)
     this.passage.flecks.update(p, trace, time, wind)
   }
@@ -120,6 +137,14 @@ export class Landscape {
         this.mirror(false)
       }
     }
+    if (this.weather) {
+      this.weather.begin(renderer, this.camera.lens)
+      try {
+        await renderer.compileAsync(this.scene, this.camera.lens)
+      } finally {
+        this.weather.end(renderer, this.camera.lens)
+      }
+    }
     await renderer.compileAsync(this.scene, this.camera.lens)
   }
   draw(renderer: WebGPURenderer, o: Options, frame: number, force = false) {
@@ -139,6 +164,14 @@ export class Landscape {
         this.mirror(false)
       }
     }
+    if (this.weather) {
+      this.weather.begin(renderer, this.camera.lens)
+      try {
+        renderer.render(this.scene, this.camera.lens)
+      } finally {
+        this.weather.end(renderer, this.camera.lens)
+      }
+    }
     renderer.render(this.scene, this.camera.lens)
   }
   dispose() {
@@ -148,6 +181,7 @@ export class Landscape {
     this.passage.dispose()
     this.air?.dispose()
     this.clouds?.dispose()
+    this.weather?.dispose()
     this.overlay?.dispose()
     this.pigments.dispose()
     this.reflection.dispose()

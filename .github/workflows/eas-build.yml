@@ -112,7 +112,7 @@ jobs:
           fi
       - name: Check startup on a fresh Simulator
         if: inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
-        timeout-minutes: 18
+        timeout-minutes: 30
         shell: bash
         run: bash scripts/sim-smoke.sh
       - name: Upload Simulator observations

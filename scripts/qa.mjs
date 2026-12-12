@@ -95,6 +95,36 @@ const timing = async (name) => {
   await api('startMetrics')
   const start = Date.now()
   const last = await api('rehearse', route)
+  // The HUD retains a moving 1,800-frame trace. Save periodic windows
+  // on longer rides without putting browser reads in the render loop.
+  const windows = []
+  for (let second = 20; second < seconds; second += 20) {
+    await page.waitForFunction((t) => globalThis.__unbounded.state().tick >= t, second * 120, {
+      polling: 100,
+      timeout: 60000,
+    })
+    const t = await api('metrics')
+    const s = await api('state')
+    windows.push({
+      seconds: second,
+      wallMs: Date.now() - start,
+      tick: s.tick,
+      distance: s.distance,
+      pose: s.pose,
+      recoveries: s.recoveries,
+      metrics: t,
+    })
+    assert.equal(s.recoveries, 0)
+    assert.ok(t.latest.chunks <= 352 && t.latest.chunks > 0)
+    if (seconds > 90)
+      console.log(
+        name,
+        second + 's',
+        Math.round(s.distance) + 'm',
+        t.latest.hz.toFixed(1) + ' submissions/s',
+        (t.latest.bytes / 1048576).toFixed(1) + ' MiB tracked',
+      )
+  }
   await page.waitForFunction((t) => globalThis.__unbounded.state().tick >= t, last, {
     polling: 50,
     timeout: Math.max(30000, seconds * 2200),
@@ -115,7 +145,8 @@ const timing = async (name) => {
     metrics.gpuMs,
     'GPU',
   )
-  await json(name + '-perf', { viewport, dpr, seconds, wallMs, opts, route, metrics, state })
+  assert.equal(state.recoveries, 0)
+  await json(name + '-perf', { viewport, dpr, seconds, wallMs, opts, route, metrics, state, windows })
 }
 // The unmodified page, real display loop and actual DOM touch dispatch.
 // This recording intentionally includes loading, the HUD and the switch.

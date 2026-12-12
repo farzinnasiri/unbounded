@@ -127,6 +127,7 @@ export class Clouds {
     )
     this.mesh = new Mesh(geo, m)
     this.mesh.frustumCulled = false
+    this.mesh.layers.set(1)
     this.mesh.renderOrder = 0
   }
   update(x: number, z: number, quality: Quality) {

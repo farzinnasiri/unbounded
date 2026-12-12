@@ -67,7 +67,7 @@ function encoder(file) {
       '-preset',
       'fast',
       '-crf',
-      '17',
+      '22',
       '-threads',
       '2',
       '-movflags',

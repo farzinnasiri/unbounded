@@ -6,7 +6,7 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
 } from 'three/webgpu'
-import { attribute, cameraPosition, positionWorld, positionGeometry } from 'three/tsl'
+import { attribute, cameraPosition, positionWorld, positionGeometry, varying } from 'three/tsl'
 import type { World } from '../core/world'
 import { cell, clamp, random, v3, TAU } from '../core/math'
 import { shader, type Pigments } from './materials'
@@ -26,31 +26,43 @@ for (let j = 0; j < streams; j++)
       const a = j * stride + i * ribs + k
       index.push(a, a - 1, a - ribs, a - ribs, a - 1, a - 1 - ribs)
     }
-const veil = `
-fn loom(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec4f {
+// Low-frequency terms are resolved at each station. Fine strokes still
+// use screen derivatives at native resolution, including within a fold.
+const envelope = `
+fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec4f {
   let dist=distance(eye,p);
-  let u=f.x;
   let v=f.y;
   let time=climate.w;
   let up=smoothstep(.35,5.,f.z);
   let down=smoothstep(.6,4.2,-f.z);
   let speed=clamp(f.w*.122,0.,1.);
-  let phase=life.x;
   let seed=life.y;
   // Fade by emission point too, so no distant tip can appear when its
   // parent cell enters the scrolling window at three cells of separation.
   let coverage=1.-smoothstep(178.,255.,distance(life.zw,focus));
   let view=smoothstep(3.,25.,dist)*(1.-smoothstep(154.,281.,dist));
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
-  let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(7.*u+16.*v-.22*time)*.039;
-  let fold=u+drift+sin(18.*v+seed*6.)*.11;
-  let stripe=fold*24.4+sin(u*14.+v*9.)*.65;
+  let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
+  return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.86+.44*up),up-down);
+}
+`
+const veil = `
+fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
+  let u=f.x;
+  let v=f.y;
+  let time=climate.w;
+  let up=max(0.,band.w);
+  let down=max(0.,-band.w);
+  let phase=life.x;
+  let seed=life.y;
+  let fold=u+band.x+sin(7.*u+16.*v-.22*time)*.039;
+  let stripe=fold*18.6+sin(u*14.+v*9.)*.65;
   let grain=abs(fract(stripe)-.5);
-  let width=clamp(fwidth(stripe),.01,.57);
+  let width=clamp(fwidth(stripe)*.81,.01,.57);
   let fine=(1.-smoothstep(.009,.051+width,grain))*(1.-smoothstep(.04,.51,width));
   let flow=phase-time;
-  let ridge=abs(fold+.27*sin(6.6*v+seed));
-  let glint=1.-smoothstep(.002,.012+fwidth(ridge),ridge);
+  let ridge=abs(fold+band.y);
+  let glint=1.-smoothstep(.002,.011+.72*fwidth(ridge),ridge);
   let core=exp(-ridge*5.7);
   let second=exp(-abs(fold-.51)*32.);
   let pulse=.5+.5*cos(flow*.67+12.*u+seed*3.);
@@ -64,8 +76,8 @@ fn loom(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec4f
   c=mix(c,vec3f(.015,.195,.716),down*.94);
   let highlight=mix(vec3f(.677,1.,.648),vec3f(1.,.945,.389),up);
   c=mix(c,highlight,clamp(glint*.97+fine*.20+beam*.28+second*.46,0.,1.));
-  var alpha=(.043+core*.29+glint*.56+second*.28+fine*.129+beam*.26+.096*ripples)*(.81+.29*pulse);
-  alpha*=window*view*coverage*fringe*speed*(.86+.44*up);
+  var alpha=(.036+core*.27+glint*.56+second*.28+fine*.176+beam*.26+.096*ripples)*(.81+.29*pulse);
+  alpha*=band.z*fringe;
   return vec4f(c*(.36+.73*climate.y),clamp(alpha,0.,.78));
 }
 `
@@ -88,6 +100,7 @@ class AirCell {
     this.geo.setAttribute('progress', new BufferAttribute(this.travel, 4))
     this.geo.setIndex(index)
     this.mesh = new Mesh(this.geo, material)
+    this.mesh.layers.set(1)
     this.mesh.renderOrder = 1
   }
   reset(world: World, i: number, j: number) {
@@ -196,7 +209,7 @@ export class Air {
 fn narrow(p:vec3f,spine:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
  let d=distance(eye,spine);
  let strength=smoothstep(.0,.13,f.y)*(1.-smoothstep(.85,1.,f.y));
- let near=smoothstep(3.,21.,d);
+ let near=smoothstep(7.,32.,d);
  let far=1.-smoothstep(180.,283.,d);
  let window=1.-smoothstep(213.,255.,distance(life.zw,focus));
  return mix(spine,p,near*far*window*strength);
@@ -208,14 +221,23 @@ fn narrow(p:vec3f,spine:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
       attribute('progress', 'vec4'),
       palette.focus,
     )
+    const band = varying(
+      shader<'vec4'>(
+        envelope,
+        positionWorld,
+        cameraPosition,
+        attribute('flow', 'vec4'),
+        attribute('progress', 'vec4'),
+        palette.climate,
+        palette.focus,
+      ),
+    )
     this.fabric.colorNode = shader<'vec4'>(
       veil,
-      positionWorld,
-      cameraPosition,
       attribute('flow', 'vec4'),
       attribute('progress', 'vec4'),
       palette.climate,
-      palette.focus,
+      band,
     )
   }
   update(x: number, z: number, immediate = false) {

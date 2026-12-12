@@ -560,14 +560,17 @@ export class Traveler {
     b.leaf(x + 0.044, y + 0.23, x + 0.111, y + 0.24, x + 0.069, y + 0.061, x + 0.114, y - 0.027, black)
     b.oval(x + 0.12 * side, y + 0.011, 0.013, 0.024, ochre, 6)
   }
-  update(p: Pose, wind: V3, time: number, cam: PerspectiveCamera) {
+  update(p: Pose, wind: V3, normal: V3, time: number, cam: PerspectiveCamera) {
     const vel = speed(p),
       sy = Math.sin(p.yaw),
       cy = Math.cos(p.yaw)
     const cross = (wind.x - p.vx) * cy + (wind.z - p.vz) * sy
     const airspeed = (p.vx - wind.x) * sy - (p.vz - wind.z) * cy
     const rush = smooth(1, 21, Math.max(0, airspeed))
-    const fast = smooth(2, 12, vel)
+    // On a very steep bank brace and skid, even if the horizontal
+    // component of velocity is small. A walking cycle reads as climbing.
+    const steep = smooth(0.81, 0.37, normal.y) * (1 - p.airborneBlend)
+    const fast = Math.max(smooth(2, 12, vel), steep * 0.86)
     const glide = p.airborneBlend * (0.3 + 0.7 * p.spread)
     const wing = clamp(p.spread * 1.18) * p.airborneBlend
     const curve = clamp(0.79 * fast + 0.25 * Math.abs(p.turn) + 0.48 * p.landing) * (1 - glide)
@@ -576,7 +579,7 @@ export class Traveler {
     const lean = clamp(p.roll, -0.91, 0.91)
     const breath = 0.011 * Math.sin(3.2 * time) + 0.022 * walk * Math.cos(2 * gait)
     const side = 2 * smooth(-0.49, 0.055, lean - cross * 0.012) - 1
-    const rest = (1 - smooth(0.09, 1.63, vel)) * (1 - p.airborneBlend)
+    const rest = (1 - smooth(0.09, 1.63, vel)) * (1 - p.airborneBlend) * (1 - steep)
     const upright = (1 - glide) * (1 - curve)
     const hipX =
       0.179 * lean -
@@ -608,9 +611,17 @@ export class Traveler {
       const step = STRIDE_LENGTH * plant * walk
       const sx = sign * (0.127 + curve * 0.415) + 0.012 * rest
       const sz = step - sign * (0.024 + 0.085 * rest + 0.018 * curve + 0.64 * curve * side) + 0.15 * curve
-      const tx = cy * sx - sy * sz,
+      let tx = cy * sx - sy * sz,
         tz = sy * sx + cy * sz
-      const ground = p.grounded ? clamp(this.world.height(p.x + tx, p.z + tz) - p.y, -0.46, 0.46) : 0
+      let ground = 0
+      if (p.grounded) {
+        // Rotate the sole offsets from the horizontal onto the contact
+        // plane. Their length stays finite as the wall approaches vertical.
+        const tilt = (tx * normal.x + tz * normal.z) / (1 + normal.y)
+        tx -= normal.x * tilt
+        tz -= normal.z * tilt
+        ground = clamp(this.world.height(p.x + tx, p.z + tz) - p.y, -0.46, 0.46)
+      }
       const lift =
         (0.123 + 0.025 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing) * walk +
         0.21 * (1 - glide) * smooth(0, 0.1, p.airTime)

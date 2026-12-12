@@ -14,6 +14,7 @@ const config: ExpoConfig = {
   backgroundColor: '#0a2531',
   ios: {
     bundleIdentifier: id,
+    buildNumber: process.env.GITHUB_RUN_NUMBER ?? '1',
     supportsTablet: false,
     infoPlist: { ITSAppUsesNonExemptEncryption: false, CADisableMinimumFrameDurationOnPhone: true },
   },
