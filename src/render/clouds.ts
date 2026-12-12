@@ -24,13 +24,14 @@ import { shader, type Pigments } from './materials'
 // downstream. Each tuft is a projected ellipsoid with a cut, sunlit edge.
 // The texture is a small periodic density field shared with the rock.
 const placement = `
-fn tuft(local:vec3f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f)->vec3f {
+fn tuft(local:vec3f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f)->vec3f {
  let time=t.w;
  let pulse=sin(life.y+time*.072);
  let x=local.x*center.w*(1.+pulse*.041);
  let y=local.y*life.x*(1.-pulse*.055);
  let drift=sin(time*.1+life.y)*gust.xyz*.59;
- return center.xyz+drift+basis[0].xyz*x+basis[1].xyz*y;
+ let crop=smoothstep(.72,1.51,distance(eye,center.xyz)/center.w);
+ return center.xyz+drift+(basis[0].xyz*x+basis[1].xyz*y)*crop;
 }`
 const light = `
 fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f,sun:vec3f,grain:vec4f,focus:vec2f)->vec4f {
@@ -105,6 +106,7 @@ export class Clouds {
       air,
       cameraWorldMatrix,
       palette.climate,
+      cameraPosition,
     )
     const uv = local
       .mul(0.19)

@@ -300,8 +300,15 @@ export class Simulation {
       const ahead = w.height(p.x + window * v.x, p.z + window * v.z)
       const behind = w.height(p.x - window * v.x, p.z - window * v.z)
       const curve = ((ahead + behind - 2 * here) * n.y) / (window * window)
-      const reaction = s.gravity * n.y + curve - aeroN
-      if (reaction > 0) {
+      // The soles can follow a couple of millimetres of relative motion.
+      // Wait for a separation spanning that compliance before releasing
+      // contact. This suppresses alternating sub-millimetre hops when
+      // aerodynamic lift almost exactly unloads a foot. Friction must
+      // fall to zero with the load, even inside this transition.
+      const load = s.gravity * n.y + curve - aeroN
+      const separation = -0.5 * load * 0.08 ** 2
+      const reaction = Math.max(0, load)
+      if (separation <= 0.002) {
         support = true
         const grip = w.grip(p.x, p.z, n)
         const brake = input.brake ? 1 : Math.max(0, -drive)

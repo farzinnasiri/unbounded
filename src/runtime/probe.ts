@@ -2,6 +2,7 @@ import { fromByteArray } from 'base64-js'
 import { encode } from 'fast-png'
 import { RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
 import { DT, speed, type Input } from '../core/sim'
+import { readJournal } from '../core/journal'
 import { v3, type V3 } from '../core/math'
 import { signature, type Signature, type DebugFlags } from '../core/config'
 import type { Viewpoint } from '../render/camera'
@@ -44,6 +45,43 @@ export function attachProbe(game: Game) {
   const api = {
     state,
     advance,
+    options: (patch: Partial<Game['options']>) => {
+      Object.assign(
+        game.options,
+        readJournal(JSON.stringify({ options: { ...game.options, ...patch } })).options,
+      )
+      if (!game.options.adaptive) game.metrics.scale = 1
+      game.refresh()
+      return { ...game.options }
+    },
+    // Play in real time through the ordinary display loop. Inputs expire
+    // on simulation ticks, so the route is identical across refresh rates.
+    rehearse: (route: Segment[]) => {
+      let tune = game.controls.input.tune
+      let tick = game.sim.tick,
+        index = 0
+      const steps = route.map(({ ticks, input }) => {
+        if (!Number.isInteger(ticks) || ticks < 1 || ticks > 216000) throw Error('Invalid segment')
+        tick += ticks
+        tune = input?.tune ?? tune
+        return { until: tick, input: { drive: 0, steer: 0, brake: false, ...input, tune } }
+      })
+      game.rehearsal = () => {
+        if (index < steps.length && game.sim.tick >= steps[index].until) index++
+        if (index === steps.length) {
+          game.rehearsal = undefined
+          return game.controls.read()
+        }
+        const { input } = steps[index]
+        if (game.controls.input.tune !== input.tune) {
+          game.controls.input.tune = input.tune
+          game.controls.changed()
+        }
+        return input
+      }
+      game.play(true)
+      return tick
+    },
     flags: (flags: Partial<DebugFlags>) => {
       for (const key of Object.keys(game.flags) as (keyof DebugFlags)[]) {
         if (typeof flags[key] === 'boolean') game.flags[key] = flags[key]
@@ -92,6 +130,12 @@ export function attachProbe(game: Game) {
         friction: w.grip(x, z, n),
       }
     },
+    atmosphere: (wind = true, clouds = true) => {
+      if (game.land.air) game.land.air.root.visible = wind
+      if (game.land.clouds) game.land.clouds.mesh.visible = clouds
+      game.refresh()
+    },
+    compareTerrain: () => game.land.terrain.compare(game.renderer),
     metrics: () => game.metrics.report(),
     startMetrics: () => game.metrics.beginSample(),
     capture: async (readback = false) => {

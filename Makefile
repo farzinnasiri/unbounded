@@ -3,7 +3,7 @@ SHELL := /bin/bash
 PORT ?= 8081
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench qa qa-ui profile record atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-stress profile record atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -56,8 +56,14 @@ record: ## Record real-time multitouch gameplay from Chrome
 atlas: ## Capture a reproducible survey of seeds for art and movement review
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa atlas
 
+qa-stress: ## Compare GPU and collision heights across origins, seeds and LOD changes
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa stress
+
 profile: ## Sample interactive GPU / CPU timings against Metro
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa timing
+
+bench-hermes: ## Profile scene preparation in release Hermes on macOS
+	bash scripts/bench-hermes.sh
 
 bench: ## Run performance measurements
 	pnpm run bench

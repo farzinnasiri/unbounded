@@ -16,7 +16,6 @@ import {
   cameraPosition,
   float,
   max,
-  mix,
   positionGeometry,
   positionWorld,
   screenUV,
@@ -26,13 +25,12 @@ import {
   varying,
   vec2,
   vec3,
-  vec4,
   wgslFn,
 } from 'three/tsl'
 import type { World } from '../core/world'
 import type { DebugFlags } from '../core/config'
 import { paper } from './paper'
-import { CELLS } from './terrain'
+import { CELLS, type HeightAtlas } from './elevation'
 
 // WGSL handles the colour equations. TSL owns the attributes, vertex
 // interpolation, bindings, textures and output transform on both platforms.
@@ -239,6 +237,7 @@ export class Pigments {
   constructor(
     readonly world: World,
     mirror: Texture,
+    private readonly atlas: HeightAtlas,
   ) {
     const sky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false })
     const sight = positionWorld.sub(cameraPosition)
@@ -262,13 +261,14 @@ export class Pigments {
   }
   private ground(mirror: Texture | null, reflection: boolean) {
     const m = new MeshBasicNodeMaterial()
-    const field = attribute('field', 'vec4'),
-      coarse = attribute('coarse', 'vec4')
-    const screenDelta = abs(positionGeometry.xz.sub(this.focus))
-    const dist = max(screenDelta.x, screenDelta.y).div(field.w.mul(CELLS))
+    const patch = attribute('tileOrigin', 'vec4')
+    const xz = patch.xy.add(positionGeometry.xz.mul(patch.z))
+    const delta = abs(xz.sub(this.focus))
+    const dist = max(delta.x, delta.y).div(patch.z.mul(CELLS))
     const t = smoothstep(2.51, 2.98, dist)
-    m.positionNode = vec3(positionGeometry.x, mix(positionGeometry.y, coarse.x, t), positionGeometry.z)
-    const data = varying(vec4(mix(field.xy, coarse.zw, t), mix(field.z, coarse.y, t), field.w))
+    const surface = this.atlas.surface(patch, t)
+    m.positionNode = surface.position
+    const data = varying(surface.field)
     if (reflection) m.maskNode = positionWorld.y.greaterThan(0.025)
     const water = mirror
       ? texture(

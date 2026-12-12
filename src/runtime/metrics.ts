@@ -1,5 +1,6 @@
 import { clamp } from '../core/math'
 export type Timing = {
+  callbacks: number
   hz: number
   ticks: number
   interval: number
@@ -15,6 +16,7 @@ export type Timing = {
   dropped: number
 }
 export const blankTiming: Timing = {
+  callbacks: 0,
   hz: 0,
   ticks: 0,
   interval: 0,
@@ -41,13 +43,25 @@ export class Metrics {
   private slow = 0
   private quick = 0
   private pendingGpu = -1
+  private callbackCount = 0
+  private gpuAverage = 0
+  private gpuReadings = 0
+  private gpuAge = 0
+  callback() {
+    this.callbackCount++
+  }
   recordGpu(ms: number) {
+    if (!Number.isFinite(ms) || ms <= 0) return
     this.live.gpu = ms
     this.pendingGpu = ms
+    this.gpuAverage = this.gpuReadings ? this.gpuAverage * 0.66 + ms * 0.34 : ms
+    this.gpuReadings++
+    this.gpuAge = 0
   }
   beginSample() {
     this.cursor = this.count = this.elapsed = this.frames = this.steps = 0
     this.pendingGpu = -1
+    this.callbackCount = this.gpuReadings = this.gpuAverage = this.gpuAge = 0
   }
   scale = 1
   reset() {
@@ -55,6 +69,7 @@ export class Metrics {
     Object.assign(this.live, blankTiming)
     this.scale = 1
     this.pendingGpu = -1
+    this.callbackCount = this.gpuReadings = this.gpuAverage = this.gpuAge = 0
   }
   append(delta: number, steps: number, sim: number, render: number, adaptive: boolean) {
     const { live: l } = this
@@ -70,16 +85,24 @@ export class Metrics {
     this.count = Math.min(this.count + 1, this.samples.length / 4)
     this.cursor = (this.cursor + 1) % (this.samples.length / 4)
     this.elapsed += delta
+    this.gpuAge += delta
     this.frames++
     this.steps += steps
     if (this.elapsed >= 500) {
       l.hz = (this.frames * 1000) / this.elapsed
       l.ticks = (this.steps * 1000) / this.elapsed
-      this.slow = l.hz < 54 ? this.slow + 1 : 0
-      this.quick = l.hz > 58 ? this.quick + 1 : 0
+      l.callbacks = (this.callbackCount * 1000) / this.elapsed
+      this.callbackCount = 0
+      // Render submission can look healthy while work queues on the
+      // GPU. Reserve headroom for compositing, ignore stale queries and
+      // use wider hysteresis on the way back up to avoid resizing churn.
+      const gpu = this.gpuReadings >= 3 && this.gpuAge < 1200 ? this.gpuAverage : 0
+      this.slow = l.hz < 54 || gpu > 14.45 ? this.slow + 1 : 0
+      this.quick = l.hz > 58 && gpu < 10.6 ? this.quick + 1 : 0
       if (adaptive && (this.slow >= 3 || this.quick >= 14)) {
         this.scale = clamp(this.scale + (this.slow >= 3 ? -0.1 : 0.045), 0.52, 1)
         this.slow = this.quick = 0
+        this.gpuReadings = 0
       }
       this.elapsed = this.frames = this.steps = 0
     }

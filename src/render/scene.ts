@@ -10,6 +10,7 @@ import { type Pose, type Simulation } from '../core/sim'
 import type { World } from '../core/world'
 import type { DebugFlags, Options } from '../core/config'
 import { Terrain } from './terrain'
+import { HeightAtlas } from './elevation'
 import { Traveler } from './traveler'
 import { Pigments } from './materials'
 import { Air } from './air'
@@ -36,8 +37,9 @@ export class Landscape {
   private readonly virtual = new PerspectiveCamera()
   private mirrored = false
   constructor(readonly world: World) {
-    const m = (this.pigments = new Pigments(world, this.reflection.texture))
-    this.terrain = new Terrain(world, m.terrain)
+    const atlas = new HeightAtlas(world)
+    const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas))
+    this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
     this.passage = new Passage(world, m)
     if (world.spec.family === 'wind') {
@@ -77,9 +79,10 @@ export class Landscape {
     this.camera.update(this.world, p, o, dt, aspect)
     const cam = this.camera.lens
     const focus = this.camera.manual ? cam.position : p
-    this.air?.update(focus.x, focus.z)
+    this.air?.update(focus.x, focus.z, dt <= 0)
     this.clouds?.update(focus.x, focus.z, o.quality)
     this.terrain.update(focus.x, focus.z, o.distance)
+    this.terrain.cull(cam)
     m.scout.value.set(p.x, p.z, p.y, p.spread)
     m.update(focus.x, focus.z, time, o.distance, flags)
     m.dome.scale.setScalar(cam.far * 0.89)
@@ -106,6 +109,7 @@ export class Landscape {
     m.dome.position.copy(enabled ? this.virtual.position : c.position)
   }
   async warm(renderer: WebGPURenderer) {
+    this.terrain.atlas.flush(renderer)
     if (this.world.spec.family === 'salt') {
       this.mirror(true)
       renderer.setRenderTarget(this.reflection)
@@ -120,6 +124,7 @@ export class Landscape {
   }
   draw(renderer: WebGPURenderer, o: Options, frame: number, force = false) {
     renderer.info.reset()
+    this.terrain.atlas.flush(renderer)
     if (
       this.world.spec.family === 'salt' &&
       (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)

@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useReducer } from 'react'
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { useEffect, useMemo, useReducer, useState } from 'react'
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
 import { speed } from '../core/sim'
 import type { Game } from '../runtime/game'
 import type { Hud } from './Lab'
-import { Section, color, shared } from './labControls'
+import { Button, Section, color, shared } from './labControls'
+import * as Clipboard from 'expo-clipboard'
+import * as Device from 'expo-device'
 
 const ms = (n: number | null) => (n === null ? '—' : n.toFixed(2))
 const hz = (n: number) => (n ? n.toFixed(1) + ' Hz' : '—')
@@ -174,7 +176,34 @@ function Reading({ label, value }: { label: string; value: string }) {
 }
 
 export function Overview({ game }: { game: Game }) {
-  const report = useMemo(() => game.metrics.report(), [game])
+  const [stamp, clear] = useReducer((n) => n + 1, 0)
+  const [notice, setNotice] = useState('')
+  const report = useMemo(() => game.metrics.report(), [game, stamp])
+  async function copyRun() {
+    try {
+      const payload = {
+        version: 1,
+        platform: Platform.OS,
+        model: Platform.OS === 'web' ? null : Device.modelName,
+        osVersion: Platform.OS === 'web' ? null : Device.osVersion,
+        development: __DEV__,
+        world: game.land.world.spec,
+        tick: game.sim.tick,
+        distanceM: game.sim.distance,
+        pose: game.sim.p,
+        wind: game.sim.wind,
+        options: game.options,
+        flags: game.flags,
+        adaptiveScale: game.metrics.scale,
+        timing: report,
+        intervalsMs: game.metrics.recent(1800).map((n) => Math.round(n * 100) / 100),
+      }
+      const ok = await Clipboard.setStringAsync(JSON.stringify(payload))
+      setNotice(ok ? 'Run report copied.' : 'Clipboard unavailable.')
+    } catch {
+      setNotice('Clipboard unavailable.')
+    }
+  }
   const m = game.metrics.live,
     p = pose(game)
   const timings = {
@@ -198,6 +227,7 @@ export function Overview({ game }: { game: Game }) {
           </View>
         ))}
       </View>
+      <Reading label="Animation callbacks" value={hz(m.callbacks)} />
       <FrameGraph game={game} />
       <Text style={shared.note}>
         Last {Math.min(120, report.samples)} intervals · 16.7 ms guide · 50 ms cap
@@ -205,6 +235,20 @@ export function Overview({ game }: { game: Game }) {
       <Text style={shared.note}>
         FPS measures render submissions. OS display timing is unavailable. Dropped time is skipped
         simulation time.
+      </Text>
+      <View style={shared.row}>
+        <Button title="Copy run report" onPress={copyRun} primary />
+        <Button
+          title="Clear trace"
+          onPress={() => {
+            game.metrics.beginSample()
+            clear()
+            setNotice('Trace cleared. Resume to sample.')
+          }}
+        />
+      </View>
+      <Text style={shared.note} accessibilityLiveRegion="polite">
+        {notice || 'Includes device model, world, settings and up to 1,800 frame intervals.'}
       </Text>
       <Section>{`Timings · ${report.samples} samples`}</Section>
       <View style={styles.line}>
@@ -227,7 +271,7 @@ export function Overview({ game }: { game: Game }) {
       <Text style={shared.note}>
         {report.gpuMs.p50 === null
           ? 'GPU timing unavailable.'
-          : 'GPU times use periodic timestamp queries.'}
+          : 'GPU times sample render passes. Terrain compute is separate.'}
       </Text>
       <Section>Renderer</Section>
       <Reading label="Render size" value={`${m.width} × ${m.height} px`} />

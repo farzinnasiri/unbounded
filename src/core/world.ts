@@ -31,9 +31,9 @@ export class World implements Environment {
   readonly daylight: number
   readonly wing: number
   readonly heightScale: number
-  private readonly waves = new Float64Array(24)
+  readonly waves = new Float64Array(24)
   private readonly inv: number
-  private readonly shear: number
+  readonly shear: number
   private readonly heating: number
 
   constructor(input: Signature) {

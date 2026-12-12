@@ -46,6 +46,7 @@
     "@types/three": "0.187.0",
     "@webgpu/types": "^0.1.69",
     "base64-js": "1.5.1",
+    "esbuild": "0.28.2",
     "fast-png": "8.0.0",
     "playwright-core": "1.66.0",
     "prettier": "^3.8.1",

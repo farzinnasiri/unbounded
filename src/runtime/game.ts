@@ -7,7 +7,7 @@ import {
 import { Platform } from 'react-native'
 import { WebGPURenderer, UnsignedByteType } from 'three/webgpu'
 import { debugFlags, type Signature, preferences, type Options } from '../core/config'
-import { Clock, DT, Simulation, interpolate } from '../core/sim'
+import { Clock, DT, Simulation, interpolate, type Input } from '../core/sim'
 import { Controls } from '../core/controls'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
@@ -24,6 +24,7 @@ const browser = Platform.OS === 'web'
 export class Game {
   readonly controls = new Controls()
   readonly clock = new Clock()
+  rehearsal?: () => Input
   readonly metrics = new Metrics()
   readonly flags = { ...debugFlags }
   readonly options: Options = { ...preferences }
@@ -57,7 +58,7 @@ export class Game {
       )
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
     if (!adapter) throw Error('WebGPU could not find a compatible graphics adapter.')
-    const timestamps = adapter.features.has('timestamp-query')
+    const timestamps = typeof BigUint64Array !== 'undefined' && adapter.features.has('timestamp-query')
     const device = await adapter.requestDevice({
       requiredFeatures: timestamps ? ['timestamp-query'] : [],
     })
@@ -181,11 +182,16 @@ export class Game {
     this.prepare(this.sim.p, this.sim.tick * DT, this.paused ? -1 : 0)
     this.draw(true)
   }
-  private fixed = () => this.sim.step(this.controls.read(), this.options.sensitivity)
+  private fixed = () =>
+    this.sim.step(
+      __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read(),
+      this.options.sensitivity,
+    )
   private loop = (stamp: number) => {
     this.handle = null
     if (this.suspended) return
     this.schedule()
+    if (this.last) this.metrics.callback()
     if (this.next && stamp < this.next - 0.75) return
     const delta = this.last ? stamp - this.last : 0
     this.next = Math.max(this.next + 1000 / 60, stamp + 1000 / 60 - 4)
@@ -213,6 +219,7 @@ export class Game {
     this.last = 0
     this.next = 0
     this.clock.remainder = 0
+    this.rehearsal = undefined
     this.controls.cancel()
   }
   setBackground(value: boolean) {

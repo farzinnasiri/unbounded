@@ -234,6 +234,43 @@ describe('aerodynamic response', () => {
     for (let i = 0; i < 12 / DT; i++) s.step({ ...neutral(0.89), steer: 0.5 * Math.sin(i / 120) })
     expect(Math.abs(energy(s) - start) / start).toBeLessThan(1e-10)
   })
+  it('keeps a nearly unloaded foot stable but releases into genuine lift', () => {
+    const flat = field({ ...defaults.wind, drag: 0 })
+    const start = (v: number) => {
+      const s = new Simulation(flat, origin, 1)
+      s.place(origin, v3(0, 0, -v))
+      s.p.spread = 1
+      return s
+    }
+    const slight = start(13.62)
+    for (let i = 0; i < HZ; i++) {
+      slight.step(neutral(1))
+      expect(slight.p.grounded).toBe(true)
+      expect(slight.forces.lift.y).toBeGreaterThan(defaults.wind.gravity)
+      expect(length(slight.forces.friction)).toBeCloseTo(0)
+    }
+    const strong = start(18)
+    run(strong, 0.44, { tune: 1 })
+    expect(strong.p.grounded).toBe(false)
+    expect(strong.p.y).toBeGreaterThan(0.28)
+  })
+  it('integrates cloth phase through late speed changes and folds over multiple ticks at contact', () => {
+    const s = new Simulation(field({ ...defaults.wind, density: 0 }), origin)
+    s.place({ ...origin, y: 3 }, v3(0, 0, -14))
+    s.tick = 20 * 60 * HZ
+    s.p.flutter = 3800
+    s.p.airborneBlend = 1
+    while (!s.p.grounded && s.tick < 20 * 60 * HZ + 2 * HZ) {
+      s.step(neutral())
+      const delta = s.p.flutter - s.previous.flutter
+      expect(delta).toBeGreaterThan(0)
+      expect(delta).toBeLessThan(0.09)
+    }
+    expect(s.p.grounded).toBe(true)
+    expect(s.p.airborneBlend).toBeGreaterThan(0.8)
+    run(s, 0.6)
+    expect(s.p.airborneBlend).toBeLessThan(0.001)
+  })
   it('catches air on a synthesized Wind Loom ridge without a jump impulse', () => {
     const world = new World(defaults.wind),
       s = new Simulation(world, world.launch(), 0.79)

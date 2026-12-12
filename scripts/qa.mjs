@@ -1,4 +1,5 @@
 import { chromium, webkit } from 'playwright-core'
+import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -71,24 +72,34 @@ const choose = async (title) => {
   await controls.waitFor()
 }
 const timing = async (name) => {
-  await api('resume')
-  await page.keyboard.down('w')
-  await page.waitForTimeout(1400)
+  const opts = await api('options', {
+    quality: process.env.QA_QUALITY ?? 'ultra',
+    adaptive: process.env.QA_ADAPTIVE !== '0',
+    resolution: Number(process.env.QA_RESOLUTION ?? 1),
+  })
+  const wind = name === 'wind'
+  if (wind) await api('atmosphere', !process.env.QA_NO_AIR, !process.env.QA_NO_CLOUDS)
+  const route = Array.from({ length: Math.ceil(seconds * 2) }, (_, i) => ({
+    ticks: Math.min(60, Math.round(seconds * 120) - i * 60),
+    input: {
+      steer: i < 3 ? 0 : Math.sin((i - 3) * 0.52) * (wind ? 0.39 : 0.49),
+      drive: wind ? (i < 5 ? 1 : i % 22 > 17 ? -0.43 : i % 22 > 13 ? 0.86 : 0.028) : i % 14 < 10 ? 1 : 0,
+      tune: wind ? 0.85 : 0.58,
+    },
+  }))
+  const first = await api('rehearse', [{ ticks: 168, input: { drive: 1, tune: wind ? 0.83 : 0.44 } }])
+  await page.waitForFunction((t) => globalThis.__unbounded.state().tick >= t, first, { polling: 100 })
+  await api('pause')
+  await api('reset')
   await api('startMetrics')
   const start = Date.now()
-  let steer = ''
-  while (Date.now() - start < seconds * 1000) {
-    const t = (Date.now() - start) / 1000
-    const next = t % 6 < 1 ? 'a' : t % 6 > 4.5 ? 'd' : ''
-    if (steer !== next) {
-      if (steer) await page.keyboard.up(steer)
-      if (next) await page.keyboard.down(next)
-      steer = next
-    }
-    await page.waitForTimeout(200)
-  }
-  await page.keyboard.up('w')
-  if (steer) await page.keyboard.up(steer)
+  const last = await api('rehearse', route)
+  await page.waitForFunction((t) => globalThis.__unbounded.state().tick >= t, last, {
+    polling: 50,
+    timeout: Math.max(30000, seconds * 2200),
+  })
+  await api('pause')
+  const wallMs = Date.now() - start
   const metrics = await api('metrics')
   const state = await api('state')
   console.log(
@@ -103,7 +114,7 @@ const timing = async (name) => {
     metrics.gpuMs,
     'GPU',
   )
-  await json(name + '-perf', { viewport, dpr, seconds, metrics, state })
+  await json(name + '-perf', { viewport, dpr, seconds, wallMs, opts, route, metrics, state })
 }
 // The unmodified page, real display loop and actual DOM touch dispatch.
 // This recording intentionally includes loading, the HUD and the switch.
@@ -204,6 +215,79 @@ async function atlas(family) {
   }
   await json(family + '-atlas', data)
 }
+// Force changes of origin, level count, seed, weather and light across
+// both families. GPU readback is a development check, never a frame cost.
+async function stress(family) {
+  const base = (await api('state')).world
+  const inputs = [
+    base,
+    { ...base, seed: 0, hour: 22.25, bearing: 11.5, density: 4 },
+    { ...base, seed: 4294967295, warp: 1.55, erosion: 0.19, wavelength: 175, hardness: 0.84 },
+    { ...base, seed: 3911074102, hour: 6.25, relief: 210, wind: 0, convection: 0 },
+    base,
+  ]
+  const records = []
+  const fingerprints = []
+  for (let i = 0; i < inputs.length; i++) {
+    const spec = inputs[i]
+    await api('load', spec)
+    const original = (await api('state')).pose
+    assert.equal((await api('state')).world.seed, spec.seed)
+    for (const [x, z] of [
+      [original.x, original.z],
+      [-14.99, 60.3],
+      [-15.04, 59.7],
+      [1670, -1020],
+      [-25000, 31219],
+      [original.x, original.z],
+    ]) {
+      const far = Math.abs(x) > 10000
+      const options = await api('options', {
+        distance: x < 0 ? 2000 : 1250,
+        adaptive: false,
+        quality: far ? 'eco' : 'ultra',
+      })
+      const info = await api('inspect', x, z)
+      await api('place', { x, y: info.height + 2, z, yaw: original.yaw })
+      const field = await api('compareTerrain')
+      const latest = (await api('metrics')).latest
+      assert.ok(field.count > 5000)
+      assert.ok(
+        field.max < (far ? 0.9 : 0.15) && field.mean < (far ? 0.03 : 0.006),
+        JSON.stringify({ family, i, x, z, field }),
+      )
+      assert.ok(latest.chunks <= 352 && latest.chunks >= 304)
+      records.push({ i, seed: spec.seed, x, z, options, field, latest })
+    }
+    await api('reset')
+    if (i === 0 || i === inputs.length - 1) {
+      await snapshot(family + '-visit-' + i)
+      fingerprints.push(
+        createHash('sha256')
+          .update(await api('capture'))
+          .digest('hex'),
+      )
+    }
+    if (i === 1 || i === 3) await snapshot(family + '-hour-' + spec.hour)
+  }
+  assert.equal(fingerprints[0], fingerprints[1], 'A revisited world changed at the same camera and tick')
+  await json(family + '-stress', { records, fingerprints })
+  const bytes = records.map((t) => t.latest.bytes)
+  const max = (rows, which) => Math.max(...rows.map((t) => t.field[which])).toFixed(5)
+  const close = records.filter((t) => Math.abs(t.x) < 2000)
+  console.log(
+    family,
+    records.length,
+    'locations, max near-player vertex error (m)',
+    max(close, 'near'),
+    'max distant trip error (m)',
+    max(records, 'max'),
+    'tracked bytes',
+    bytes[0],
+    bytes.at(-1),
+  )
+  assert.ok(bytes.at(-1) <= bytes[5] + 1024 * 512, 'Unexpected retained GPU memory across resets')
+}
 const stepUI = async () => {
   page.setDefaultTimeout(7000)
   const click = (name) => page.getByLabel(name, { exact: true }).click()
@@ -299,6 +383,17 @@ const stepUI = async () => {
   await page.waitForFunction(() => globalThis.__unbounded.metrics().samples > 36)
   await snapshot('live')
   await goLab()
+  await click('Stats')
+  await snapshot('populated-stats')
+  await context.grantPermissions(['clipboard-write', 'clipboard-read'])
+  await click('Copy run report')
+  await page.getByText('Run report copied.').waitFor()
+  const run = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  assert.equal(run.world.seed, 9912)
+  assert.equal(run.intervalsMs.length, run.timing.samples)
+  assert.ok(run.timing.samples > 30)
+  await click('Clear trace')
+  assert.equal((await api('metrics')).samples, 0)
   await click('Debug')
   await click('Off')
   await click('Resume')
@@ -368,6 +463,10 @@ try {
       await api('pause')
       await api('reset')
       if (process.env.QA_SEED) await api('seed', Number(process.env.QA_SEED))
+      if (mode === 'stress') {
+        await stress(family)
+        continue
+      }
       if (mode === 'atlas') {
         await atlas(family)
         continue
@@ -385,6 +484,7 @@ try {
         await api('reset')
       }
       const initial = await api('state')
+      console.log('GPU bed', family, await api('compareTerrain'))
       assert.equal(initial.world.family, family)
       await snapshot(family + '-launch')
       const route =
@@ -411,6 +511,8 @@ try {
         assert.deepEqual((await api('replay', route)).pose, end.pose)
         const info = await api('inspect', end.pose.x, end.pose.z)
         assert.ok(info.height <= end.pose.y + 0.00001)
+        const field = await api('compareTerrain')
+        assert.ok(field.max < 0.12 && field.mean < 0.004 && field.near < 0.035, JSON.stringify(field))
         const capture = await api('capture')
         assert.match(capture, /^data:image\/png;base64,/)
       }

@@ -95,6 +95,25 @@ describe('telemetry', () => {
     expect(m.report().gpuMs.samples).toBe(0)
     expect(m.report().gpuMs.p95).toBeNull()
   })
+  it('distinguishes callbacks, submissions, ticks and a GPU backlog', () => {
+    const m = new Metrics()
+    for (let i = 0; i < 180; i++) {
+      m.callback()
+      m.callback()
+      if (i % 15 === 0) m.recordGpu(22)
+      m.append(1000 / 60, 2, 0.12, 2, true)
+    }
+    expect(m.live.callbacks).toBeCloseTo(120)
+    expect(m.live.hz).toBeCloseTo(60)
+    expect(m.live.ticks).toBeCloseTo(120)
+    expect(m.scale).toBeLessThan(1)
+    const scale = m.scale
+    for (let i = 0; i < 600; i++) {
+      if (i % 15 === 0) m.recordGpu(7)
+      m.append(1000 / 60, 2, 0.1, 2, true)
+    }
+    expect(m.scale).toBeGreaterThan(scale)
+  })
   it('steps down under sustained load and restores the requested scale in fixed mode', () => {
     const m = new Metrics()
     for (let i = 0; i < 360; i++) m.append(1000 / 32, 4, 0.5, 5, true)
