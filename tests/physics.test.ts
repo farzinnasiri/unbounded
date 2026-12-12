@@ -207,6 +207,88 @@ describe('edge and contact', () => {
     expect(s.trace.count).toBe(0)
   })
 })
+describe('jumping and contact', () => {
+  it('uses one impulse per press even when held through a landing or pressed in midair', () => {
+    for (const gravity of [6, 10.2, 17]) {
+      const s = new Simulation(field({ gravity }), origin)
+      const input = { ...neutral(), jump: true }
+      s.step(input)
+      const e = energy(s)
+      const v = s.p.vy
+      expect(s.p.grounded).toBe(false)
+      expect(v).toBeGreaterThan(6)
+      let apex = 0,
+        impulses = 1
+      for (let i = 1; i < 4 * HZ; i++) {
+        input.jump = i !== 6
+        s.step(input)
+        if (length(s.forces.jump) > 0) impulses++
+        apex = Math.max(apex, s.p.y)
+        expect(energy(s)).toBeLessThanOrEqual(e + 1e-6)
+      }
+      expect(apex).toBeCloseTo((v + gravity * DT) ** 2 / (2 * gravity), 3)
+      expect(s.p.grounded).toBe(true)
+      expect(impulses).toBe(1)
+      s.step(neutral())
+      s.step(input)
+      expect(s.p.vy).toBeGreaterThan(6)
+    }
+  })
+  it('remembers a tap just before touchdown but cannot jump again from empty air', () => {
+    const s = new Simulation(field(), origin)
+    s.place({ ...origin, y: 0.19 }, v3(0, -2, 0))
+    s.step({ ...neutral(), jump: true })
+    expect(s.p.vy).toBeLessThan(0)
+    run(s, 0.12)
+    expect(s.p.vy).toBeGreaterThan(5)
+    expect(s.p.grounded).toBe(false)
+  })
+  it.each([136, 1957])('can open into the local flow with a single press in Wind Loom %i', (seed) => {
+    const w = new World({ ...defaults.wind, seed }),
+      s = new Simulation(w, w.launch(), 0.79)
+    const start = s.p.y
+    run(s, 0.12, { jump: true })
+    let up = 0,
+      height = 0
+    for (let i = 0; i < 18 * HZ; i++) {
+      s.step(neutral(0.79))
+      up = Math.max(up, s.wind.y)
+      height = Math.max(height, s.p.y - start)
+      expect(length(s.forces.jump)).toBe(0)
+    }
+    expect(up).toBeGreaterThan(2)
+    expect(height).toBeGreaterThan(10)
+    expect(s.p.grounded).toBe(false)
+  })
+  it('can kick off the recorded cliff with the airfoil deployed', () => {
+    const world = new World({ ...defaults.wind, seed: 1957 })
+    const s = new Simulation(world, world.launch(), 0.79)
+    run(s, 3, { drive: 1 })
+    run(s, 9, { brake: true })
+    expect(s.n.y).toBeLessThan(0.4)
+    run(s, 0.22, { jump: true })
+    expect(s.p.clearance).toBeGreaterThan(1.2)
+    expect(s.p.spread).toBeGreaterThan(0.9)
+    expect(s.p.vy).toBeGreaterThan(0)
+  })
+  it('does not redirect into the opposite face while carving over a sharp salt spur', () => {
+    const world = new World(defaults.salt)
+    const at = { x: 490.591, y: 0, z: 426.229, yaw: -0.47 }
+    for (const drive of [-0.2, 0, 0.25]) {
+      const s = new Simulation(world, at, 0.9)
+      s.place(at, v3(20 * Math.sin(at.yaw), 0, -20 * Math.cos(at.yaw)))
+      let max = 0
+      for (let i = 0; i < 90; i++) {
+        s.step({ steer: 1, drive, tune: 0.9, brake: false })
+        max = Math.max(max, length(s.forces.carve))
+        expect(s.p.y).toBeGreaterThanOrEqual(world.height(s.p.x, s.p.z) - 1e-6)
+      }
+      expect(max).toBeLessThan(75)
+      expect(s.distance).toBeGreaterThan(8)
+    }
+  })
+})
+
 describe('aerodynamic response', () => {
   it('lift responds to relative airflow and bank, conserves energy without drag', () => {
     const w = field({ ...defaults.wind, drag: 0 }),
@@ -227,7 +309,7 @@ describe('aerodynamic response', () => {
     s.p.roll = 0.63
     expect(compute(v3()).lift.x).toBeGreaterThan(0)
   })
-  it('flares under the centre press, slows even out of a dive, and lands without thrust', () => {
+  it('flares under braking, glances off a cliff and lands on the gentler slope below', () => {
     // The steep landing recorded in the first phone session.
     const world = new World({ ...defaults.wind, seed: 1957 })
     const s = new Simulation(world, world.launch(), 0.79)
@@ -238,16 +320,23 @@ describe('aerodynamic response', () => {
     expect(s.p.spread).toBeGreaterThan(0.97)
     expect(speed(s.p)).toBeLessThan(before * 0.75)
     expect(s.p.vy).toBeGreaterThan(-8)
-    while (!s.p.grounded && s.tick < 16 * HZ) {
+    while (s.impactTick < 0 && s.tick < 16 * HZ) {
       s.step({ ...neutral(0.79), brake: true })
       expect(length(s.forces.drive)).toBe(0)
     }
     expect(s.impactTick).toBe(s.tick)
     expect(s.impactSpeed).toBeLessThan(9)
+    expect(s.n.y).toBeLessThan(0.35)
+    expect(s.p.grounded).toBe(false)
+    const strike = s.p.y
     run(s, 0.065, { brake: true })
     expect(s.p.landing).toBeGreaterThan(0.2)
     run(s, 1.1, { brake: true })
     expect(s.p.landing).toBe(0)
+    expect(s.p.y).toBeLessThan(strike - 4)
+    run(s, 15, { brake: true })
+    expect(s.p.grounded).toBe(true)
+    expect(s.n.y).toBeGreaterThan(0.57)
     expect(speed(s.p)).toBeCloseTo(0)
   })
   it('dissipates energy with the wing flared even when coming out of low trim', () => {

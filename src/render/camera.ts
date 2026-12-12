@@ -13,6 +13,10 @@ export class ChaseCamera {
   readonly lens = new PerspectiveCamera(63, 1, 0.09, 5000)
   readonly target = new Vector3()
   private yaw = 0
+  private held = false
+  private orbitYaw = 0
+  private orbitPitch = 0
+  private delay = 0
   private pitch = 0
   private rise = 0
   private roll = 0
@@ -25,6 +29,15 @@ export class ChaseCamera {
   reset() {
     this.fresh = true
     this.manual = null
+    this.held = false
+    this.orbitYaw = this.orbitPitch = this.delay = 0
+    this.lift = 0
+  }
+  look(yaw: number, pitch: number, held: boolean) {
+    this.held = held
+    this.delay = 0.69
+    this.orbitYaw = angle(this.orbitYaw + yaw)
+    this.orbitPitch = clamp(this.orbitPitch + pitch, -1.11, 1.1)
   }
   update(world: Environment, p: Pose, o: Options, dt: number, aspect: number) {
     const c = this.lens
@@ -55,9 +68,22 @@ export class ChaseCamera {
     const desired = p.yaw + drift * mix(0.48, 0.25, wing)
     const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
     const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
-    this.yaw = angle(this.yaw + clamp(orbit, -limit, limit))
-    const fx = Math.sin(this.yaw),
-      fz = -Math.cos(this.yaw)
+    const advance = clamp(orbit, -limit, limit)
+    this.yaw = angle(this.yaw + advance)
+    // An orbit holds a world bearing, even as the rider banks below
+    // it. Keep the chosen view at rest. Recentre gently on departure.
+    const elapsed = Math.max(0, dt)
+    if (this.held) this.orbitYaw = angle(this.orbitYaw - advance)
+    else if ((this.delay -= elapsed) <= 0) {
+      const rate = Math.max(smooth(0.06, 2.4, speed(p)), smooth(0.12, 0.65, Math.abs(p.turn)))
+      const step = elapsed * rate * (reduced ? 1.3 : 2.45)
+      this.orbitYaw -= clamp(this.orbitYaw * 4 * rate * elapsed, -step, step)
+      this.orbitPitch = approach(this.orbitPitch, 0, rate * 2.8, elapsed)
+    }
+    const bearing = this.yaw + this.orbitYaw
+    const looking = smooth(0.01, 0.89, Math.abs(this.orbitYaw) + Math.abs(this.orbitPitch) * 2.8)
+    const fx = Math.sin(bearing),
+      fz = -Math.cos(bearing)
     this.boom = follow(
       this.boom,
       0.14 * fast + 2.54 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
@@ -78,8 +104,9 @@ export class ChaseCamera {
       0.303 - trail + wing * 0.094 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
       5,
     )
-    const high = reach * Math.sin(this.rise)
-    const back = reach * Math.cos(this.rise)
+    const rise = clamp(mix(this.rise, 0.303, looking) + this.orbitPitch, -0.83, 1.42)
+    const high = reach * Math.sin(rise)
+    const back = reach * Math.cos(rise)
     // Keep every sample on the segment from the shoulders to the eye
     // clear. Rise immediately on contact, settle gradually behind a ridge.
     const anchor = p.y + 1.02 - (reduced ? 0 : 0.185 * p.landing)
@@ -105,20 +132,17 @@ export class ChaseCamera {
     // A ridge normal can reverse across one step. Ease the anticipatory
     // tilt independently from the hard sight-line constraint. Only actual
     // occlusion may lift the lens immediately.
-    const delta = Math.max(0, brace - this.rise)
+    const delta = Math.max(0, brace * (1 - looking) - rise)
     const limitTilt = this.fresh || dt < 0 ? Math.PI : dt * 1.36
     this.lift = clamp(follow(this.lift, delta, 6), this.lift - limitTilt, this.lift + limitTilt)
-    this.lift = Math.max(
-      Math.atan2(high + extra, back) - this.rise,
-      Math.min(1.54 - this.rise, this.lift),
-    )
-    const elevation = this.rise + this.lift
+    this.lift = Math.max(Math.atan2(high + extra, back) - rise, Math.min(1.54 - rise, this.lift))
+    const elevation = rise + this.lift
     const cos = Math.cos(elevation),
       sin = Math.sin(elevation)
     c.position.set(p.x - fx * reach * cos, anchor + reach * sin, p.z - fz * reach * cos)
     // At steep angles a horizontal lead would put the feet behind the
     // thumb controls. Measure it in the view plane as the camera rises.
-    const cliff = smooth(0.58, 1.15, elevation)
+    const cliff = Math.max(looking, smooth(0.58, 1.15, elevation))
     const led = reach * 0.35
     const lead = mix(led, reach * 0.148 * sin, cliff)
     const aim =
@@ -127,7 +151,7 @@ export class ChaseCamera {
       this.pitch * led +
       reach * (0.079 * this.dive + 0.026 * fast * (1 - wing)) -
       (reduced ? 0 : 0.072 * p.landing)
-    const anticipate = p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight)
+    const anticipate = (1 - looking) * p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight)
     this.target.set(
       p.x + fx * lead - fz * anticipate,
       anchor + mix(aim, reach * 0.148 * cos, cliff),
@@ -135,7 +159,11 @@ export class ChaseCamera {
     )
     c.up.set(0, 1, 0)
     c.lookAt(this.target)
-    this.roll = follow(this.roll, reduced ? 0 : -p.roll * (0.075 + 0.057 * flight) * o.bank, 5.2)
+    this.roll = follow(
+      this.roll,
+      reduced ? 0 : -(1 - looking) * p.roll * (0.075 + 0.057 * flight) * o.bank,
+      5.2,
+    )
     c.rotateZ(this.roll)
     const widen = fast * 9.5 + 3.6 * Math.max(0, this.dive) + rush * 1.85 - 1.6 * p.landing
     c.fov = follow(c.fov, o.fov + (reduced ? 0 : widen), 5.5)

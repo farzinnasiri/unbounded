@@ -186,11 +186,21 @@ const timing = async (name) => {
 async function recordRun() {
   const pointer = await context.newCDPSession(page)
   const send = (type, touchPoints) => pointer.send('Input.dispatchTouchEvent', { type, touchPoints })
-  const { x, y, radius: r, ringX } = pads(viewport.width, viewport.height)
+  const {
+    x,
+    y,
+    radius: r,
+    slider,
+    center,
+    action,
+    jump,
+    rail,
+    brake: brakeY,
+  } = pads(viewport.width, viewport.height)
   const stick = (steer, drive) => ({ x: x + r * steer, y: y - r * drive, id: 1 })
   const dial = (tune) => ({
-    x: ringX + r * 0.875 * Math.sin((tune - 0.5) * Math.PI * 1.5),
-    y: y - r * 0.875 * Math.cos((tune - 0.5) * Math.PI * 1.5),
+    x: slider,
+    y: center + (0.5 - tune) * rail,
     id: 2,
   })
   const gestures = async (family, duration) => {
@@ -229,10 +239,10 @@ async function recordRun() {
       if (brake !== held) {
         await send('touchEnd', [])
         await send('touchStart', [stick(lean, drive)])
-        await send('touchStart', [stick(lean, drive), { x: ringX, y, id: 2 }])
+        await send('touchStart', [stick(lean, drive), { x: action, y: brakeY, id: 2 }])
         held = brake
       }
-      await send('touchMove', [stick(lean, drive), brake ? { x: ringX, y, id: 2 } : dial(tune)])
+      await send('touchMove', [stick(lean, drive), brake ? { x: action, y: brakeY, id: 2 } : dial(tune)])
       if (!production && t >= last) {
         const { tick, speed, agl, wind, pose } = await api('state')
         frames.push({ t, tick, speed, agl, wind, pose })
@@ -490,18 +500,31 @@ const stepUI = async () => {
   if (!desktop) {
     const touch = await context.newCDPSession(page)
     const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints })
-    const { x, y, radius: r, ringX } = pads(viewport.width, viewport.height)
+    const {
+      x,
+      y,
+      radius: r,
+      slider,
+      center,
+      action,
+      jump,
+      rail,
+      brake: brakeY,
+    } = pads(viewport.width, viewport.height)
     const left = { x, y, id: 5 },
-      right = { x: ringX + r, y: y - r * 0.3, id: 7 }
+      right = { x: slider, y: center + rail * 0.37, id: 7 }
     await send('touchStart', [left])
     await send('touchStart', [left, right])
-    await send('touchMove', [{ ...left, y: y - r * 0.94, x: x + 0.39 * r }, right])
+    await send('touchMove', [
+      { ...left, y: y - r * 0.94, x: x + 0.39 * r },
+      { ...right, y: center - rail * 0.12 },
+    ])
     await waitInput(() => {
       const i = globalThis.__unbounded.state().input
       return i.drive > 0.66 && i.steer > 0.13 && i.tune > 0.62
     })
     await snapshot('steering')
-    const centre = { ...right, x: ringX, y }
+    const centre = { ...right, x: action, y: brakeY }
     await send('touchMove', [{ ...left, y: y - r }, centre])
     await waitInput(() => globalThis.__unbounded.state().input.steer === 0)
     assert.equal((await api('state')).input.brake, false)
@@ -517,8 +540,21 @@ const stepUI = async () => {
       const i = globalThis.__unbounded.state().input
       return !i.drive && !i.steer && !i.brake
     })
+    await api('reset')
+    const cameraDrag = { x: 34, y: 229, id: 4 }
+    await send('touchStart', [cameraDrag])
+    await send('touchMove', [{ ...cameraDrag, x: viewport.width * 0.85 }])
+    await send('touchEnd', [])
+    await page.waitForTimeout(100)
+    await snapshot('free-look')
+    assert.equal((await api('state')).distance, 0)
+    await send('touchStart', [left])
+    await send('touchStart', [left, { ...right, x: action, y: jump }])
+    await send('touchEnd', [])
+    await waitInput(() => globalThis.__unbounded.state().pose.clearance > 1.25)
+    await snapshot('jump')
     await touch.detach()
-    console.log('Simultaneous steering, tuning, brake and release passed')
+    console.log('Simultaneous steering, tuning, brake, free look and jump passed')
   }
   // A hard restart and a key press can land in the same display interval.
   // Simulate the pair synchronously before sending the real key hold.

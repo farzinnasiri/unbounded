@@ -91,13 +91,13 @@ export function Wayfinder({ journal, onWorld, close, lab, onMark, onReturn, rest
             </Text>
             <Text style={shared.note}>
               {current === 'salt'
-                ? 'Turn the ring for more grip, or slide up anywhere on the right. Hold the centre to stop.'
-                : 'Turn the ring to spread the wing, or slide down on the right to tuck. Hold the centre to slow your descent.'}
+                ? 'Slide up for grip or down for drift. Tap Jump to clear a lip. Drag the scenery to look around.'
+                : 'Tap Jump to take off. Hold to catch air. Slide down to tuck or up to glide. Drag the scenery to look around.'}
             </Text>
             {web && (
               <Text style={[shared.note, { color: color.brass }]}>
-                WASD / arrows · Q E or scroll to tune · Space to brake · M for worlds · L for lab · R to
-                restart
+                WASD / arrows · Drag to look · Q E or scroll to tune · Space to jump · Shift to brake · M
+                for worlds · L for lab · R to restart
               </Text>
             )}
           </View>

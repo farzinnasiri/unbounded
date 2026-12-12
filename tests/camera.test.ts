@@ -7,6 +7,30 @@ import { World, type Environment } from '../src/core/world'
 import { ChaseCamera } from '../src/render/camera'
 
 describe('chase camera', () => {
+  it('holds a chosen orbit while parked, then comes behind the moving rider', () => {
+    const w = new World(defaults.salt)
+    const s = new Simulation(w, w.launch())
+    const c = new ChaseCamera()
+    const frame = () => c.update(w, s.p, preferences, 1 / 60, 402 / 874)
+    const bearing = () => Math.atan2(s.p.x - c.lens.position.x, c.lens.position.z - s.p.z)
+    frame()
+    const b = bearing()
+    c.look(2.79, 0.37, true)
+    frame()
+    c.look(0, 0, false)
+    for (let i = 0; i < 300; i++) frame()
+    expect(angle(bearing() - b)).toBeCloseTo(2.79, 3)
+    const input = { ...neutral(), drive: 1 }
+    for (let i = 0; i < 176; i++) {
+      s.step(input)
+      s.step(input)
+      frame()
+    }
+    expect(Math.abs(angle(bearing() - s.p.yaw))).toBeLessThan(0.05)
+    c.reset()
+    frame()
+    expect(Math.abs(angle(bearing() - s.p.yaw))).toBeLessThan(0.02)
+  })
   it('eases through the downhill reversal when the stick is released', () => {
     for (const grade of [1.6, 3.3]) {
       const world: Environment = {

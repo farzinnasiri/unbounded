@@ -55,6 +55,7 @@ export class Game {
   onError: (why: string) => void = () => {}
   onWorld: (spec: Signature) => void = () => {}
   constructor(readonly context: RNCanvasContext) {
+    this.controls.look = (x, y, held) => this.land?.camera.look(x, y, held)
     this.controls.touch = (kind) => this.feedback.touch(kind, this.sim.tick, this.controls.input.tune)
   }
   async start(spec: Signature, spot?: Spot) {

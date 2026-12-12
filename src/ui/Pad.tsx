@@ -1,7 +1,7 @@
-import { forwardRef, useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Animated, Platform, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
-import Svg, { Circle, Path, type PathProps } from 'react-native-svg'
-import { pads, sweep } from '../core/controls'
+import Svg, { Circle, Path } from 'react-native-svg'
+import { pads } from '../core/controls'
 import type { Game } from '../runtime/game'
 
 type Props = {
@@ -22,6 +22,9 @@ const keys = new Set([
   'ArrowUp',
   'ArrowDown',
   'Space',
+  'ShiftLeft',
+  'ShiftRight',
+  'KeyB',
   'KeyQ',
   'KeyE',
 ])
@@ -32,11 +35,12 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const r = p.radius
   const stick = useRef(new Animated.ValueXY()).current
   const anchor = useRef(new Animated.ValueXY()).current
-  const dial = useRef(new Animated.Value(c.input.tune)).current
+  const trim = useRef(new Animated.Value(c.input.tune)).current
   const arrow = useRef(new Animated.Value(0)).current
   const push = useRef(new Animated.Value(0)).current
   const active = useRef(new Animated.Value(0)).current
   const touched = useRef(new Animated.Value(0)).current
+  const leap = useRef(new Animated.Value(0)).current
   const hold = useRef(new Animated.Value(0)).current
   useEffect(() => {
     let previous: typeof c.visual | undefined
@@ -64,10 +68,11 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
         push.setValue(Math.min(1, strength))
       }
       if (old?.active !== v.active) active.setValue(+v.active)
-      if (old?.dial !== v.dial || old.braking !== v.braking) touched.setValue(+(v.dial && !v.braking))
+      if (old?.tuning !== v.tuning) touched.setValue(+v.tuning)
+      if (old?.jumping !== v.jumping) leap.setValue(+v.jumping)
       if (old?.active !== v.active || old.ox !== v.ox || old.oy !== v.oy)
         anchor.setValue({ x: v.active ? v.ox - p.x : 0, y: v.active ? v.oy - p.y : 0 })
-      if (old?.tune !== v.tune) dial.setValue(v.tune)
+      if (old?.tune !== v.tune) trim.setValue(v.tune)
       if (old?.braking !== v.braking) hold.setValue(+v.braking)
     }
     c.resize(p)
@@ -75,7 +80,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       c.changed = () => {}
       c.cancel()
     }
-  }, [c, game, anchor, dial, hold, stick, r, p, active, touched, arrow, push])
+  }, [c, game, anchor, trim, leap, hold, stick, r, p, active, touched, arrow, push])
   useEffect(() => {
     if (Platform.OS !== 'web' || !area.current) return
     const el = area.current as unknown as HTMLDivElement
@@ -111,14 +116,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
         return
       if (keys.has(e.code)) {
         e.preventDefault()
-        if (e.type === 'keydown') {
-          c.keys.add(e.code)
-          if (!e.repeat)
-            c.touch(
-              e.code === 'Space' ? 'brake' : e.code === 'KeyQ' || e.code === 'KeyE' ? 'tune' : 'move',
-            )
-        } else c.keys.delete(e.code)
-        c.changed()
+        c.key(e.code, e.type === 'keydown')
       } else if (!e.repeat && e.type === 'keydown') {
         if (e.code === 'KeyR') game.restart()
         if (e.code === 'KeyM') onWorld()
@@ -160,7 +158,8 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
         }
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)
-  const tuning = game.land.world.spec.family === 'salt' ? 'EDGE' : 'WING'
+  const wing = game.land.world.wing > 0.5
+  const slideY = trim.interpolate({ inputRange: [0, 1], outputRange: [p.rail / 2, -p.rail / 2] })
   const direction = arrow.interpolate({
     inputRange: [-Math.PI, Math.PI],
     outputRange: ['-180deg', '180deg'],
@@ -226,72 +225,69 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
           </Svg>
         </Animated.View>
       </Animated.View>
-      <View pointerEvents="none" style={[styles.disc, styles.dial, size, { left: p.ringX - r }]}>
-        <Svg
-          width="100%"
-          height="100%"
-          viewBox="0 0 128 128"
-          style={StyleSheet.absoluteFill}
-          fill="none"
-          strokeLinecap="round"
-        >
-          <Circle cx={64} cy={64} r={62.4} stroke={ivory} strokeOpacity={0.73} strokeWidth={1.2} />
-          <Path d={arc} stroke="#092d40" strokeWidth={6} strokeOpacity={0.43} />
-          <Path d={arc} stroke={ivory} strokeWidth={2.4} strokeOpacity={0.76} />
-          <ActiveArc
-            d={arc}
-            stroke={gold}
-            strokeWidth={3.7}
-            strokeDasharray={[arcLength, arcLength + 1]}
-            strokeDashoffset={dial.interpolate({ inputRange: [0, 1], outputRange: [arcLength, 0] })}
-          />
-          <Path d={notches} stroke={ivory} strokeWidth={1.6} strokeOpacity={0.87} />
-          <Path d="M29 108h8 M91 108h8 M95 104v8" stroke={ivory} strokeWidth={2} />
-        </Svg>
-        <Text style={styles.label}>{tuning}</Text>
-        <Animated.View
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <View
           style={[
-            styles.brake,
-            {
-              width: p.brake * 2,
-              height: p.brake * 2,
-              borderRadius: p.brake,
-              transform: [{ scale: hold.interpolate({ inputRange: [0, 1], outputRange: [1, 0.91] }) }],
-            },
+            styles.track,
+            { left: p.slider - 24, top: p.center - p.rail / 2 - 34, height: p.rail + 68 },
           ]}
         >
+          <Text style={styles.label}>{wing ? 'OPEN' : 'GRIP'}</Text>
+          <View style={[styles.line, { height: p.rail }]} />
+          <View style={[styles.fill, { height: p.rail }]}>
+            <Animated.View
+              style={[
+                styles.bar,
+                {
+                  transform: [
+                    { translateY: trim.interpolate({ inputRange: [0, 1], outputRange: [p.rail, 0] }) },
+                  ],
+                },
+              ]}
+            />
+          </View>
+          {Array.from({ length: 7 }, (_, i) => (
+            <View
+              key={i}
+              style={{
+                position: 'absolute',
+                top: 32.5 + (i * p.rail) / 6,
+                width: i % 3 === 0 ? 28 : 17,
+                height: i % 3 === 0 ? 1.4 : 1,
+                backgroundColor: ivory,
+                opacity: i % 3 === 0 ? 0.83 : 0.45,
+              }}
+            />
+          ))}
           <Animated.View
-            style={[StyleSheet.absoluteFill, styles.press, { opacity: hold, borderRadius: p.brake }]}
-          />
-          <Svg
-            style={{ position: 'relative' }}
-            width={24}
-            height={19}
-            viewBox="0 0 24 20"
-            fill="none"
-            stroke={ivory}
-            strokeWidth={1.75}
-            strokeLinecap="round"
+            style={[
+              styles.thumb,
+              {
+                transform: [
+                  { translateY: slideY },
+                  { scale: touched.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) },
+                ],
+              },
+            ]}
           >
-            <Path d="M5 4Q.5 10 5 16 M19 4Q23.5 10 19 16 M7.8 9 12 13 16.2 9 M12 4.5V12" />
-          </Svg>
-          <Text style={styles.brakeText}>BRAKE</Text>
-        </Animated.View>
-        <Animated.View style={[styles.grip, { opacity: hold, borderColor: '#ffd7aa' }]} />
-        <Animated.View
-          style={[
-            styles.dot,
-            {
-              transform: [
-                { rotate: dial.interpolate({ inputRange: [0, 1], outputRange: ['-135deg', '135deg'] }) },
-                { translateY: (-r * 55) / 64 },
-                { scale: touched.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) },
-              ],
-            },
-          ]}
-        >
-          <View style={{ width: 6, height: 6, borderRadius: 4, backgroundColor: '#ae682c' }} />
-        </Animated.View>
+            <Svg
+              width={25}
+              height={22}
+              viewBox="0 0 25 22"
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              stroke="#5d3925"
+            >
+              <Path d="M7 7 12.5 3.5 18 7 M7 15 12.5 18.5 18 15" />
+              <Path d="M3 11H22" strokeWidth={1.5} />
+            </Svg>
+          </Animated.View>
+          <Text style={styles.label}>{wing ? 'TUCK' : 'DRIFT'}</Text>
+        </View>
+        <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump />
+        <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} />
       </View>
     </View>
   )
@@ -299,18 +295,62 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
 
 const ivory = '#fffcf1',
   gold = '#ffdc94'
-const arc = 'M25.109 102.891A55 55 0 1 1 102.891 102.891'
-const arcLength = 2 * 55 * sweep
-const notches = Array.from({ length: 13 }, (_, i) => {
-  const a = ((i - 6) * sweep) / 6
-  const p = (d: number) => (64 + Math.sin(a) * d).toFixed(2) + ' ' + (64 - Math.cos(a) * d).toFixed(2)
-  return 'M' + p(47) + 'L' + p(i % 2 ? 44.7 : 41)
-}).join(' ')
-// Animated injects a native layout prop that is invalid on a DOM path.
-const Arc = forwardRef<Path, PathProps & { collapsable?: boolean }>(
-  ({ collapsable: _, ...props }, ref) => <Path {...props} ref={ref} />,
-)
-const ActiveArc = Animated.createAnimatedComponent(Arc)
+
+function Action({
+  x,
+  y,
+  radius,
+  pressed,
+  jump,
+}: {
+  x: number
+  y: number
+  radius: number
+  pressed: Animated.Value
+  jump?: boolean
+}) {
+  return (
+    <Animated.View
+      style={[
+        styles.disc,
+        styles.action,
+        {
+          left: x - radius,
+          top: y - radius,
+          width: radius * 2,
+          height: radius * 2,
+          borderRadius: radius,
+          transform: [{ scale: pressed.interpolate({ inputRange: [0, 1], outputRange: [1, 0.895] }) }],
+        },
+      ]}
+    >
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          { borderRadius: radius, opacity: pressed, backgroundColor: jump ? '#bb572f' : '#8c3431' },
+        ]}
+      />
+      <Animated.View style={[styles.grip, { opacity: pressed, borderColor: gold, inset: -6 }]} />
+      <Svg
+        width={29}
+        height={22}
+        viewBox="0 0 30 23"
+        fill="none"
+        stroke={jump ? gold : ivory}
+        strokeWidth={2.25}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {jump ? (
+          <Path d="M3 13Q11 9 15 3Q19 9 27 13 M8 18L15 12L22 18 M15 12V21" />
+        ) : (
+          <Path d="M5 4Q0 11 5 18 M25 4Q30 11 25 18 M11 16V6 M19 16V6" strokeWidth={2.8} />
+        )}
+      </Svg>
+      <Text style={styles.label}>{jump ? 'JUMP' : 'BRAKE'}</Text>
+    </Animated.View>
+  )
+}
 const styles = StyleSheet.create({
   disc: {
     position: 'absolute',
@@ -327,36 +367,42 @@ const styles = StyleSheet.create({
     borderColor: '#ffffff',
     boxShadow: '0px 2px 6px #143b4470',
   },
-  dial: { backgroundColor: 'rgba(11,49,66,.42)' },
-  brake: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderColor: '#fffce6be',
-    borderWidth: 1.2,
-    backgroundColor: 'rgba(5,36,52,.51)',
-  },
-  press: { backgroundColor: '#b3422a' },
-  label: {
+  track: {
     position: 'absolute',
-    bottom: '10.5%',
+    width: 48,
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: '#fffce6a0',
+    backgroundColor: 'rgba(12,40,58,.51)',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+  },
+  action: { borderWidth: 1.45, borderColor: '#fffce6da', backgroundColor: 'rgba(12,40,58,.52)', gap: 2 },
+  label: {
     color: ivory,
     fontWeight: '800',
-    fontSize: 10,
-    letterSpacing: 1.2,
-    textShadowColor: '#102f39',
+    fontSize: 9.5,
+    lineHeight: 12,
+    letterSpacing: 0.35,
     textShadowRadius: 3,
+    textShadowColor: '#102f39',
   },
-  brakeText: { color: ivory, fontSize: 8.5, fontWeight: '800', letterSpacing: 0.45, marginTop: 1 },
-  dot: {
-    width: 18,
-    height: 18,
-    borderRadius: 10,
-    borderWidth: 1.65,
-    borderColor: '#875d38',
-    backgroundColor: gold,
+  line: { position: 'absolute', width: 4, borderRadius: 3, top: 33, backgroundColor: '#072f41a0' },
+  fill: { position: 'absolute', width: 3, borderRadius: 3, top: 33, overflow: 'hidden' },
+  bar: { width: 3, height: '100%', backgroundColor: gold },
+  thumb: {
     position: 'absolute',
+    top: '50%',
+    marginTop: -13,
+    width: 40,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: gold,
+    borderColor: ivory,
+    borderWidth: 1.3,
     alignItems: 'center',
     justifyContent: 'center',
-    boxShadow: '0px 1px 5px #143b445c',
+    boxShadow: '0px 2px 6px #143b4490',
   },
 })

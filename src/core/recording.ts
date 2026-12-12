@@ -12,7 +12,7 @@ type Frame = {
   impactSpeed: number
   impactPosition: V3
 }
-// Durations in ticks, steering (with sensitivity applied), drive, trim, brake.
+// Durations in ticks, steering (with sensitivity applied), drive, trim, button mask (brake, jump).
 type Run = [number, number, number, number, number]
 export type Recording = { version: 1; start: Frame; runs: Run[]; ticks: number }
 
@@ -39,7 +39,7 @@ export class RideRecorder {
     this.data[i] = clamp(input.steer * sensitivity, -1, 1)
     this.data[i + 1] = input.drive
     this.data[i + 2] = input.tune
-    this.data[i + 3] = +input.brake
+    this.data[i + 3] = +input.brake + (input.jump ? 2 : 0)
   }
   // Serialize only on an explicit copy, while paused. The oldest intact
   // whole-second checkpoint leaves between 29 and 30 s once the ring fills.

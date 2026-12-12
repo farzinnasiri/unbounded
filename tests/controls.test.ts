@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Controls, pads, sweep } from '../src/core/controls'
+import { Controls, pads } from '../src/core/controls'
 import { defaults } from '../src/core/config'
 import { currentSpot, readJournal, restoreSpot } from '../src/core/journal'
 import { Simulation, neutral } from '../src/core/sim'
@@ -9,52 +9,69 @@ import { Metrics } from '../src/runtime/metrics'
 import { RenderTimer, spanMs } from '../src/render/timer'
 
 describe('portrait steering', () => {
-  it('keeps finger identities when crossing sides and releases cleanly', () => {
+  it('keeps simultaneous steering, tuning, and looking independent even across the screen', () => {
     const c = new Controls(),
-      pad = pads(393, 852, 34)
-    c.resize(pad)
-    c.down(5, pad.x, pad.y - pad.radius)
-    c.down(11, pad.ringX + pad.radius, pad.y)
-    expect(c.read().drive).toBe(1)
-    expect(c.read().tune).toBeCloseTo(0.5 + Math.PI / 4 / sweep)
-    const tuning = c.input.tune
-    c.drag(5, pad.ringX, pad.y)
-    c.drag(11, pad.ringX, pad.y)
-    expect(c.read()).toMatchObject({ steer: 1, tune: tuning, brake: false })
+      p = pads(393, 852, 34)
+    c.resize(p)
+    let yaw = 0,
+      pitch = 0,
+      held = false
+    c.look = (x, y, down) => {
+      yaw += x
+      pitch += y
+      held = down
+    }
+    c.down(5, p.x, p.y - p.radius)
+    c.down(11, p.slider, p.center)
+    c.down(3, 27, 90)
+    expect(c.read()).toMatchObject({ drive: 1, tune: 0.4 })
+    c.drag(5, p.slider, p.y)
+    c.drag(11, p.action, p.center - p.rail * 0.36)
+    c.drag(3, p.action, p.brake)
+    expect(c.read()).toMatchObject({ steer: 1, brake: false, jump: false })
+    expect(c.input.tune).toBeCloseTo(0.76)
+    expect(held).toBe(true)
+    expect(Math.abs(yaw)).toBeGreaterThan(1.7)
+    expect(Math.abs(pitch)).toBeGreaterThan(1)
     c.release(11)
-    expect(c.read().brake).toBe(false)
     expect(c.read().steer).toBe(1)
     c.cancel()
-    expect(c.read()).toEqual(neutral(tuning))
+    expect(held).toBe(false)
+    expect(c.read()).toEqual(neutral(c.input.tune))
   })
-  it('locks a centre press and turns the rim through the bottom seam without switching ends', () => {
-    const c = new Controls(),
-      p = pads(402, 874, 34)
-    c.resize(p)
-    const previous = c.input.tune
-    expect(p.brake * 2).toBeGreaterThanOrEqual(44)
-    expect(p.radius).toBeGreaterThan(58)
-    c.down(1, p.ringX, p.y)
-    c.drag(1, p.ringX - p.radius, p.y)
-    expect(c.read()).toMatchObject({ brake: true, tune: previous })
-    c.release(1)
-    c.down(2, p.ringX + p.radius, p.y)
-    let tune = c.input.tune
-    for (let i = 90; i < 300; i++) {
-      const a = (i * Math.PI) / 180
-      c.drag(2, p.ringX + p.radius * Math.sin(a), p.y - p.radius * Math.cos(a))
-      expect(c.read().brake).toBe(false)
-      expect(Math.abs(c.input.tune - tune)).toBeLessThan(0.005)
-      tune = c.input.tune
+  it('has a relative linear rail and separate jump and brake targets on short and tall phones', () => {
+    for (const [w, h, b] of [
+      [320, 568, 0],
+      [402, 874, 34],
+      [430, 932, 34],
+      [768, 1024, 24],
+    ]) {
+      const c = new Controls(),
+        p = pads(w, h, b)
+      c.resize(p)
+      expect(p.button * 2 - 4).toBeGreaterThanOrEqual(44)
+      expect(p.action - p.button).toBeGreaterThan(p.x + p.radius)
+      expect(p.brake + p.button).toBeLessThan(h - b)
+      c.down(3, p.slider, p.center + p.rail * 0.48)
+      expect(c.read().tune).toBe(0.4)
+      c.drag(3, p.action, p.center)
+      expect(c.read().tune).toBeCloseTo(0.88)
+      c.drag(3, p.action, p.center + p.rail * 0.25)
+      expect(c.read().tune).toBeCloseTo(0.63)
+      c.release(3)
+      c.down(1, p.action, p.brake)
+      c.drag(1, p.action, p.jump)
+      expect(c.read()).toMatchObject({ brake: true, jump: false })
+      c.release(1)
+      c.down(6, p.action, p.jump)
+      c.release(6)
+      expect(c.read()).toMatchObject({ jump: true, brake: false })
+      expect(c.read().jump).toBe(false)
+      c.key('Space', true)
+      c.key('Space', false)
+      expect(c.read().jump).toBe(true)
+      expect(c.read().jump).toBe(false)
     }
-    expect(tune).toBe(1)
-    c.drag(2, p.ringX, p.y)
-    c.drag(2, p.ringX - p.radius, p.y)
-    expect(c.read().tune).toBe(1)
-    c.release(2)
-    c.down(3, p.ringX, p.y - 300)
-    c.drag(3, p.ringX, p.y - 230)
-    expect(c.read().tune).toBeCloseTo(0.5, 1)
   })
   it('provides useful analogue travel and preserves drive through a turn', () => {
     const c = new Controls(),
@@ -71,18 +88,18 @@ describe('portrait steering', () => {
   })
   it('handles a floating stick, dead zone, keyboard repeat and brake', () => {
     const c = new Controls()
-    c.down(1, 111, 200)
-    c.drag(1, 112, 200)
+    c.down(1, 71, 720)
+    c.drag(1, 72, 720)
     expect(c.read().steer).toBe(0)
-    c.drag(1, 111, 265)
+    c.drag(1, 71, 785)
     expect(c.read().drive).toBeLessThan(-0.9)
     c.release(1)
     c.keys.add('KeyW')
     c.keys.add('KeyE')
-    c.keys.add('Space')
+    c.keys.add('ShiftLeft')
     for (let i = 0; i < 200; i++) c.read()
     expect(c.read()).toMatchObject({ drive: 1, brake: true, tune: 1 })
-    expect(c.visual).toMatchObject({ active: true, x: 0, y: 1, braking: true, dial: true })
+    expect(c.visual).toMatchObject({ active: true, x: 0, y: 1, braking: true, tuning: true })
     c.wheel(-1.3)
     c.keys.clear()
     expect(c.read()).toEqual(neutral(0))

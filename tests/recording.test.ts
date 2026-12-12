@@ -18,6 +18,7 @@ describe('manual phone recordings', () => {
       for (let i = 0; i < last; i++) {
         const input = rideInput(family, Math.floor(i / 60))
         input.brake = i % 1121 < 32
+        input.jump = i % 747 < 55
         const sensitivity = i % 2300 < 530 ? 1.83 : 0.87
         record.write(sim, input, sensitivity)
         sim.step(input, sensitivity)

@@ -44,18 +44,27 @@ final class Traversal: XCTestCase {
         if family == "video" {
             // Use the ordinary interface after both measured rides have
             // finished. Only this separate run has a video encoder active.
-            let brake = app.coordinate(withNormalizedOffset: CGVector(dx: 0.781, dy: 0.855))
+            let brake = app.coordinate(withNormalizedOffset: CGVector(dx: 0.716, dy: 0.897))
+            let jump = app.coordinate(withNormalizedOffset: CGVector(dx: 0.716, dy: 0.806))
+            let slider = app.coordinate(withNormalizedOffset: CGVector(dx: 0.891, dy: 0.874))
+            let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.891, dy: 0.769))
+            let panorama = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.49))
+            let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.47))
             for world in ["Salt Print", "Wind Loom"] {
                 tap("Worlds")
                 tap(world)
                 tap("Worlds")
                 tap("Return to start")
                 if world == "Salt Print" {
+                    panorama.press(forDuration: 0.15, thenDragTo: right, withVelocity: .slow, thenHoldForDuration: 0.5)
+                    slider.press(forDuration: 0.15, thenDragTo: full)
                     push(0.219, 0.755, 2.45)
+                    jump.tap()
                     push(0.398, 0.844, 1)
                     push(0.056, 0.79, 1.15)
                 } else {
-                    push(0.219, 0.755, 5.3)
+                    jump.press(forDuration: 1.4)
+                    push(0.219, 0.755, 4.7)
                     push(0.219, 0.943, 1.24)
                     push(0.34, 0.855, 1.5)
                 }

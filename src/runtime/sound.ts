@@ -14,6 +14,7 @@ const stroke: Record<Cue, Voice> = {
   move: 'tap',
   tune: 'brass',
   detent: 'brass',
+  jump: 'tap',
   brake: 'tap',
   land: 'land',
   splash: 'splash',
@@ -126,7 +127,7 @@ export class Soundscape {
     // Soft saturation bounds overlapping landings, gusts and the brass rim.
     const soft = ctx.createWaveShaper()
     const curve = new Float32Array(1025)
-    for (let i = 0; i < curve.length; i++) curve[i] = 0.93 * Math.tanh((i / 512 - 1) * 1.32)
+    for (let i = 0; i < curve.length; i++) curve[i] = 0.78 * Math.tanh((i / 512 - 1) * 1.32)
     soft.curve = curve
     this.meter = ctx.createAnalyser()
     this.meter.fftSize = 512

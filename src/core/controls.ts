@@ -1,16 +1,32 @@
-import { angle, clamp, PI } from './math'
+import { clamp, PI } from './math'
 import { DT, neutral } from './sim'
 
 export function pads(w: number, h: number, bottom = 0) {
   const radius = Math.min(78, Math.max(49, w * 0.158), h * 0.168)
   const dx = radius + Math.max(17, Math.min(w * 0.061, 52))
   const y = h - radius - Math.max(bottom + 22, h * 0.072)
-  return { x: dx, ringX: w - dx, y, radius, brake: Math.max(23, radius * 0.404) }
+  const button = clamp(radius * 0.516, 25, 36)
+  const slider = w - Math.min(56, 16 + button * 0.86)
+  const action = slider - button - 40
+  const gap = button + 7
+  const center = y - 6
+  return {
+    x: dx,
+    y,
+    radius,
+    slider,
+    center,
+    action,
+    jump: center - gap,
+    brake: center + gap,
+    button,
+    rail: button * 3.27,
+    width: w,
+    height: h,
+  }
 }
 type Pads = ReturnType<typeof pads>
-export const sweep = PI * 0.75
-export type TouchCue = 'move' | 'tune' | 'brake' | 'detent'
-type Gesture = 'brake' | 'rim' | 'slide'
+export type TouchCue = 'move' | 'tune' | 'brake' | 'detent' | 'jump'
 function axis(amount: number, dead: number) {
   const x = clamp((Math.abs(amount) - dead) / (1 - dead))
   return Math.sign(amount) * x * (0.79 + 0.21 * x)
@@ -20,9 +36,13 @@ export class Controls {
   readonly input = neutral()
   readonly keys = new Set<string>()
   private move = -1
-  private dial = -1
-  private mode: Gesture | null = null
-  private theta = NaN
+  private slider = -1
+  private stop = -1
+  private jump = -1
+  private tap = false
+  private eye = -1
+  private eyeX = 0
+  private eyeY = 0
   private lastY = 0
   private notch = 0
   private stickX = 0
@@ -32,6 +52,7 @@ export class Controls {
   private pad = pads(390, 844)
   changed: () => void = () => {}
   touch: (cue: TouchCue) => void = () => {}
+  look: (yaw: number, pitch: number, held: boolean) => void = () => {}
   private get steer() {
     const k = this.keys
     return clamp(
@@ -48,6 +69,10 @@ export class Controls {
       1,
     )
   }
+  private get braking() {
+    const k = this.keys
+    return this.stop !== -1 || k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyB')
+  }
   get visual() {
     const x = this.steer,
       y = this.drive,
@@ -56,9 +81,10 @@ export class Controls {
       x,
       y,
       tune: this.input.tune,
-      braking: this.mode === 'brake' || this.keys.has('Space'),
+      braking: this.braking,
+      jumping: this.jump !== -1 || this.keys.has('Space'),
       active: move || !!(x || y),
-      dial: this.dial !== -1 || this.keys.has('KeyE') || this.keys.has('KeyQ'),
+      tuning: this.slider !== -1 || this.keys.has('KeyE') || this.keys.has('KeyQ'),
       ox: move ? this.ox : this.pad.x,
       oy: move ? this.oy : this.pad.y,
     }
@@ -72,17 +98,41 @@ export class Controls {
     this.cancel()
   }
   cancel() {
-    this.move = this.dial = -1
+    if (this.eye !== -1) this.look(0, 0, false)
+    this.move = this.slider = this.jump = this.stop = this.eye = -1
     this.stickX = this.stickY = 0
     this.keys.clear()
-    this.mode = null
+    this.tap = false
     Object.assign(this.input, neutral(this.input.tune))
     this.changed()
   }
+  key(code: string, pressed: boolean) {
+    if (pressed) {
+      if (this.keys.has(code)) return
+      this.keys.add(code)
+      if (code === 'Space') this.requestJump()
+      else
+        this.touch(
+          code === 'KeyQ' || code === 'KeyE'
+            ? 'tune'
+            : code === 'KeyB' || code.startsWith('Shift')
+              ? 'brake'
+              : 'move',
+        )
+    } else this.keys.delete(code)
+    this.changed()
+  }
+  private requestJump() {
+    // A quick tap can start and end between two simulation ticks.
+    this.tap = true
+    this.touch('jump')
+  }
   down(id: number, x: number, y: number) {
     const p = this.pad
-    const left = x < (p.x + p.ringX) * 0.5
-    if (left && this.move === -1) {
+    // Claim a finger exactly once. Dragging over another control never
+    // switches it on, even if a second thumb is already using that control.
+    if (x < Math.min(p.width * 0.49, p.x + p.radius * 1.72) && y > p.y - p.radius * 1.8) {
+      if (this.move !== -1) return
       this.move = id
       const d = Math.hypot(x - p.x, y - p.y) / p.radius
       const fixed = d <= 1.4 && d > 0.36
@@ -92,32 +142,30 @@ export class Controls {
       this.drag(id, x, y)
       return
     }
-    if (left || this.dial !== -1) return
-    this.dial = id
-    this.lastY = y
-    const u = x - p.ringX,
-      v = p.y - y,
-      d = Math.hypot(u, v)
-    this.theta = Math.atan2(u, v)
-    // Pick exactly one role for the whole gesture. Going over the brass
-    // centre while turning the rim must never collapse or brake the wing.
-    if (d <= p.brake) this.mode = 'brake'
-    else if (d <= p.radius * 1.28 && Math.abs(this.theta) <= sweep + 0.12) {
-      this.mode = 'rim'
-      this.input.tune = clamp(0.5 + this.theta / (2 * sweep))
-    } else this.mode = 'slide'
-    this.notch = Math.round(6 * this.input.tune)
-    this.touch(this.mode === 'brake' ? 'brake' : 'tune')
-    this.changed()
-  }
-  private rotate(by: number) {
-    const next = clamp(this.input.tune + by)
-    if (next === this.input.tune) return
-    this.input.tune = next
-    // Hysteresis keeps one detent at an edge even with a trembling thumb.
-    if (Math.abs(6 * next - this.notch) > 0.63) {
-      this.notch = Math.round(6 * next)
-      this.touch('detent')
+    const inColumn = x >= p.slider - 31 && Math.abs(y - p.center) <= p.rail * 0.5 + 34
+    const above = y < p.center
+    if (inColumn) {
+      if (this.slider !== -1) return
+      this.slider = id
+      this.lastY = y
+      this.notch = Math.round(6 * this.input.tune)
+      this.touch('tune')
+    } else if (Math.hypot(x - p.action, y - (above ? p.jump : p.brake)) < p.button + 9) {
+      if (above) {
+        if (this.jump !== -1) return
+        this.jump = id
+        this.requestJump()
+      } else {
+        if (this.stop !== -1) return
+        this.stop = id
+        this.touch('brake')
+      }
+    } else if (this.eye === -1) {
+      this.eye = id
+      this.eyeX = x
+      this.eyeY = y
+      this.look(0, 0, true)
+      return
     }
     this.changed()
   }
@@ -128,42 +176,53 @@ export class Controls {
       this.stickX = axis((x - this.ox) / p.radius, 0.108)
       this.stickY = axis((this.oy - y) / p.radius, 0.088)
       this.changed()
-    } else if (id === this.dial) {
-      if (this.mode === 'slide') {
-        this.rotate((this.lastY - y) / (2.22 * p.radius))
-        this.lastY = y
-      }
-      if (this.mode === 'rim') {
-        const u = x - p.ringX,
-          v = p.y - y
-        const a = Math.hypot(u, v) > p.brake * 1.18 ? Math.atan2(u, v) : NaN
-        // Integrate the short arc across the atan2 seam. Crossing through
-        // the centre breaks contact with the rim, so re-grab without a snap.
-        if (Number.isFinite(a + this.theta)) this.rotate(angle(a - this.theta) / (2 * sweep))
-        this.theta = a
-      }
+    } else if (id === this.slider) {
+      this.wheel((this.lastY - y) / p.rail)
+      this.lastY = y
+    } else if (id === this.eye) {
+      // Drag the scenery under the finger. Travel is in screen points
+      // and angles so a change of pixel density doesn't alter the camera.
+      this.look(
+        ((this.eyeX - x) * PI) / Math.min(520, p.width),
+        ((this.eyeY - y) * 2.98) / Math.min(860, p.height),
+        true,
+      )
+      this.eyeX = x
+      this.eyeY = y
     }
   }
   release(id: number) {
     if (id === this.move) {
       this.move = -1
       this.stickX = this.stickY = 0
-    }
-    if (id === this.dial) {
-      this.dial = -1
-      this.mode = null
-    }
+    } else if (id === this.slider) this.slider = -1
+    else if (id === this.jump) this.jump = -1
+    else if (id === this.stop) this.stop = -1
+    else if (id === this.eye) {
+      this.eye = -1
+      this.look(0, 0, false)
+      return
+    } else return
     this.changed()
   }
-  wheel(delta: number) {
-    this.rotate(delta)
+  wheel(by: number) {
+    const next = clamp(this.input.tune + by)
+    if (next === this.input.tune) return
+    this.input.tune = next
+    if (Math.abs(6 * next - this.notch) > 0.63) {
+      this.notch = Math.round(6 * next)
+      this.touch('detent')
+    }
+    this.changed()
   }
   read() {
     const k = this.keys,
       i = this.input
     i.steer = this.steer
     i.drive = this.drive
-    i.brake = this.mode === 'brake' || k.has('Space')
+    i.brake = this.braking
+    i.jump = this.tap || this.jump !== -1 || k.has('Space')
+    this.tap = false
     if (k.has('KeyE') || k.has('KeyQ')) this.wheel((+k.has('KeyE') - +k.has('KeyQ')) * DT * 0.68)
     return i
   }

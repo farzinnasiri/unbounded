@@ -21,8 +21,8 @@ export const HZ = 120
 export const DT = 1 / HZ
 // One stride, from left heel strike to left heel strike, in metres.
 export const STRIDE_LENGTH = 1.56
-export type Input = { steer: number; drive: number; tune: number; brake: boolean }
-export const neutral = (tune = 0.4): Input => ({ steer: 0, drive: 0, tune, brake: false })
+export type Input = { steer: number; drive: number; tune: number; brake: boolean; jump?: boolean }
+export const neutral = (tune = 0.4): Input => ({ steer: 0, drive: 0, tune, brake: false, jump: false })
 export type Pose = {
   x: number
   y: number
@@ -48,6 +48,11 @@ export type Pose = {
   cloth: number
   landing: number
   airTime: number
+  // Jump edge, recovery and grace intervals live in the recorded state.
+  pressed: number
+  grace: number
+  buffer: number
+  kick: number
   grounded: boolean
   tune: number
   turn: number
@@ -59,6 +64,10 @@ function pose(spawn: Launch, tune: number): Pose {
     vy: 0,
     vz: 0,
     grounded: true,
+    pressed: 0,
+    grace: 0,
+    buffer: 0,
+    kick: 0,
     tune,
     turn: 0,
     roll: 0,
@@ -109,6 +118,10 @@ const poseKeys = [
   'cloth',
   'landing',
   'airTime',
+  'pressed',
+  'grace',
+  'buffer',
+  'kick',
   'tune',
   'turn',
 ] as const
@@ -179,6 +192,7 @@ export class Simulation {
     drive: v3(),
     friction: v3(),
     carve: v3(),
+    jump: v3(),
   }
   private readonly v = v3()
   private readonly d = v3()
@@ -263,25 +277,62 @@ export class Simulation {
     set(f.gravity, 0, -s.gravity, 0)
     set(f.contact, 0, 0, 0)
     set(f.drive, 0, 0, 0)
+    set(f.jump, 0, 0, 0)
     set(f.carve, 0, 0, 0)
     set(f.friction, 0, 0, 0)
     this.sample()
 
+    // A leg impulse needs purchase. A short grace interval permits a tap
+    // just off a lip. It is consumed on takeoff, so holding the button or
+    // tapping in flight cannot add energy. Buffer landings in tick time.
+    p.buffer = input.jump && !p.pressed ? 0.125 : Math.max(0, p.buffer - DT)
+    p.pressed = input.jump ? 1 : 0
+    p.kick = Math.max(0, p.kick - DT)
+    p.grace = p.grounded ? 0.09 : Math.max(0, p.grace - DT)
+    if (p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
+      // Push off towards the leading foot. The same limited work becomes
+      // either a standing broad jump or a pop normal to a fast edge.
+      const speed = length(v)
+      const reach = 1 - smooth(2, 15, speed)
+      const tissue = smooth(0.15, 1.45, s.density * s.lift)
+      const spring = 6.8 + 2.45 * tissue
+      const step = reach * (2.1 + 6.3 * tissue + 1.1 * Math.max(0, drive))
+      const onFace = p.grounded || (p.clearance < 0.18 && n.y < 0.5)
+      const weight = onFace ? 0.73 : 0
+      const footing = onFace ? smooth(0.35, 0.84, n.y) : 1
+      set(
+        f.jump,
+        (Math.sin(p.yaw) * step * footing + n.x * spring * weight) / DT,
+        (spring * mix(1, n.y, weight * footing)) / DT,
+        (-Math.cos(p.yaw) * step * footing + n.z * spring * weight) / DT,
+      )
+      add(v, f.jump, DT)
+      p.kick = 0.45
+      p.buffer = p.grace = 0
+      p.grounded = false
+    }
+    // A convex lip cannot pull the rider into its back face. Resolve
+    // separation using the incoming trajectory before steering the edge.
+    if (p.grounded && (dot(v, n) > 0.25 || n.y < 0.42)) p.grounded = false
     const sp = length(v)
     const airspeed = Math.hypot(v.x - this.wind.x, v.y - this.wind.y, v.z - this.wind.z)
     const tissue = smooth(0.15, 1.45, s.density * s.lift)
     const opening = p.grounded ? smooth(1.7, 7.8, sp) * smooth(2, 7, airspeed) : 1
-    const area = (0.045 + 0.955 * p.tune) * tissue
+    const catching = !p.grounded && (input.jump || p.kick > 0)
+    const area = (catching ? 1 : 0.045 + 0.955 * p.tune) * tissue
     const flare = !p.grounded && input.brake
     p.flare = approach(p.flare, flare ? tissue : 0, flare ? 8 : 12, DT)
     const catchAir = input.brake ? (p.grounded ? 0 : tissue) : opening * area
-    p.spread = approach(p.spread, catchAir, p.grounded || flare ? 7 : 4.7, DT)
+    p.spread = approach(p.spread, catchAir, catching ? 10 : p.grounded || flare ? 7 : 4.7, DT)
     const edge = p.tune * (1 - 0.82 * tissue)
     const bank = p.grounded
       ? (0.36 + 0.41 * edge) * smooth(0.2, 9, sp) * p.turn
       : 1.12 * p.turn * (1 - 0.46 * p.flare)
     p.roll = approach(p.roll, bank, p.grounded ? 7.2 : 4.7, DT)
-    const command = p.grounded || flare ? 0 : drive * smooth(0.32, 1.24, p.airTime)
+    const command =
+      p.grounded || flare
+        ? 0
+        : (catching ? -0.29 + Math.min(0, drive) * 0.68 : drive) * smooth(0.32, 1.24, p.airTime)
     p.trim = approach(p.trim, command, 11, DT)
     const pitchInput = p.trim * (1 + 0.16 * smooth(0.48, 1, p.trim))
     const braking = input.brake || drive < -0.06
@@ -309,9 +360,25 @@ export class Simulation {
         const maxTurn = DT * (1.15 + edge * 2 + 2 * smooth(10, 0, sp))
         const authority = free ? 0.13 : 1 - slipping * smooth(0.65, 2.12, Math.abs(delta))
         const carve = clamp(delta * (2.5 + edge * 12) * DT, -maxTurn, maxTurn) * authority
-        const dir = unit(set(this.d, Math.sin(bearing + carve), 0, -Math.cos(bearing + carve)))
-        dir.y = -(n.x * dir.x + n.z * dir.z) / n.y
-        scale(unit(dir), sp)
+        // Rotate the velocity in the tangent plane. Rebuilding it from
+        // a horizontal angle is singular at a wall and can reverse vy.
+        const theta = carve * smooth(0.24, 0.72, n.y)
+        const ca = Math.cos(theta),
+          sa = Math.sin(theta)
+        const q = (1 - ca) * dot(n, v)
+        const dir = set(
+          this.d,
+          v.x * ca + (v.y * n.z - v.z * n.y) * sa + n.x * q,
+          v.y * ca + (v.z * n.x - v.x * n.z) * sa + n.y * q,
+          v.z * ca + (v.x * n.y - v.y * n.x) * sa + n.z * q,
+        )
+        // Resist an abrupt edge set past the intended bearing on banks.
+        if (
+          Math.abs(delta) < 0.012 &&
+          n.y < 0.85 &&
+          Math.abs(angle(Math.atan2(dir.x, -dir.z) - p.yaw)) > Math.abs(delta)
+        )
+          set(dir, v.x, v.y, v.z)
         set(f.carve, (dir.x - v.x) / DT, (dir.y - v.y) / DT, (dir.z - v.z) / DT)
         set(v, dir.x, dir.y, dir.z)
       }
@@ -333,7 +400,9 @@ export class Simulation {
       // direction points up a wall. Keep the existing velocity intact so
       // a fast approach still carries the traveler over a steep lip.
       const purchase =
-        (1 - 0.94 * smooth(0.39, 0.83, d.y)) * (1 - slipping * smooth(0.52, 2.01, Math.abs(delta)))
+        smooth(0.4, 0.72, n.y) *
+        (1 - smooth(0.39, 0.83, d.y)) *
+        (1 - slipping * smooth(0.52, 2.01, Math.abs(delta)))
       const power = input.brake
         ? 0
         : Math.min(11.8 * throttle + traction, Math.max(0, (target - dot(v, d)) * 5 + traction))
@@ -354,10 +423,14 @@ export class Simulation {
     const beforeX = v.x,
       beforeY = v.y,
       beforeZ = v.z
-    if (!p.grounded) v.y -= s.gravity * DT * 0.5
+    // A cliff can supply a normal reaction without a foothold. Keep
+    // gravity tangent to the face, allow the sail to work, and do not
+    // apply boot propulsion, static friction or a walking animation.
+    const wall = !p.grounded && p.clearance < 0.00001 && n.y < 0.46 && dot(v, n) <= 0.012
+    if (!p.grounded && !wall) v.y -= s.gravity * DT * 0.5
     aerodynamics(w, p, this.wind, v, pitchInput, f.lift, f.drag)
     let support = false
-    if (p.grounded) {
+    if (p.grounded || wall) {
       const aeroN = dot(v, n) / DT
       add(v, n, -dot(v, n))
       const here = w.height(p.x, p.z)
@@ -379,7 +452,7 @@ export class Simulation {
       if (separation <= 0.002) {
         support = true
         const grip = w.grip(p.x, p.z, n)
-        const brake = input.brake ? 1 : Math.max(0, -drive)
+        const brake = (input.brake ? 1 : Math.max(0, -drive)) * smooth(0.48, 0.79, n.y)
         const drag =
           grip * reaction * (1 + edge * 1.35) +
           brake * (16 + sp * 0.36) +
@@ -392,10 +465,17 @@ export class Simulation {
         // Static contact can hold a resting foot on a modest incline;
         // it cannot dissipate momentum until the traveler has stopped.
         const still = length(v) < 1e-5 && drive <= 0.01
-        if (still && (braking || Math.sqrt(Math.max(0, 1 - n.y * n.y)) < Math.max(0.2, grip))) {
+        if (
+          still &&
+          n.y > 0.57 &&
+          (braking || Math.sqrt(Math.max(0, 1 - n.y * n.y)) < Math.max(0.2, grip))
+        ) {
           set(v, 0, 0, 0)
           set(f.contact, 0, s.gravity, 0)
-        } else this.slide(reaction)
+        } else if (!this.slide(reaction)) {
+          support = false
+          v.y -= s.gravity * DT * 0.5
+        }
       } else {
         add(v, n, aeroN * DT)
         v.y -= s.gravity * DT * 0.5
@@ -410,24 +490,46 @@ export class Simulation {
       p.x += (beforeX + v.x) * DT * 0.5
       p.y += (beforeY + v.y) * DT * 0.5
       p.z += (beforeZ + v.z) * DT * 0.5
-      const ground = w.height(p.x, p.z)
+      let ground = w.height(p.x, p.z)
+      // Find the actual first crossing on a hard landing. Lifting a body
+      // to the end of a penetrated step lets a cliff carry it upwards.
+      if (this.previous.clearance > 0.001 && p.y < ground - 0.017) {
+        const a = this.previous
+        let lo = 0,
+          hi = 1
+        for (let i = 0; i < 7; i++) {
+          const t = (lo + hi) * 0.5
+          if (w.height(mix(a.x, p.x, t), mix(a.z, p.z, t)) >= mix(a.y, p.y, t)) hi = t
+          else lo = t
+        }
+        p.x = mix(a.x, p.x, hi)
+        p.z = mix(a.z, p.z, hi)
+        p.y = mix(a.y, p.y, hi)
+        ground = w.height(p.x, p.z)
+      }
       p.clearance = Math.max(0, p.y - ground)
       if (p.y <= ground) {
         const normal = w.normal(p.x, p.z, this.next)
         const inward = Math.min(0, dot(v, normal))
-        add(f.contact, normal, -inward / DT)
-        add(v, normal, -inward)
+        const bounce = 0.23 * smooth(0.61, 0.22, normal.y) * smooth(2.5, 8, -inward)
+        add(f.contact, normal, (-inward * (1 + bounce)) / DT)
+        add(v, normal, -inward * (1 + bounce))
         // Do not turn a penetration correction into potential energy.
         const v2 = dot(v, v)
         if (v2 > 0) scale(v, Math.sqrt(Math.max(0, 1 - (2 * s.gravity * (ground - p.y)) / v2)))
         p.y = ground
-        if (!p.grounded && -inward > 0.86 && p.airTime > 0.065) {
+        if ((!p.grounded && -inward > 0.86 && p.airTime > 0.065) || (-inward > 3.5 && normal.y < 0.7)) {
           this.impactTick = this.tick
           this.impactSpeed = -inward
           set(this.impactPosition, p.x, ground, p.z)
         }
-        support = true
+        support = bounce < 0.02 && normal.y > 0.44
+        if (!support && -inward > 0.001) p.grace = 0.11
       }
+    }
+    if (support && wall && n.y < 0.44) {
+      p.grace = 0.11
+      support = false
     }
     p.grounded = support
     p.airTime = support ? 0 : p.airTime + DT
@@ -479,7 +581,7 @@ export class Simulation {
     p.cloth = approach(p.cloth, drag, 5.2, DT)
     const stride = length(v) * DT
     if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
-    this.distance += stride
+    this.distance += Math.hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
     this.trace.write(w, p, this.wind, this.tick, this.distance)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {
       this.anchor.x = p.x
@@ -503,17 +605,44 @@ export class Simulation {
     const remaining = v2 + 2 * g * (p.y - y)
     if (remaining <= 0) {
       set(v, 0, 0, 0)
-      return
+      return true
     }
     const newNormal = w.normal(x, z, this.next)
+    const outward = dot(v, newNormal)
+    const bend = dot(n, newNormal)
+    // Refuse to bend around a crest if the free trajectory would clear
+    // the surface. Stepping onto a hard corner instead dissipates speed.
+    const gap = (p.y + v.y * DT - g * DT * DT * 0.5 - y) * newNormal.y
+    if (outward > 0.44 && gap > 0.0015) return false
+    if (bend < 0.966 && outward < -3.4 && newNormal.y < 0.74) {
+      this.impactTick = this.tick
+      this.impactSpeed = -outward
+      set(this.impactPosition, p.x, p.y, p.z)
+      add(this.forces.contact, newNormal, -outward / DT)
+      add(v, newNormal, -outward)
+      // At a hard edge stay on the incident side and carry only the
+      // tangential component into the next step.
+      const away = dot(v, n)
+      if (away < 0) add(v, n, -away)
+      return true
+    }
     v.x += gx * DT
+    v.y += g * (n.y * n.y - 1) * DT
     v.z += gz * DT
-    v.y = -(newNormal.x * v.x + newNormal.z * v.z) / newNormal.y
+    // Parallel transport from one support plane to the next by the
+    // shortest rotation. A traverse across a bank no longer reshapes vy
+    // from a noisy near-vertical height derivative.
+    if (bend > -0.75) {
+      const along = -dot(v, newNormal) / (1 + bend)
+      add(v, n, along)
+      add(v, newNormal, along)
+    } else add(v, newNormal, -dot(v, newNormal))
     scale(unit(v), Math.sqrt(remaining))
     add(this.forces.contact, n, reaction)
     p.x = x
     p.y = y
     p.z = z
+    return true
   }
 }
 

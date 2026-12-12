@@ -29,7 +29,10 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
   p.grounded = s.pose.grounded
   for (const key of Object.keys(p) as (keyof Pose)[]) {
     if (key === 'grounded') continue
-    const v = s.pose[key]
+    const v =
+      (key === 'pressed' || key === 'kick' || key === 'grace' || key === 'buffer') && !(key in s.pose)
+        ? 0
+        : s.pose[key]
     if (!Number.isFinite(v) || Math.abs(v) > 1e8) return fail()
     p[key] = v
   }
@@ -53,10 +56,15 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
       Math.abs(r[2]) > 1 ||
       r[3] < 0 ||
       r[3] > 1 ||
-      (r[4] !== 0 && r[4] !== 1)
+      !Number.isInteger(r[4]) ||
+      r[4] < 0 ||
+      r[4] > 3
     )
       return fail()
-    return { ticks: r[0], input: { steer: r[1], drive: r[2], tune: r[3], brake: !!r[4] } }
+    return {
+      ticks: r[0],
+      input: { steer: r[1], drive: r[2], tune: r[3], brake: !!(r[4] & 1), jump: !!(r[4] & 2) },
+    }
   })
   if (runs.reduce((sum, r) => sum + r.ticks, 0) !== clip.ticks) return fail()
   return {
