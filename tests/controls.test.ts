@@ -140,7 +140,9 @@ describe('telemetry', () => {
     expect(report.latest.hz).toBeCloseTo(60)
     expect(report.latest.ticks).toBeCloseTo(120)
     expect(report.displayPresentMs).toBeNull()
+    m.live.dropped = 0.13
     m.beginSample()
+    expect(m.report().latest.dropped).toBe(0)
     expect(m.report().session.submissions).toBe(0)
     expect(m.report().session.averageHz).toBe(0)
     expect(m.report().gpuMs.samples).toBe(0)

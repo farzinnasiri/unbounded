@@ -209,6 +209,7 @@ export class Game {
     this.draw(true)
   }
   beginSample() {
+    this.clock.dropped = 0
     this.recorder.clear()
     this.metrics.beginSample()
     this.feedback.beginSample()

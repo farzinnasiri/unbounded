@@ -102,6 +102,7 @@ export class Metrics {
     this.epoch++
     this.slowest = null
     this.live.gpu = null
+    this.live.dropped = 0
     this.submissions = this.activeMs = this.over25Ms = this.over50Ms = this.worstMs = 0
     this.cursor = this.count = this.elapsed = this.frames = this.steps = 0
     this.pendingGpu = -1
