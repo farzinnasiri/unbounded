@@ -5,6 +5,7 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${PROFILE:-}" == simulator-internal ]]
 udid=$1
 out="$PWD/build/smoke/controls"
+readReport="$PWD/scripts/ios-ui/report.py"
 work="$RUNNER_TEMP/ios-ui"
 mkdir -p "$out" "$work"
 cp scripts/ios-ui/{project.rb,Traversal.swift} "$work/"
@@ -14,18 +15,34 @@ if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' 2>/dev/null; then
   gem install --no-document --version 1.27.0 xcodeproj
 fi
 ruby project.rb
-# Save named screenshots even if a later gesture fails. Xcode places
-# full-size PNGs or HEICs in this directory together with manifest.json.
+# Run the two rides separately so the pasteboard is only sampled after
+# XCUITest has confirmed the game's own Copy action. No host clipboard access.
 function exportObservations() {
-  if [[ -d Test.xcresult ]]; then
-    xcrun xcresulttool export attachments --path Test.xcresult --output-path "$work/observations" || return 0
-    find observations -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.heic' -o -name manifest.json \) -exec cp {} "$out/" \;
+  local ride=$1
+  if [[ -d "$ride.xcresult" ]]; then
+    local dir="$out/$ride"
+    mkdir -p "$dir"
+    xcrun xcresulttool export attachments --path "$ride.xcresult" --output-path "$work/$ride" || return 0
+    find "$work/$ride" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.heic' -o -name manifest.json \) -exec cp {} "$dir/" \;
   fi
 }
-trap exportObservations EXIT
-xcodebuild test -scheme GameControls -project GameControls.xcodeproj \
-  -configuration Debug -destination "platform=iOS Simulator,id=$udid" \
-  -parallel-testing-enabled NO -derivedDataPath "$work/derived" \
-  -resultBundlePath "$work/Test.xcresult" -jobs 2 \
-  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO \
-  | tee "$work/test.log" | grep -E 'error:|failed|Test Case|passed|succeeded|SUCCEEDED'
+function runRide() {
+  local ride=$1 test=$2
+  if ! xcodebuild test-without-building "${settings[@]}" \
+    -only-testing:"GameControls/Traversal/$test" -resultBundlePath "$work/$ride.xcresult" \
+    | tee "$work/$ride.log" | grep -E 'error:|failed|Test Case|passed|succeeded|SUCCEEDED'
+  then
+    exportObservations "$ride"
+    return 1
+  fi
+  exportObservations "$ride"
+  xcrun simctl pbpaste "$udid" | python3 "$readReport" "$ride" "$out/$ride-report.json"
+}
+
+settings=(-scheme GameControls -project GameControls.xcodeproj
+  -configuration Debug -destination "platform=iOS Simulator,id=$udid"
+  -parallel-testing-enabled NO -derivedDataPath "$work/derived" -jobs 2
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO)
+xcodebuild build-for-testing "${settings[@]}" | tee "$work/build.log" | grep -Ei 'error:|failed|succeeded'
+runRide salt testSaltPrint
+runRide wind testWindLoom
