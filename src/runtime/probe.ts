@@ -1,4 +1,5 @@
 import { fromByteArray } from 'base64-js'
+import { soundtrack } from './soundtrack'
 import { encode } from 'fast-png'
 import { RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
 import { DT, speed, type Input } from '../core/sim'
@@ -46,6 +47,7 @@ export function attachProbe(game: Game) {
   const api = {
     state,
     advance,
+    soundtrack: (route: Segment[]) => soundtrack(game, route),
     options: (patch: Partial<Game['options']>) => {
       Object.assign(
         game.options,
@@ -138,7 +140,7 @@ export function attachProbe(game: Game) {
     },
     compareTerrain: () => game.land.terrain.compare(game.renderer),
     metrics: () => game.metrics.report(),
-    startMetrics: () => game.metrics.beginSample(),
+    startMetrics: () => game.beginSample(),
     capture: async (readback = false) => {
       game.refresh()
       const el = game.context.canvas

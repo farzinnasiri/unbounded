@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -11,10 +11,6 @@ const fps = 30
 function gesture(family, take, frame) {
   const t = frame / fps
   const salt = family === 'salt'
-  const steer =
-    (salt ? 0.72 : 0.42) *
-    Math.sin((t - 1.6) * 0.55 + (salt ? 4.7 : 3.14)) *
-    Math.min(1, Math.max(0, t - 1.6))
   if (take === 'walk')
     return {
       drive: t < 1 || t > 5 ? 0 : 0.29,
@@ -22,27 +18,23 @@ function gesture(family, take, frame) {
       brake: t > 5,
       tune: salt ? 0.38 : 0.79,
     }
+  const arc = (start, end) =>
+    t < start || t > end ? 0 : Math.sin((Math.PI * (t - start)) / (end - start)) ** 2
+  if (salt)
+    return {
+      steer: -0.59 * arc(7.5, 10.8) + 0.93 * arc(10, 12.2) - 0.76 * arc(12.3, 15.7),
+      tune: 0.49 + 0.31 * arc(7.5, 13.4),
+      drive: t < 8.5 ? 1 : t < 11 ? 0.18 : t < 15.9 ? 0.96 : 0,
+      brake: t > 16.5,
+    }
   return {
-    steer,
-    tune: salt ? 0.59 + 0.18 * Math.cos(t * 0.98) : 0.84 + 0.13 * Math.cos(t * 0.73),
-    drive: salt
-      ? t < 14
-        ? 1
-        : t < 16
-          ? 0
-          : 0.6
-      : t < 3.25
-        ? 1
-        : t < 6
-          ? 0
-          : t < 8.5
-            ? 0.71
-            : t < 11
-              ? -0.48
-              : 0.02,
+    steer: -0.25 * arc(2.2, 6.1) + 0.64 * arc(7.4, 11.3) - 0.57 * arc(12, 16.3),
+    tune: 0.83 - 0.27 * arc(2.3, 6.7) + 0.13 * arc(6.7, 11.4),
+    drive: t < 5.9 ? 1 : t < 7.45 ? -0.58 : t < 10.5 ? 0.012 : t < 13.2 ? 0.99 : t < 14.9 ? -0.46 : 0,
+    brake: t > 15.9 && t < 17.15,
   }
 }
-function encoder(file) {
+function encoder(file, soundtrack) {
   const process = spawn(
     'ffmpeg',
     [
@@ -59,9 +51,20 @@ function encoder(file) {
       'mjpeg',
       '-i',
       'pipe:0',
+      '-f',
+      's16le',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-i',
+      soundtrack,
       '-vf',
       'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-      '-an',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '160k',
       '-vcodec',
       'libx264',
       '-preset',
@@ -94,7 +97,25 @@ export async function takeFilm({ page, api, family, output, json }) {
   await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
   await api('reset')
   const initial = await api('state')
-  const video = stills ? null : encoder(path.join(output, file + '.mp4'))
+  for (let i = 1; i < count; i++) {
+    const input = gesture(family, take, i)
+    const last = route[route.length - 1]
+    if (last && ['drive', 'tune', 'steer', 'brake'].every((k) => last.input[k] === input[k]))
+      last.ticks += 4
+    else route.push({ ticks: 4, input })
+  }
+  const soundtrack = path.join(output, file + '.s16le')
+  if (!stills) {
+    const { pcm, ...audio } = await api('soundtrack', [
+      ...route,
+      { ticks: 4, input: gesture(family, take, count) },
+    ])
+    await json(file + '-mix', audio)
+    assert.equal(audio.rate, 48000)
+    assert.ok(audio.peak > 0.01 && audio.peak < 0.96, 'Silent or clipped output')
+    await writeFile(soundtrack, Buffer.from(pcm, 'base64'))
+  }
+  const video = stills ? null : encoder(path.join(output, file + '.mp4'), soundtrack)
   const closed = video ? once(video, 'close') : null
   let failure
   video?.stdin.on('error', (e) => {
@@ -110,10 +131,6 @@ export async function takeFilm({ page, api, family, output, json }) {
       if (failure) throw failure
       const input = gesture(family, take, i)
       if (i) {
-        const last = route[route.length - 1]
-        if (last && ['drive', 'tune', 'steer', 'brake'].every((k) => last.input[k] === input[k]))
-          last.ticks += 4
-        else route.push({ ticks: 4, input })
         // Batch identical inputs between requested stills.
         if (step && ['drive', 'tune', 'steer', 'brake'].some((k) => step[k] !== input[k])) {
           await api('advance', ticks, step)
@@ -152,6 +169,7 @@ export async function takeFilm({ page, api, family, output, json }) {
     if (video) {
       video.stdin.end()
       const [code] = await closed
+      await unlink(soundtrack)
       assert.equal(code, 0, 'ffmpeg failed')
     }
   }
