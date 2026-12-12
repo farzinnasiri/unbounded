@@ -1,6 +1,7 @@
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
 import { takeFilm } from './take.mjs'
+import { recordSound } from './record-sound.mjs'
 import { chromium, webkit } from 'playwright-core'
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -23,7 +24,11 @@ const browser = safari
   : await chromium.launch({
       ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
       headless: !process.env.QA_HEADFUL,
-      args: ['--enable-unsafe-webgpu', '--disable-background-timer-throttling'],
+      args: [
+        '--enable-unsafe-webgpu',
+        '--disable-background-timer-throttling',
+        ...(mode === 'timing' ? ['--enable-precise-memory-info'] : []),
+      ],
     })
 const errors = []
 const context = await browser.newContext({
@@ -34,6 +39,10 @@ const context = await browser.newContext({
   isMobile: !desktop,
 })
 const page = await context.newPage()
+// A long profile represents the bundle we started with. Ignore Metro's
+// hot-reload socket if a developer edits a file mid-ride.
+if (mode === 'timing' && seconds > 90) await page.routeWebSocket(/\/hot\?/, () => {})
+const sound = recording ? await recordSound(page, output) : null
 const snapshot = async (name) =>
   page.screenshot({
     path: path.join(output, name + '.png'),
@@ -114,9 +123,12 @@ const timing = async (name) => {
       distance: s.distance,
       pose: s.pose,
       recoveries: s.recoveries,
+      feedback: s.feedback,
+      heapBytes: await page.evaluate(() => performance.memory?.usedJSHeapSize ?? null),
       metrics: t,
     })
     assert.equal(s.recoveries, 0)
+    assert.equal(s.feedback.state, 'running')
     assert.ok(t.latest.chunks <= 352 && t.latest.chunks > 0)
     if (seconds > 90)
       console.log(
@@ -137,8 +149,8 @@ const timing = async (name) => {
   const state = await api('state')
   console.log(
     name,
-    metrics.samples,
-    'frames',
+    metrics.session.submissions,
+    'timed submissions',
     metrics.latest.width + '×' + metrics.latest.height,
     metrics.submittedMs,
     'ms',
@@ -163,6 +175,7 @@ async function recordRun() {
     id: 2,
   })
   const gestures = async (family, duration) => {
+    await sound.start()
     const start = Date.now()
     let last = 0,
       held = false
@@ -209,6 +222,8 @@ async function recordRun() {
       await page.waitForTimeout(20)
     }
     await send('touchEnd', [])
+    await page.waitForTimeout(330)
+    await sound.stop(family)
     if (!production) await json(family + '-touch', { frames, metrics: await api('metrics') })
   }
   await page.waitForTimeout(750)
@@ -357,6 +372,8 @@ async function phoneTrial() {
       const now = await api('state')
       assert.deepEqual(now.pose, before.pose)
       assert.equal(now.distance, before.distance)
+      assert.deepEqual(now.feedback.cues, before.feedback.cues)
+      assert.equal(now.feedback.peak, before.feedback.peak)
       assert.equal((await api('metrics')).samples, metrics.samples)
     }
     await run()
@@ -378,6 +395,8 @@ async function phoneTrial() {
     assert.equal(report.recoveries, 0)
     assert.equal(report.accelerations.gravity.y, -report.world.gravity)
     assert.equal(report.intervalsMs.length, report.timing.samples)
+    assert.equal(report.timing.session.submissions, report.trial.submissions)
+    assert.equal(report.timing.session.activeMs, report.trial.elapsedMs)
     assert.ok(report.distanceM > 200 && report.trial.averageHz > 0)
     assert.equal(report.development, !production)
     assert.ok(
@@ -457,6 +476,20 @@ const stepUI = async () => {
   await click('Worlds')
   await snapshot('worlds')
   const marked = await grabWorld()
+  const route = [{ ticks: 120, input: { drive: 1, steer: 0.3 } }]
+  const mix = await api('soundtrack', route)
+  assert.ok(mix.peak > 0.001 && mix.peak < 0.96)
+  assert.equal(mix.rate, 48000)
+  assert.equal(Buffer.from(mix.pcm, 'base64').length, mix.rate * 2 * 2)
+  await api('options', { volume: 0 })
+  const muted = await api('soundtrack', route)
+  assert.equal(muted.peak, 0)
+  assert.equal(muted.distance, mix.distance)
+  await api('options', { volume: marked.options.volume })
+  const after = await grabWorld()
+  assert.deepEqual(after.pose, marked.pose)
+  assert.equal(after.tick, marked.tick)
+  assert.deepEqual(after.feedback.cues, marked.feedback.cues)
   await click('Mark this spot')
   await page.keyboard.press('r')
   await page.waitForFunction(() => globalThis.__unbounded.state().distance < 1)
@@ -669,3 +702,4 @@ try {
   }
   await browser.close()
 }
+if (sound) await sound.merge(path.join(output, 'touch.webm'))

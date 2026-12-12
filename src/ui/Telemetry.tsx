@@ -343,6 +343,17 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
         value={audio.peak ? (20 * Math.log10(audio.peak)).toFixed(1) + ' dBFS' : '—'}
       />
       <Reading label="Haptic API" value={audio.haptics} />
+      {!game.trial && (
+        <>
+          <Section>Since last clear</Section>
+          <Reading label="Active time" value={(report.session.activeMs / 1000).toFixed(1) + ' s'} />
+          <Reading label="Timed submissions" value={String(report.session.submissions)} />
+          <Reading label="Average submitted" value={hz(report.session.averageHz)} />
+          <Reading label="Intervals over 25 ms" value={String(report.session.over25Ms)} />
+          <Reading label="Intervals over 50 ms" value={String(report.session.over50Ms)} />
+          <Reading label="Longest interval" value={ms(report.session.worstMs) + ' ms'} />
+        </>
+      )}
       <Section>Renderer</Section>
       <Reading label="Render size" value={`${m.width} × ${m.height} px`} />
       <Reading label="Adaptive scale" value={Math.round(game.metrics.scale * 100) + '%'} />

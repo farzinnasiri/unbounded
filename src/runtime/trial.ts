@@ -55,7 +55,7 @@ export class Trial {
   }
   report() {
     return {
-      recipe: 'traversal-1',
+      recipe: 'traversal-2',
       simulationTicks: this.ticks,
       elapsedMs: this.elapsedMs,
       submissions: this.frames,

@@ -48,6 +48,12 @@ export class Metrics {
   private steps = 0
   private slow = 0
   private quick = 0
+  // The graph rolls over. Keep constant-space totals for long phone rides.
+  private submissions = 0
+  private activeMs = 0
+  private over25Ms = 0
+  private over50Ms = 0
+  private worstMs = 0
   private pendingGpu = -1
   private callbackCount = 0
   private gpuAverage = 0
@@ -65,20 +71,25 @@ export class Metrics {
     this.gpuAge = 0
   }
   beginSample() {
+    this.submissions = this.activeMs = this.over25Ms = this.over50Ms = this.worstMs = 0
     this.cursor = this.count = this.elapsed = this.frames = this.steps = 0
     this.pendingGpu = -1
     this.callbackCount = this.gpuReadings = this.gpuAverage = this.gpuAge = 0
   }
   scale = 1
   reset() {
-    this.cursor = this.count = this.elapsed = this.frames = this.steps = this.slow = this.quick = 0
+    this.beginSample()
+    this.slow = this.quick = 0
     Object.assign(this.live, blankTiming)
     this.scale = 1
-    this.pendingGpu = -1
-    this.callbackCount = this.gpuReadings = this.gpuAverage = this.gpuAge = 0
   }
   append(delta: number, steps: number, sim: number, render: number, adaptive: boolean) {
     const { live: l } = this
+    this.submissions++
+    this.activeMs += delta
+    if (delta > 25) this.over25Ms++
+    if (delta > 50) this.over50Ms++
+    this.worstMs = Math.max(this.worstMs, delta)
     l.interval = delta
     l.simulation = sim
     l.render = render
@@ -135,6 +146,14 @@ export class Metrics {
     }
     return {
       samples: this.count,
+      session: {
+        submissions: this.submissions,
+        activeMs: this.activeMs,
+        averageHz: this.activeMs ? (1000 * this.submissions) / this.activeMs : 0,
+        over25Ms: this.over25Ms,
+        over50Ms: this.over50Ms,
+        worstMs: this.worstMs,
+      },
       latest: { ...this.live },
       submittedMs: summary(0),
       simulationMs: summary(1),
