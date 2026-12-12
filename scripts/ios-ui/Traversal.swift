@@ -25,8 +25,8 @@ final class Traversal: XCTestCase {
         }
         func runForward() {
             XCTAssertTrue(element("Worlds").waitForExistence(timeout: 45))
-            let pad = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.889))
-            let push = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.78))
+            let pad = app.coordinate(withNormalizedOffset: CGVector(dx: 0.219, dy: 0.855))
+            let push = app.coordinate(withNormalizedOffset: CGVector(dx: 0.219, dy: 0.755))
             pad.press(forDuration: 0.18, thenDragTo: push, withVelocity: .fast, thenHoldForDuration: 4.2)
         }
 

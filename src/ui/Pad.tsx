@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { Animated, Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native'
+import { forwardRef, useEffect, useMemo, useRef } from 'react'
+import { Animated, Platform, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
+import Svg, { Circle, Path, type PathProps } from 'react-native-svg'
 import { pads, sweep } from '../core/controls'
 import type { Game } from '../runtime/game'
 
@@ -32,11 +33,16 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const stick = useRef(new Animated.ValueXY()).current
   const anchor = useRef(new Animated.ValueXY()).current
   const dial = useRef(new Animated.Value(c.input.tune)).current
+  const active = useRef(new Animated.Value(0)).current
+  const touched = useRef(new Animated.Value(0)).current
   const hold = useRef(new Animated.Value(0)).current
   useEffect(() => {
     c.changed = () => {
       const v = c.visual
-      stick.setValue({ x: r * 0.66 * v.x, y: -r * 0.66 * v.y })
+      const mx = Math.min(1, 1 / (Math.hypot(v.x, v.y) || 1)) * r * 0.646
+      stick.setValue({ x: mx * v.x, y: -mx * v.y })
+      active.setValue(+v.active)
+      touched.setValue(+(v.dial && !v.braking))
       anchor.setValue({ x: v.active ? v.ox - p.x : 0, y: v.active ? v.oy - p.y : 0 })
       dial.setValue(v.tune)
       hold.setValue(+v.braking)
@@ -46,7 +52,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       c.changed = () => {}
       c.cancel()
     }
-  }, [c, anchor, dial, hold, stick, r, p])
+  }, [c, anchor, dial, hold, stick, r, p, active, touched])
   useEffect(() => {
     if (Platform.OS !== 'web' || !area.current) return
     const el = area.current as unknown as HTMLDivElement
@@ -79,8 +85,14 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
         return
       if (keys.has(e.code)) {
         e.preventDefault()
-        if (e.type === 'keydown') c.keys.add(e.code)
-        else c.keys.delete(e.code)
+        if (e.type === 'keydown') {
+          c.keys.add(e.code)
+          if (!e.repeat)
+            c.touch(
+              e.code === 'Space' ? 'brake' : e.code === 'KeyQ' || e.code === 'KeyE' ? 'tune' : 'move',
+            )
+        } else c.keys.delete(e.code)
+        c.changed()
       } else if (!e.repeat && e.type === 'keydown') {
         if (e.code === 'KeyR') game.restart()
         if (e.code === 'KeyM') onWorld()
@@ -121,108 +133,189 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
           onTouchCancel: touch('release'),
         }
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
+  const knob = Math.max(43, r * 0.726)
+  const tuning = game.land.world.spec.family === 'salt' ? 'EDGE' : 'WING'
   return (
     <View style={StyleSheet.absoluteFill} ref={area} testID="controls" {...native}>
       <Animated.View
         pointerEvents="none"
         style={[styles.disc, size, { left: p.x - r, transform: anchor.getTranslateTransform() }]}
       >
-        <View style={[styles.inner, { borderRadius: r }]} />
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox="0 0 128 128"
+          style={StyleSheet.absoluteFill}
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <Circle cx={64} cy={64} r={62.4} stroke="#143e4b" strokeOpacity={0.3} strokeWidth={2.5} />
+          <Circle cx={64} cy={64} r={62.4} stroke={ivory} strokeOpacity={0.86} strokeWidth={1.4} />
+          <Circle
+            cx={64}
+            cy={64}
+            r={35}
+            stroke={ivory}
+            strokeOpacity={0.38}
+            strokeDasharray="1 6"
+            strokeWidth={1.5}
+          />
+          <Path
+            d="M56 19 64 12 72 19 M58 25 64 20 70 25 M15 57 9 64 15 71 M113 57 119 64 113 71 M58 111 64 116 70 111"
+            stroke={ivory}
+            strokeWidth={2.3}
+          />
+        </Svg>
+        <Animated.View style={[styles.grip, { opacity: active }]} />
         <Animated.View
           style={[
             styles.knob,
             {
-              width: 0.65 * r,
-              height: 0.65 * r,
-              borderRadius: r,
-              transform: stick.getTranslateTransform(),
+              width: knob,
+              height: knob,
+              borderRadius: knob / 2,
+              transform: [
+                ...stick.getTranslateTransform(),
+                { scale: active.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] }) },
+              ],
             },
           ]}
-        />
+        >
+          <Svg width={24} height={24} viewBox="0 0 24 24">
+            <Path d="M12 3 19 19 12 15 5 19Z" fill="#225568" fillOpacity={0.84} />
+          </Svg>
+        </Animated.View>
       </Animated.View>
-      <View pointerEvents="none" style={[styles.ring, size, { left: p.ringX - r }]}>
-        <View style={[styles.inner, { borderRadius: r }]} />
-        {Array.from({ length: 13 }, (_, i) => (
-          <View
-            key={i}
-            style={[
-              styles.tick,
-              {
-                height: i % 3 === 0 ? 8 : 3,
-                transform: [{ rotate: (i / 6 - 1) * sweep + 'rad' }, { translateY: -r + 5 }],
-              },
-            ]}
+      <View pointerEvents="none" style={[styles.disc, styles.dial, size, { left: p.ringX - r }]}>
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox="0 0 128 128"
+          style={StyleSheet.absoluteFill}
+          fill="none"
+          strokeLinecap="round"
+        >
+          <Circle cx={64} cy={64} r={62.4} stroke={ivory} strokeOpacity={0.73} strokeWidth={1.2} />
+          <Path d={arc} stroke="#092d40" strokeWidth={6} strokeOpacity={0.43} />
+          <Path d={arc} stroke={ivory} strokeWidth={2.4} strokeOpacity={0.76} />
+          <ActiveArc
+            d={arc}
+            stroke={gold}
+            strokeWidth={3.7}
+            strokeDasharray={[arcLength, arcLength + 1]}
+            strokeDashoffset={dial.interpolate({ inputRange: [0, 1], outputRange: [arcLength, 0] })}
           />
-        ))}
-        <View style={styles.brake}>
-          <Animated.View style={[styles.press, { opacity: hold }]} />
-        </View>
+          <Path d={notches} stroke={ivory} strokeWidth={1.6} strokeOpacity={.87}/>
+          <Path d="M29 108h8 M91 108h8 M95 104v8" stroke={ivory} strokeWidth={2} />
+        </Svg>
+        <Text style={styles.label}>{tuning}</Text>
+        <Animated.View
+          style={[
+            styles.brake,
+            {
+              width: p.brake * 2,
+              height: p.brake * 2,
+              borderRadius: p.brake,
+              transform: [{ scale: hold.interpolate({ inputRange: [0, 1], outputRange: [1, 0.91] }) }],
+            },
+          ]}
+        >
+          <Animated.View
+            style={[StyleSheet.absoluteFill, styles.press, { opacity: hold, borderRadius: p.brake }]}
+          />
+          <Svg
+            style={{position:"relative"}}
+            width={24}
+            height={19}
+            viewBox="0 0 24 20"
+            fill="none"
+            stroke={ivory}
+            strokeWidth={1.75}
+            strokeLinecap="round"
+          >
+            <Path d="M5 4Q.5 10 5 16 M19 4Q23.5 10 19 16 M7.8 9 12 13 16.2 9 M12 4.5V12" />
+          </Svg>
+          <Text style={styles.brakeText}>BRAKE</Text>
+        </Animated.View>
+        <Animated.View style={[styles.grip, { opacity: hold, borderColor: '#ffd7aa' }]} />
         <Animated.View
           style={[
             styles.dot,
             {
               transform: [
                 { rotate: dial.interpolate({ inputRange: [0, 1], outputRange: ['-135deg', '135deg'] }) },
-                { translateY: -r },
+                { translateY: (-r * 55) / 64 },
+                { scale: touched.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) },
               ],
             },
           ]}
-        />
+        >
+          <View style={{ width: 6, height: 6, borderRadius: 4, backgroundColor: '#ae682c' }} />
+        </Animated.View>
       </View>
     </View>
   )
 }
 
+const ivory = '#fffcf1',
+  gold = '#ffdc94'
+const arc = 'M25.109 102.891A55 55 0 1 1 102.891 102.891'
+const arcLength = 2 * 55 * sweep
+const notches=Array.from({length:13},(_,i)=>{
+  const a=(i-6)*sweep/6
+  const p=(d:number)=>(64+Math.sin(a)*d).toFixed(2)+" "+(64-Math.cos(a)*d).toFixed(2)
+  return "M"+p(47)+"L"+p(i%2?44.7:41)
+}).join(" ")
+// Animated injects a native layout prop that is invalid on a DOM path.
+const Arc=forwardRef<Path,PathProps&{collapsable?:boolean}>(({collapsable:_,...props},ref)=><Path {...props} ref={ref}/>)
+const ActiveArc = Animated.createAnimatedComponent(Arc)
 const styles = StyleSheet.create({
   disc: {
     position: 'absolute',
-    backgroundColor: 'rgba(22,59,80,.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,.55)',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(12,48,68,.29)',
   },
-  ring: {
-    position: 'absolute',
-    backgroundColor: 'rgba(24,62,69,.13)',
-    borderWidth: 1.55,
-    borderColor: 'rgba(255,252,226,.94)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tick: { position: 'absolute', backgroundColor: '#fffbdf', width: 1.3, opacity: 0.84 },
-  inner: {
-    position: 'absolute',
-    top: 3,
-    left: 3,
-    right: 3,
-    bottom: 3,
-    borderWidth: 0.8,
-    borderColor: 'rgba(255,255,255,.42)',
-  },
-  dot: {
-    width: 13,
-    height: 13,
-    borderRadius: 8,
-    borderWidth: 1.2,
-    borderColor: '#9b7846',
-    backgroundColor: '#ffefbf',
-    position: 'absolute',
-  },
+  grip: { position: 'absolute', inset: -3, borderRadius: 100, borderWidth: 3, borderColor: '#fffce8' },
   knob: {
-    backgroundColor: 'rgba(255,255,246,.85)',
-    borderWidth: 1,
-    borderColor: '#ffffff9a',
-    boxShadow: '0px 2px 6px #143b4433',
-  },
-  brake: {
-    width: 22,
-    height: 22,
-    borderRadius: 12,
-    borderColor: '#fff9dca0',
-    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,247,.93)',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1.75,
+    borderColor: '#ffffff',
+    boxShadow: '0px 2px 6px #143b4470',
   },
-  press: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#ffead2' },
+  dial: { backgroundColor: 'rgba(11,49,66,.42)' },
+  brake: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderColor: '#fffce6be',
+    borderWidth: 1.2,
+    backgroundColor: 'rgba(5,36,52,.51)',
+  },
+  press: { backgroundColor: '#b3422a' },
+  label: {
+    position: 'absolute',
+    bottom: '10.5%',
+    color: ivory,
+    fontWeight: '800',
+    fontSize: 10,
+    letterSpacing: 1.2,
+    textShadowColor: '#102f39',
+    textShadowRadius: 3,
+  },
+  brakeText: { color: ivory, fontSize: 8.5, fontWeight: '800', letterSpacing: 0.45, marginTop: 1 },
+  dot: {
+    width: 18,
+    height: 18,
+    borderRadius: 10,
+    borderWidth: 1.65,
+    borderColor: '#875d38',
+    backgroundColor: gold,
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    boxShadow: '0px 1px 5px #143b445c',
+  },
 })

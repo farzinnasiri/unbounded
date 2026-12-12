@@ -100,12 +100,12 @@ export class Landscape {
     this.clouds?.update(focus.x, focus.z, o.quality)
     this.terrain.update(focus.x, focus.z, o.distance)
     this.terrain.cull(cam)
-    m.scout.value.set(p.x, p.z, p.y, p.spread)
+    m.scout.value.set(p.x, p.z, p.y, p.spread * p.airborneBlend)
     m.update(focus.x, focus.z, time, o.distance, flags)
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
     this.traveler.update(p, wind, sim.n, time, cam)
-    this.passage.tracks.update(trace, time, this.traveler.tips)
+    this.passage.tracks.update(trace, time, this.traveler.tips, p)
     this.passage.flecks.update(p, trace, time, wind)
   }
   private mirror(enabled: boolean) {

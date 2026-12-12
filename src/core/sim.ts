@@ -37,6 +37,14 @@ export type Pose = {
   gait: number
   flutter: number
   airborneBlend: number
+  // Expose the forces felt by the traveler to camera, ink, sound and haptics.
+  clearance: number
+  flare: number
+  trim: number
+  load: number
+  lateral: number
+  surge: number
+  cloth: number
   landing: number
   airTime: number
   grounded: boolean
@@ -58,6 +66,13 @@ function pose(spawn: Launch, tune: number): Pose {
     gait: 0,
     flutter: 0,
     airborneBlend: 0,
+    clearance: 0,
+    flare: 0,
+    trim: 0,
+    load: 1,
+    lateral: 0,
+    surge: 0,
+    cloth: 0,
     landing: 0,
     airTime: 0,
   }
@@ -82,6 +97,13 @@ const poseKeys = [
   'gait',
   'flutter',
   'airborneBlend',
+  'clearance',
+  'flare',
+  'trim',
+  'load',
+  'lateral',
+  'surge',
+  'cloth',
   'landing',
   'airTime',
   'tune',
@@ -111,12 +133,17 @@ export function aerodynamics(
   set(drag, 0, 0, 0)
   if (air < 1e-6 || s.density === 0) return
   const angleOfAttack = clamp(0.78 - 0.795 * pitchInput - (0.63 * y) / air, 0.065, 1.35)
-  const cl = s.lift * angleOfAttack
+  // Catching the air broadside trades circulation for pressure drag.
+  // High dynamic pressure bends the hem back and reduces projected area.
+  // As the flight path turns steeply upward the flexible surface unloads.
+  // Limit line tension by feathering the wing, without adding thrust.
+  const feather = 1 - 0.84 * smooth(0.2, 0.72, y / air)
+  const cl = s.lift * angleOfAttack * (1 - 0.6 * p.flare) * feather
   // Effective half-area per unit mass for a 65 kg traveler. Body drag remains when tucked.
   const loading = s.density * 0.021 * p.spread
   const accel = loading * cl * air * air
   if (horizontal > 1e-6 && accel > 0) {
-    const phi = DT * Math.min(3.2, accel / air)
+    const phi = DT * Math.min(3.2, 28 / air, accel / air)
     const cs = Math.cos(p.roll),
       sn = Math.sin(p.roll)
     const nx = (((-x * y) / air) * cs - z * sn) / horizontal
@@ -127,7 +154,8 @@ export function aerodynamics(
     set(lift, (ca * x + sa * nx) / DT, (ca * y + sa * ny) / DT, (ca * z + sa * nz) / DT)
     add(v, lift, DT)
   }
-  const k = s.drag * (s.density * 0.00083 + loading * (0.022 + 0.077 * cl * cl))
+  const canopy = (2.8 * p.flare) / (1 + (air / 19) ** 2)
+  const k = s.drag * (s.density * 0.00083 + loading * (0.022 + 0.077 * cl * cl + canopy))
   const f = (-k * air) / (1 + DT * k * air)
   set(drag, (v.x - wind.x) * f, (v.y - wind.y) * f, (v.z - wind.z) * f)
   add(v, drag, DT)
@@ -156,6 +184,8 @@ export class Simulation {
   private readonly launch: Launch
   private readonly initialTune: number
   tick = 0
+  impactTick = -1000
+  impactSpeed = 0
   recoveries = 0
   distance = 0
   constructor(
@@ -184,10 +214,14 @@ export class Simulation {
     const initial = pose(location, this.initialTune)
     initial.y = Math.max(location.y, y)
     initial.grounded = initial.y <= y + 0.0001 && velocity.y <= 0
+    initial.clearance = initial.y - y
+    initial.load = +initial.grounded
     initial.vx = velocity.x
     initial.vy = velocity.y
     initial.vz = velocity.z
     if (!finite(initial)) throw new Error('Invalid pose')
+    this.impactTick = -1000
+    this.impactSpeed = 0
     this.trace.clear()
     Object.assign(this.p, initial)
     Object.assign(this.previous, initial)
@@ -220,7 +254,6 @@ export class Simulation {
     const drive = clamp(input.drive || 0, -1, 1)
     p.tune = approach(p.tune, clamp(Number.isFinite(input.tune) ? input.tune : this.initialTune), 12, DT)
     p.turn = approach(p.turn, steering, 10, DT)
-    p.landing *= Math.exp(-DT * 7)
     set(v, p.vx, p.vy, p.vz)
     set(f.gravity, 0, -s.gravity, 0)
     set(f.contact, 0, 0, 0)
@@ -234,11 +267,18 @@ export class Simulation {
     const tissue = smooth(0.15, 1.45, s.density * s.lift)
     const opening = p.grounded ? smooth(1.7, 7.8, sp) * smooth(2, 7, airspeed) : 1
     const area = (0.045 + 0.955 * p.tune) * tissue
-    p.spread = approach(p.spread, input.brake ? 0 : opening * area, p.grounded ? 7 : 4, DT)
+    const flare = !p.grounded && input.brake
+    p.flare = approach(p.flare, flare ? tissue : 0, flare ? 8 : 12, DT)
+    const catchAir = input.brake ? (p.grounded ? 0 : tissue) : opening * area
+    p.spread = approach(p.spread, catchAir, p.grounded || flare ? 7 : 4.7, DT)
     const edge = p.tune * (1 - 0.82 * tissue)
-    const bank = (p.grounded ? 0.68 * smooth(0.2, 9, sp) : 1.12) * p.turn
+    const bank = p.grounded
+      ? (0.36 + 0.41 * edge) * smooth(0.2, 9, sp) * p.turn
+      : 1.12 * p.turn * (1 - 0.46 * p.flare)
     p.roll = approach(p.roll, bank, p.grounded ? 7.2 : 4.7, DT)
-    const pitchInput = p.grounded ? 0 : drive * smooth(0.15, 1.15, p.airTime)
+    const command = p.grounded || flare ? 0 : drive * smooth(0.32, 1.24, p.airTime)
+    p.trim = approach(p.trim, command, 11, DT)
+    const pitchInput = p.trim * (1 + 0.16 * smooth(0.48, 1, p.trim))
     const braking = input.brake || drive < -0.06
     if (p.grounded) {
       // A hard edge redirects a glide. A skidding turn rotates the body
@@ -247,7 +287,12 @@ export class Simulation {
       p.yaw = angle(p.yaw + DT * p.turn * turnRate)
       const bearing = Math.atan2(v.x, -v.z)
       const free = drive <= 0.01 && Math.abs(steering) < 0.01 && !input.brake
-      if (free && sp > 1.5) p.yaw = angle(p.yaw + angle(bearing - p.yaw) * (1 - Math.exp(-DT * 2.35)))
+      // On a steep bank total speed can be high while the horizontal
+      // bearing is undefined. Never whip the camera through a half-turn.
+      if (free) {
+        const confidence = smooth(1.35, 5, Math.hypot(v.x, v.z))
+        p.yaw = angle(p.yaw + DT * confidence * clamp(2.35 * angle(bearing - p.yaw), -1.32, 1.32))
+      }
       const delta = angle(p.yaw - bearing)
       if (sp > 1e-5) {
         const maxTurn = DT * (1.15 + edge * 2 + 2 * smooth(10, 0, sp))
@@ -282,8 +327,9 @@ export class Simulation {
       // correction. Only aerodynamic forces can turn an unsupported body.
       const ax = v.x - this.wind.x * p.spread * 0.78,
         az = v.z - this.wind.z * p.spread * 0.78
-      if (ax * ax + az * az > 1)
-        p.yaw = angle(p.yaw + angle(Math.atan2(ax, -az) - p.yaw) * (1 - Math.exp(-DT * 6)))
+      const confidence = smooth(1.25, 4, Math.hypot(ax, az))
+      const yawRate = clamp(6 * angle(Math.atan2(ax, -az) - p.yaw), -2.05, 2.05)
+      p.yaw = angle(p.yaw + DT * confidence * yawRate)
     }
 
     // Strang split for ballistic motion. Ground impulses are tangent
@@ -338,6 +384,7 @@ export class Simulation {
         v.y -= s.gravity * DT * 0.5
       }
     }
+    p.clearance = 0
     if (!support) {
       v.y -= s.gravity * DT * 0.5
       // The aerodynamic rotation is centered between two half gravity
@@ -347,6 +394,7 @@ export class Simulation {
       p.y += (beforeY + v.y) * DT * 0.5
       p.z += (beforeZ + v.z) * DT * 0.5
       const ground = w.height(p.x, p.z)
+      p.clearance = Math.max(0, p.y - ground)
       if (p.y <= ground) {
         const normal = w.normal(p.x, p.z, this.next)
         const inward = Math.min(0, dot(v, normal))
@@ -356,7 +404,10 @@ export class Simulation {
         const v2 = dot(v, v)
         if (v2 > 0) scale(v, Math.sqrt(Math.max(0, 1 - (2 * s.gravity * (ground - p.y)) / v2)))
         p.y = ground
-        if (!p.grounded) p.landing = clamp(-inward * 0.095)
+        if (!p.grounded && -inward > 0.86 && p.airTime > 0.065) {
+          this.impactTick = this.tick
+          this.impactSpeed = -inward
+        }
         support = true
       }
     }
@@ -374,7 +425,29 @@ export class Simulation {
     // Integrate cloth phase. Multiplying elapsed time by the current
     // wind speed would turn a late gust into a discontinuous frame jump.
     p.flutter += DT * (2.76 + Math.min(airspeed, 36) * 0.192)
-    p.airborneBlend = approach(p.airborneBlend, smooth(0.032, 0.26, p.airTime), support ? 12 : 9, DT)
+    // A one-centimetre break in support isn't a jump. Conversely, stay
+    // in the flying pose until real contact after a long descent.
+    const release = smooth(0.025, 0.22, p.clearance) * smooth(0.042, 0.19, p.airTime)
+    const flight = support ? 0 : Math.max(p.airborneBlend, release)
+    p.airborneBlend = approach(p.airborneBlend, flight, support ? 13 : 10, DT)
+    const sinceContact = (this.tick - this.impactTick) * DT
+    p.landing =
+      sinceContact < 1
+        ? smooth(0.9, 10.5, this.impactSpeed) *
+          (Math.exp(-sinceContact * 7) - Math.exp(-sinceContact * 34)) *
+          1.89
+        : 0
+    const force = support ? f.carve : f.lift
+    const rightX = Math.cos(p.yaw),
+      rightZ = Math.sin(p.yaw)
+    const lateral = (rightX * force.x + rightZ * force.z) / s.gravity
+    const pressure = (support ? length(f.contact) : length(f.lift)) / s.gravity
+    p.lateral = approach(p.lateral, clamp(lateral, -2.5, 2.5), 10, DT)
+    p.load = approach(p.load, clamp(pressure, 0, 3.5), 12, DT)
+    p.surge = approach(p.surge, clamp((length(v) - sp) / (s.gravity * DT), -2.5, 1.5), 7, DT)
+    const breeze = (this.wind.x - v.x) * rightX + (this.wind.z - v.z) * rightZ
+    const drag = Math.tanh(0.055 * breeze - 0.53 * p.roll - 0.3 * p.lateral)
+    p.cloth = approach(p.cloth, drag, 5.2, DT)
     const stride = length(v) * DT
     if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
     this.distance += stride

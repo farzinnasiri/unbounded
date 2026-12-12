@@ -50,10 +50,10 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec
   // Fade by emission point too, so no distant tip can appear when its
   // parent cell enters the scrolling window at three cells of separation.
   let coverage=1.-smoothstep(178.,255.,distance(life.zw,focus));
-  let view=smoothstep(3.,25.,dist)*(1.-smoothstep(154.,281.,dist));
+  let view=smoothstep(11.,41.,dist)*(1.-smoothstep(140.,263.,dist));
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
-  return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.86+.44*up),up-down);
+  return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
 }
 `
 const veil = `
@@ -66,7 +66,7 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
   let phase=life.x;
   let seed=life.y;
   let fold=u+band.x+sin(7.*u+16.*v-.22*time)*.039;
-  let stripe=fold*18.6+sin(u*14.+v*9.)*.65;
+  let stripe=fold*13.8+sin(u*14.+v*9.)*.65;
   let grain=abs(fract(stripe)-.5);
   let width=clamp(fwidth(stripe)*.81,.01,.57);
   let fine=(1.-smoothstep(.009,.051+width,grain))*(1.-smoothstep(.04,.51,width));
@@ -86,7 +86,7 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
   c=mix(c,vec3f(.015,.195,.716),down*.94);
   let highlight=mix(vec3f(.677,1.,.648),vec3f(1.,.945,.389),up);
   c=mix(c,highlight,clamp(glint*.97+fine*.20+beam*.28+second*.46,0.,1.));
-  var alpha=(.036+core*.27+glint*.56+second*.28+fine*.176+beam*.26+.096*ripples)*(.81+.29*pulse);
+  var alpha=(.036+core*.27+glint*.56+second*.28+fine*.146+beam*.215+.071*ripples)*(.81+.29*pulse);
   alpha*=band.z*fringe;
   return vec4f(c*(.36+.73*climate.y),clamp(alpha,0.,.78));
 }

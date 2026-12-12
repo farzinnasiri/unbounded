@@ -5,7 +5,7 @@ import type { Environment } from './world'
 
 // Traversal history lives in simulation time. A replay, a 30 Hz render and
 // a 120 Hz screen leave the same track. No object is created on a tick.
-export const HISTORY = 211
+export const HISTORY = 53
 function stamp() {
   return {
     x: 0,
@@ -19,6 +19,12 @@ function stamp() {
     wy: 0,
     wz: 0,
     turn: 0,
+    wet: 0,
+    shock: 0,
+    load: 0,
+    edge: 0,
+    left: 0,
+    right: 0,
     bank: 0,
     foot: 0,
     wing: 0,
@@ -29,7 +35,7 @@ function stamp() {
   }
 }
 export type Footprint = ReturnType<typeof stamp>
-export const span = 1.48
+export const span = 1.17
 export class Trace {
   private readonly rows = Array.from({ length: HISTORY }, stamp)
   private head = 0
@@ -54,14 +60,31 @@ export class Trace {
     s.tick = tick
     s.path = path
     s.turn = p.turn
+    s.shock = p.landing
+    s.load = p.load
+    s.edge = clamp(p.lateral / 1.45, -1, 1)
+    s.wet = world.spec.family === 'salt' ? 1 - smooth(0.02, 0.43, p.y) : 0
     s.bank = p.roll
     s.speed = Math.hypot(p.vx, p.vz)
     s.sx = Math.cos(p.yaw)
     s.sz = Math.sin(p.yaw)
     s.dx = s.speed > 1 ? -p.vz / s.speed : s.sx
     s.dz = s.speed > 1 ? p.vx / s.speed : s.sz
-    s.foot = p.grounded ? smooth(0.66, 6, s.speed) : 0
-    s.wing = p.airborneBlend * clamp(p.spread * 1.18)
+    const stance =
+      smooth(2, 12, s.speed) * (0.78 + 0.19 * Math.min(0.86, Math.abs(0.71 * p.roll + 0.115 * p.lateral)))
+    // Resolve the staggered feet onto the cross section normal to travel.
+    // The greater the sideslip the closer together the two cuts can be.
+    const spacing =
+      (0.127 + 0.168 * stance) * (s.dx * s.sx + s.dz * s.sz) +
+      (0.024 + 0.364 * stance) * (s.dx * s.sz - s.dz * s.sx)
+    s.left = -spacing - 0.02 * stance
+    s.right = spacing - 0.02 * stance
+    s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) : 0
+    s.wing =
+      p.airborneBlend *
+      clamp(p.spread * 1.18) *
+      smooth(5, 19, s.speed) *
+      (0.12 + 0.58 * clamp(p.load * 0.58) + 0.3 * clamp(Math.abs(p.lateral)))
     if (s.foot > 0)
       for (let k = 0; k < 5; k++) {
         const lateral = (k * 0.5 - 1) * span

@@ -216,15 +216,24 @@ export class World implements Environment {
             Math.min(sample(245), 132) * 0.28
           score -= Math.max(0, sample(-6) - y - 1) * 11 + 3 * Math.max(0, y - sample(8) - 1.9)
         } else {
-          // Look for a view along a basin's long axis. Avoid starting
-          // face-on to a cliff and reward a bank on just one side.
-          const tower = Math.max(sample(176, -62), sample(176, 62))
-          const ridge = Math.max(sample(87), front, sample(166))
-          const coast = Math.abs(left - right)
-          score = 0.49 * Math.min(coast, 52) + Math.min(tower, 65) * 0.37 - 2.7 * Math.max(0, ridge - 13)
-          score += Math.min(sample(266), 52) * 0.36 - Math.abs(2 - front) - 7 * sample(48) - 18 * y
-          score += Math.min(16, sample(62, -34) + sample(62, 34)) - 3 * sample(19) - 4 * sample(67)
-          score += Math.min(0, this.bed(x, z) + 3) * 0.07
+          // Prefer an open pan with one bank, a convex shoulder and a
+          // visible landing. Only the initial viewpoint is selected.
+          const b = sample(54),
+            c = sample(72),
+            d = sample(90),
+            e = sample(110),
+            f = sample(139)
+          const rise = Math.max(0, c - (b + d) * 0.5, d - (c + e) * 0.5, e - (d + f) * 0.5)
+          score =
+            Math.min(14, Math.max(sample(65, -14), sample(65, 14))) +
+            0.6 * Math.min(32, Math.abs(sample(110, 25) - sample(110, -25))) +
+            0.32 * Math.min(72, Math.max(sample(176, -47), sample(176, 47))) +
+            6 * Math.min(5, rise) -
+            2 * Math.abs(12 - Math.max(c, d, e)) -
+            2 * f -
+            15 * y -
+            7 * sample(27) -
+            2 * sample(38)
         }
         if (score > best) {
           best = score

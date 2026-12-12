@@ -1,3 +1,4 @@
+import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
 import { takeFilm } from './take.mjs'
 import { chromium, webkit } from 'playwright-core'
@@ -150,16 +151,16 @@ const timing = async (name) => {
 async function recordRun() {
   const pointer = await context.newCDPSession(page)
   const send = (type, touchPoints) => pointer.send('Input.dispatchTouchEvent', { type, touchPoints })
-  const [x, y, r] = [72, 779, 43]
+  const { x, y, radius:r,ringX }=pads(viewport.width,viewport.height)
   const stick = (steer, drive) => ({ x: x + r * steer, y: y - r * drive, id: 1 })
   const dial = (tune) => ({
-    x: 330 + r * Math.sin((tune - 0.5) * Math.PI * 1.5),
-    y: y - r * Math.cos((tune - 0.5) * Math.PI * 1.5),
+    x: ringX + r*.875 * Math.sin((tune - 0.5) * Math.PI * 1.5),
+    y: y - r*.875 * Math.cos((tune - 0.5) * Math.PI * 1.5),
     id: 2,
   })
   const gestures = async (family, duration) => {
     const start = Date.now()
-    let last = 0
+    let last = 0, held=false
     const frames = []
     await send('touchStart', [stick(0, 0)])
     await send('touchStart', [stick(0, 0), dial(0.55)])
@@ -188,7 +189,13 @@ async function recordRun() {
                 : 0.015
       const tune = salt ? 0.47 + 0.25 * Math.sin(t * 0.69) : 0.8 + 0.16 * Math.cos(t * 0.75)
       const brake = salt && t > duration - 2.5
-      await send('touchMove', [stick(lean, drive), brake ? { x: 330, y, id: 2 } : dial(tune)])
+      if(brake!==held){
+        await send('touchEnd', [])
+        await send('touchStart',[stick(lean,drive)])
+        await send('touchStart',[stick(lean,drive),{x:ringX,y,id:2}])
+        held=brake
+      }
+      await send('touchMove', [stick(lean, drive), brake ? { x: ringX, y, id: 2 } : dial(tune)])
       if (!production && t >= last) {
         const { tick, speed, agl, wind, pose } = await api('state')
         frames.push({ t, tick, speed, agl, wind, pose })
@@ -401,20 +408,27 @@ const stepUI = async () => {
   if (!desktop) {
     const touch = await context.newCDPSession(page)
     const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints })
-    const left = { x: 72, y: 779, id: 5 },
-      right = { x: 364, y: 753, id: 7 }
+    const {x,y,radius:r,ringX}=pads(viewport.width,viewport.height)
+    const left={x,y,id:5},right={x:ringX+r,y:y-r*.3,id:7}
     await send('touchStart', [left])
     await send('touchStart', [left, right])
-    await send('touchMove', [{ ...left, y: 729, x: 91 }, right])
+    await send('touchMove', [{ ...left, y: y-r*.94, x:x+.39*r }, right])
     await waitInput(() => {
       const i = globalThis.__unbounded.state().input
       return i.drive > 0.66 && i.steer > 0.13 && i.tune > 0.62
     })
-    await send('touchMove', [
-      { ...left, y: 727 },
-      { ...right, x: 330, y: 779 },
-    ])
+    await snapshot('steering')
+    const centre = { ...right, x:ringX, y }
+    await send('touchMove', [{...left,y:y-r},centre])
+    await waitInput(() => globalThis.__unbounded.state().input.steer===0)
+    assert.equal((await api('state')).input.brake,false)
+    await send('touchEnd', [])
+    await send('touchStart', [left])
+    await send('touchStart', [left,centre])
     await waitInput(() => globalThis.__unbounded.state().input.brake)
+    await send('touchMove', [left,right])
+    await snapshot('braking')
+    assert.equal((await api('state')).input.brake,true)
     await send('touchEnd', [])
     await waitInput(() => {
       const i = globalThis.__unbounded.state().input

@@ -19,19 +19,61 @@ describe('portrait steering', () => {
     const tuning = c.input.tune
     c.drag(5, pad.ringX, pad.y)
     c.drag(11, pad.ringX, pad.y)
-    expect(c.read()).toMatchObject({ steer: 1, tune: tuning, brake: true })
+    expect(c.read()).toMatchObject({ steer: 1, tune: tuning, brake: false })
     c.release(11)
     expect(c.read().brake).toBe(false)
     expect(c.read().steer).toBe(1)
     c.cancel()
     expect(c.read()).toEqual(neutral(tuning))
   })
+  it('locks a centre press and turns the rim through the bottom seam without switching ends', () => {
+    const c = new Controls(),
+      p = pads(402, 874, 34)
+    c.resize(p)
+    const previous = c.input.tune
+    expect(p.brake * 2).toBeGreaterThanOrEqual(44)
+    expect(p.radius).toBeGreaterThan(58)
+    c.down(1, p.ringX, p.y)
+    c.drag(1, p.ringX - p.radius, p.y)
+    expect(c.read()).toMatchObject({ brake: true, tune: previous })
+    c.release(1)
+    c.down(2, p.ringX + p.radius, p.y)
+    let tune = c.input.tune
+    for (let i = 90; i < 300; i++) {
+      const a = (i * Math.PI) / 180
+      c.drag(2, p.ringX + p.radius * Math.sin(a), p.y - p.radius * Math.cos(a))
+      expect(c.read().brake).toBe(false)
+      expect(Math.abs(c.input.tune - tune)).toBeLessThan(0.005)
+      tune = c.input.tune
+    }
+    expect(tune).toBe(1)
+    c.drag(2, p.ringX, p.y)
+    c.drag(2, p.ringX - p.radius, p.y)
+    expect(c.read().tune).toBe(1)
+    c.release(2)
+    c.down(3, p.ringX, p.y - 300)
+    c.drag(3, p.ringX, p.y - 230)
+    expect(c.read().tune).toBeCloseTo(0.5, 1)
+  })
+  it('provides useful analogue travel and preserves drive through a turn', () => {
+    const c = new Controls(),
+      p = pads(402, 874)
+    c.resize(p)
+    c.down(1, p.x, p.y)
+    c.drag(1, p.x + 4, p.y - 32)
+    expect(c.read().drive).toBeLessThan(0.5)
+    expect(c.read().drive).toBeGreaterThan(0.31)
+    expect(c.read().steer).toBe(0)
+    c.drag(1, p.x + 48, p.y - 74)
+    expect(c.read().drive).toBe(1)
+    expect(c.read().steer).toBeGreaterThan(0.67)
+  })
   it('handles a floating stick, dead zone, keyboard repeat and brake', () => {
     const c = new Controls()
     c.down(1, 111, 200)
     c.drag(1, 112, 200)
     expect(c.read().steer).toBe(0)
-    c.drag(1, 111, 235)
+    c.drag(1, 111, 265)
     expect(c.read().drive).toBeLessThan(-0.9)
     c.release(1)
     c.keys.add('KeyW')

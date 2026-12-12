@@ -161,7 +161,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let cutRock=mix(vec3f(.026,.173,.287),vec3f(.71,.886,.929),crisp);
   var basin=mix(powder,mix(ice,cutRock,face),coat);
   basin=mix(basin,vec3f(.994,.992,.962),abrasion*face*.62);
-  basin=mix(basin,vec3f(.0,.63,.876),contour*.8*(1.-.7*face));
+  basin=mix(basin,vec3f(.0,.63,.876),contour*.32*(1.-.76*face)*smoothstep(-.095,.071,wash+.4*brush));
   basin+=vec3f(.072,.062,.047)*seam-vec3f(.033,.026,.015)*(1.-soleil);
   basin+=.15*pigment+.074*wash+.081*chip+.059*dry;
   // Below the datum more of the sky comes through. The tide line and
@@ -175,12 +175,19 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let brine=mix(vec3f(.404,.906,.966),vec3f(.0,.66,.868),chemistry);
   let mirror=pow(max(reflected,vec3f(0.)),vec3f(.4545));
   let glint=smoothstep(.134,.194,brush+chip*.36+dry*.22);
-  let gleam=glint*close*.21*(.35+.65*chemistry);
+  let gleam=glint*close*.14*(.35+.65*chemistry);
   let shine=pow(clamp(dot(reflect(d,n),sun),0.,1.),164.)*day;
   let film=mix(brine,mirror,wet*clamp(.48+.29*sky*sky+.13*brush,0.,.9));
   let glass=film+vec3f(.08,.063,.071)*brush+gleam+shine*(.4+glint*.76);
   basin=mix(basin,glass,shoal*(1.-coat*.76));
   basin+=vec3f(.7,.44,.28)*foam;
+  // Dried rafts break into short veined scales in the shallows. Give the
+  // eye a few stable marks to pass before the far wall of the basin.
+  let local=1.-smoothstep(8.,39.,dist);
+  let islands=smoothstep(.115,.206,chip*.46+wash-dry*.145);
+  let rim=1.-smoothstep(.0,.038+fwidth(wash),abs(wash+chip*.19-.167));
+  let crust=local*(.196*islands+.19*rim*smoothstep(-.12,.06,chip))*(1.-coat);
+  basin=mix(basin,mix(vec3f(.167,.667,.765),vec3f(.994,1.,1.),shoal),crust);
   // Laminated blue shale and a dry ochre cap. Lighting is deliberately
   // quantised into printed planes, with thin chips breaking the joins.
   let shale=mix(vec3f(.003,.180,.387),vec3f(.009,.540,.650),smoothstep(-.33,.18,direct+pigment*.46));
@@ -204,20 +211,22 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let rel=p.xz-scout.xy;
   let gap=max(0.,scout.z-p.y);
   let blur=1.+gap*.13;
-  let dirSun=sun.xz/max(.36,sun.y);
+  let dirSun=sun.xz/max(.56,sun.y);
   let base=rel+gap*dirSun;
-  let along=clamp(dot(-base,dirSun)/max(.01,dot(dirSun,dirSun)),.0,1.63);
+  let len=dot(dirSun,dirSun);
+  let along=clamp(dot(-base,dirSun)/max(.01,len),.0,1.42);
   let footShadow=length(base+along*dirSun)/blur;
+  let shoulder=.09+.121*smoothstep(.12,1.,along)+scout.w*.54;
   var occlude=0.;
   if (dot(rel,rel)<4. && gap<2.) {
     let a1=p.xz-leftSole.xy;
     let a2=p.xz-rightSole.xy;
     let heel=exp(-dot(a1,a1)*48.-8.*abs(leftSole.z-p.y));
     let toe=exp(-dot(a2,a2)*48.-8.*abs(rightSole.z-p.y));
-    occlude=.54*exp(-dot(rel,rel)*4.5-2.8*gap)+.91*max(heel,toe);
+    occlude=.35*exp(-dot(rel,rel)*5.5-2.8*gap)+.93*max(heel,toe);
   }
-  let penumbra=(1.-smoothstep(.21,.56+scout.w,footShadow))*smoothstep(-.08,.16,sun.y)/(1.+gap*.21);
-  c*=1.-vec3f(.73,.56,.45)*clamp(.69*occlude+.53*penumbra,0.,.82);
+  let penumbra=(1.-smoothstep(.013,shoulder+.18,footShadow))*smoothstep(-.08,.16,sun.y)/(1.+gap*.28);
+  c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.38*penumbra,0.,.82);
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
   c+=vec3f(.092,.012,-.066)*(1.-smoothstep(.18,.6,sun.y))*day;
   let fogColor=mix(vec3f(.163,.714,.914),vec3f(.141,.631,.698),loom);

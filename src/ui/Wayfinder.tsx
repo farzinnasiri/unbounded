@@ -91,8 +91,8 @@ export function Wayfinder({ journal, onWorld, close, lab, onMark, onReturn, rest
             </Text>
             <Text style={shared.note}>
               {current === 'salt'
-                ? 'Turn the ring clockwise for more edge grip. Hold the centre to brake.'
-                : 'Turn the ring clockwise to spread the wing. Hold the centre to tuck or brake.'}
+                ? 'Turn the ring for more grip, or slide up anywhere on the right. Hold the centre to stop.'
+                : 'Turn the ring to spread the wing, or slide down on the right to tuck. Hold the centre to slow your descent.'}
             </Text>
             {web && (
               <Text style={[shared.note, { color: color.brass }]}>

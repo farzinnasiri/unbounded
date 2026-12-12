@@ -208,6 +208,72 @@ describe('aerodynamic response', () => {
     s.p.roll = 0.63
     expect(compute(v3()).lift.x).toBeGreaterThan(0)
   })
+  it('flares under the centre press, slows even out of a dive, and lands without thrust', () => {
+    const world = new World(defaults.wind)
+    const s = new Simulation(world, world.launch(), 0.79)
+    const launch = run(s, 3, { drive: 1 })
+    const before = speed(launch)
+    expect(launch.clearance).toBeGreaterThan(15)
+    run(s, 1, { brake: true })
+    expect(s.p.spread).toBeGreaterThan(0.97)
+    expect(speed(s.p)).toBeLessThan(before * 0.75)
+    expect(s.p.vy).toBeGreaterThan(-8)
+    while (!s.p.grounded && s.tick < 16 * HZ) {
+      s.step({ ...neutral(0.79), brake: true })
+      expect(length(s.forces.drive)).toBe(0)
+    }
+    expect(s.impactTick).toBe(s.tick)
+    expect(s.impactSpeed).toBeLessThan(9)
+    run(s, 0.065, { brake: true })
+    expect(s.p.landing).toBeGreaterThan(0.2)
+    run(s, 1.1, { brake: true })
+    expect(s.p.landing).toBe(0)
+    expect(speed(s.p)).toBeCloseTo(0)
+  })
+  it('dissipates energy with the wing flared even when coming out of low trim', () => {
+    const s = new Simulation(field(defaults.wind), origin, 0.02)
+    s.place({ ...origin, y: 115 }, v3(2, -13, -23))
+    s.p.airTime = 3
+    for (let i = 0; i < 2 * HZ; i++) {
+      const before = energy(s)
+      s.step({ ...neutral(0.02), drive: 1, brake: true })
+      expect(energy(s)).toBeLessThanOrEqual(before + 1e-8)
+    }
+    expect(s.p.flare).toBeGreaterThan(0.99)
+    expect(s.p.spread).toBeGreaterThan(0.99)
+  })
+  it('does not turn a tiny break in support into a flying pose', () => {
+    const s = new Simulation(field({ gravity: 1 }), origin)
+    s.place({ ...origin, y: 0.016 }, v3(0, 0, -13))
+    run(s, 0.16)
+    expect(s.p.grounded).toBe(false)
+    expect(s.p.airborneBlend).toBe(0)
+    run(s, 0.16)
+    expect(s.p.grounded).toBe(true)
+    expect(s.p.landing).toBe(0)
+    expect(s.impactSpeed).toBe(0)
+  })
+  it('converts a sustained dive into a loaded pullout without pitching over backwards', () => {
+    const s = new Simulation(field(defaults.wind), origin, 0.79)
+    s.place({ ...origin, y: 200 }, v3(0, 0, -17))
+    s.p.airTime = 3
+    s.p.spread = 0.79
+    let peak = -Infinity,
+      load = 0,
+      fastest = 0
+    for (let i = 0; i < 960; i++) {
+      s.step({ ...neutral(0.79), drive: i < 475 ? 1 : i < 740 ? -1 : 0 })
+      load = Math.max(load, s.p.load)
+      fastest = Math.max(fastest, speed(s.p))
+      if (i >= 475) peak = Math.max(peak, s.p.pitch)
+    }
+    expect(fastest).toBeGreaterThan(22)
+    expect(peak).toBeGreaterThan(0.38)
+    expect(peak).toBeLessThan(0.87)
+    expect(load).toBeGreaterThan(2)
+    expect(speed(s.p)).toBeGreaterThan(8)
+    expect(s.p.vz).toBeLessThan(0)
+  })
   it('trades height for speed while diving and climbs in rising air', () => {
     function flight(input: number, up: number) {
       const w = field({ ...defaults.wind }, undefined, v3(0, up, 0))

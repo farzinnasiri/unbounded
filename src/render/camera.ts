@@ -17,6 +17,9 @@ export class ChaseCamera {
   private rise = 0
   private roll = 0
   private lift = 0
+  private boom = 0
+  private dive = 0
+  private readonly ground = { x: 0, y: 1, z: 0 }
   private fresh = true
   manual: Viewpoint | null = null
   reset() {
@@ -38,26 +41,44 @@ export class ChaseCamera {
       c.updateMatrixWorld()
       return
     }
-    const fast = smooth(2, 34, speed(p)),
-      wing = p.spread,
+    const fast = smooth(2, 31, speed(p)),
+      flight = smooth(0.18, 1.4, world.spec.density * world.spec.lift) * p.airborneBlend,
+      wing = mix(p.spread * 0.25, 1, flight),
       reduced = o.reducedMotion
+    // Look into the trough without losing the skyline. A relaxed brake
+    // changes the canopy, not the camera's distance to the traveler.
+    const drop = clamp(-1.5 * p.pitch + 0.16 * p.trim, -1, 1) * flight
+    this.dive = follow(this.dive, reduced ? 0 : drop, 6.8)
+    const rush = reduced ? 0 : clamp(p.surge, -1, 1)
     const heading = Math.atan2(p.vx, -p.vz)
     const drift = clamp(angle(heading - p.yaw), -0.8, 0.8) * smooth(1, 10, Math.hypot(p.vx, p.vz))
     const desired = p.yaw + drift * mix(0.48, 0.25, wing)
-    this.yaw = angle(this.yaw + follow(0, angle(desired - this.yaw), mix(7.5, 5.6, fast)))
+    const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
+    const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
+    this.yaw = angle(this.yaw + clamp(orbit, -limit, limit))
     const fx = Math.sin(this.yaw),
       fz = -Math.cos(this.yaw)
-    const reach = (6.14 + fast * 0.04 + wing * 2.63) * o.follow
+    this.boom = follow(
+      this.boom,
+      0.14 * fast + 2.54 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
+      7.2,
+    )
+    const reach = (6.14 + this.boom) * o.follow
     const ahead = world.height(p.x + fx * reach * 1.45, p.z + fz * reach * 1.45)
     const path = Math.atan2(ahead - p.y, reach * 1.45)
     const tilt = clamp(path, -0.45, 0.56) * mix(0.48, 0.24, wing) + clamp(p.pitch, -0.7, 0.67) * 0.32
     this.pitch = follow(this.pitch, tilt, 3.8)
-    this.rise = follow(this.rise, 0.303 + fast * 0.047 + wing * 0.146 - this.pitch, 5)
+    const trail = reduced ? 0 : 0.046 * fast * (1 - wing)
+    this.rise = follow(
+      this.rise,
+      0.303 - trail + wing * 0.122 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
+      5,
+    )
     const high = reach * Math.sin(this.rise)
     const back = reach * Math.cos(this.rise)
     // Keep every sample on the segment from the shoulders to the eye
     // clear. Rise immediately on contact, settle gradually behind a ridge.
-    const anchor = p.y + 1.02
+    const anchor = p.y + 1.02 - (reduced ? 0 : 0.185 * p.landing)
     let extra = 0
     for (let i = 1; i <= 13; i++) {
       const t = i / 13
@@ -68,7 +89,14 @@ export class ChaseCamera {
     // horizontal distance. Slide inward on the same clear ray, keeping
     // the boom length and the character's apparent size stable. Damp the
     // angle so a very tall cliff doesn't leave the camera stuck overhead.
-    const delta = Math.atan2(high + extra, back) - this.rise
+    // On a steep face anticipate the approaching wall to either side
+    // before passive downhill alignment turns the boom into the slope.
+    let brace = 0
+    if (p.clearance < 5) {
+      const ny = world.normal(p.x, p.z, this.ground).y
+      brace = Math.acos(clamp(ny)) * 0.82 * smooth(0.77, 0.24, ny) * smooth(5, 0, p.clearance)
+    }
+    const delta = Math.max(brace, Math.atan2(high + extra, back)) - this.rise
     this.lift = Math.max(delta, Math.min(1.54 - this.rise, follow(this.lift, delta, 5.2)))
     const elevation = this.rise + this.lift
     const cos = Math.cos(elevation),
@@ -79,8 +107,13 @@ export class ChaseCamera {
     const cliff = smooth(0.58, 1.15, elevation)
     const led = reach * 0.35
     const lead = mix(led, reach * 0.148 * sin, cliff)
-    const aim = (reduced ? 0.16 : 0.22) + 0.04 * wing + this.pitch * led
-    const anticipate = p.turn * (reduced ? 0.14 : 0.43)
+    const aim =
+      (reduced ? 0.16 : 0.22) +
+      0.04 * wing +
+      this.pitch * led +
+      reach * (0.102 * this.dive + 0.026 * fast * (1 - wing)) -
+      (reduced ? 0 : 0.072 * p.landing)
+    const anticipate = p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight)
     this.target.set(
       p.x + fx * lead - fz * anticipate,
       anchor + mix(aim, reach * 0.148 * cos, cliff),
@@ -88,9 +121,10 @@ export class ChaseCamera {
     )
     c.up.set(0, 1, 0)
     c.lookAt(this.target)
-    this.roll = follow(this.roll, reduced ? 0 : -p.roll * 0.054 * o.bank, 4)
+    this.roll = follow(this.roll, reduced ? 0 : -p.roll * (0.075 + 0.057 * flight) * o.bank, 5.2)
     c.rotateZ(this.roll)
-    c.fov = follow(c.fov, o.fov + (reduced ? 0 : fast * 7.4), 3.7)
+    const widen = fast * 9.5 + 3.6 * Math.max(0, this.dive) + rush * 1.85 - 1.6 * p.landing
+    c.fov = follow(c.fov, o.fov + (reduced ? 0 : widen), 5.5)
     c.updateProjectionMatrix()
     c.updateMatrixWorld()
     this.fresh = false
