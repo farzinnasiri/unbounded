@@ -7,10 +7,11 @@ Unbounded uses a native WebGPU module. Install its development client before con
 | `make build-ios-dev` | Unbounded Dev for the registered iPhone. The development client connects to Metro. |
 | `make build-ios-internal` | Unbounded Internal for the same phone. The release build includes the game and runs offline. |
 | `make build-ios-sim` | An unsigned arm64 Simulator app in GitHub Actions. |
+| `make test-ios-sim` | A Release run on a fresh Simulator, with native touch tests, audio checks, screenshots and one 30-second report per world in `simulator-observations`. |
 | `make build-android-dev` | A development APK in GitHub Actions. |
 | `make build-android-internal` | An offline test APK in GitHub Actions. |
 
-Dev and Internal install side by side and keep separate saves. Both Android builds use the Expo template's test key. There is no store submission.
+Dev and Internal install side by side and keep separate saves. The LAN commands use the dedicated `unbounded-dev` scheme so Metro opens the Dev app when both are installed. Both Android builds use the Expo template's test key. There is no store submission.
 
 ## iPhone
 
@@ -20,13 +21,25 @@ Dev and Internal install side by side and keep separate saves. Both Android buil
 4. On the same Wi-Fi, run `make expo-dev` and scan **Metro’s QR**. This second code opens the running project in Unbounded Dev. Allow local network access. If Portless is unavailable, use `make start`.
 5. Rebuild the client after changing native dependencies or configuration. JavaScript and asset edits normally arrive directly through Metro.
 
+Both builds have a procedural stereo instrument. Turn off Silent Mode, turn up the phone and move the left pad. Turn the right ring slowly and feel for short pulses at its detents. Turn **FPS → View → Haptics** off to isolate the sound. Enabling haptics again gives a test pulse. **Stats → Audio & touch** shows the available API, the native count of successful and failed pattern starts since launch on supported iOS hardware, and the largest sampled audio signal level since the last clear. That reading is upstream of the physical speaker, mute switch and volume buttons.
+
 For a disconnected test, run `make build-ios-internal` and install the app using its own QR. Close Metro, enable Airplane Mode, launch Unbounded Internal, play, quit and relaunch. Check that the world and progress survive.
 
 Use `make builds` to find GitHub run IDs. If a cloud build succeeded and the local step was interrupted, use `make build-ios-dev BUILD=<run-id>` or `make build-ios-internal BUILD=<run-id>` at the matching commit within one day. The private link and terminal QR are saved in `~/.config/unbounded/install-<run-id>.txt` with a scannable PNG beside it. Anyone with the link can download the IPA, which contains the provisioning profile. Keep the file and QR private.
 
+## Take a measurement
+
+Use Internal for device timing. Tap **FPS → Stats → Run 30 s test**. When the report appears, tap **Copy run report** before **Resume**. The report stays local unless you choose to share it. Test each world once on a cool phone and again after sustained play. Keep the same seed, physical laws, view settings and motion sensitivity when comparing. The report identifies interruptions and any resolution changes. For a longer test, clear the trace and ride normally. Stats keeps the mean submission rate, active time and counts of intervals over 25 and 50 ms across the entire sample, including after the last 1,800 intervals have wrapped. For a live frame graph and local forces, turn on **Debug → Live**. To hide every reading choose **Off**. The world menu still opens the lab.
+
+**For a handling issue**, open **FPS → Stats** as soon as it happens. Choose **Copy run report** before restarting, changing the world or clearing the trace. Save the text as a private JSON file. The report includes up to 30 seconds of normalized controls as well as a simulation checkpoint. On the Mac, use [the replay command](TESTING.md#replay-a-manual-phone-ride) against a local development session to produce a clip or inspect a particular tick.
+
+### Simulator evidence
+
+`make test-ios-sim` builds an unsigned Release app on a fresh public macOS runner. An isolated XCUITest target runs each world in turn. It uses the on-screen Copy button after each ride and reads the simulated device pasteboard after the test exits. The [validator](../scripts/ios-ui/report.py) checks for a release report with the right family, seed, recipe, tick count, nonzero output, no recoveries and the expected timing history. The GitHub artifact contains data from the fresh Simulator only. A physical phone never publishes reports through this workflow.
+
 ## How builds work
 
-The manual `eas-build.yml` workflow accepts the React Native Deploy 0.3.0 dispatch format. It builds the selected profile from the checked-in `eas.json` on standard GitHub-hosted runners in the public upstream repository. It cannot pick a larger runner from dispatch input. The public artifact contains only an unsigned iOS app or Android test APK and expires after one day.
+The manual `eas-build.yml` workflow accepts the React Native Deploy 0.3.0 dispatch format. It builds the selected profile from the checked-in `eas.json` on standard GitHub-hosted runners in the public upstream repository. It cannot pick a larger runner from dispatch input. The public application archive contains only an unsigned iOS app or Android test APK. Simulator checks also publish their observations. Both artifacts expire after one day.
 
 The Mac checks the workflow, commit and app identity before signing. It retrieves the matching ad hoc profile from Apple, opens a temporary keychain, signs the embedded frameworks and app, verifies the IPA, and publishes it to the existing install service under a new random link. It then follows the phone’s install manifest and compares the downloaded IPA’s SHA-256 checksum with the signed file. No Apple key, device list, signing profile, install token, signed IPA or install link is supplied to GitHub. Starting the Actions workflow by itself only compiles the app.
 
