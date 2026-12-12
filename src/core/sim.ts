@@ -43,6 +43,7 @@ export type Pose = {
   trim: number
   load: number
   lateral: number
+  carveLoad: number
   surge: number
   cloth: number
   landing: number
@@ -71,6 +72,7 @@ function pose(spawn: Launch, tune: number): Pose {
     trim: 0,
     load: 1,
     lateral: 0,
+    carveLoad: 0,
     surge: 0,
     cloth: 0,
     landing: 0,
@@ -102,6 +104,7 @@ const poseKeys = [
   'trim',
   'load',
   'lateral',
+  'carveLoad',
   'surge',
   'cloth',
   'landing',
@@ -186,6 +189,7 @@ export class Simulation {
   tick = 0
   impactTick = -1000
   impactSpeed = 0
+  readonly impactPosition = v3()
   recoveries = 0
   distance = 0
   constructor(
@@ -222,6 +226,7 @@ export class Simulation {
     if (!finite(initial)) throw new Error('Invalid pose')
     this.impactTick = -1000
     this.impactSpeed = 0
+    set(this.impactPosition, 0, 0, 0)
     this.trace.clear()
     Object.assign(this.p, initial)
     Object.assign(this.previous, initial)
@@ -419,6 +424,7 @@ export class Simulation {
         if (!p.grounded && -inward > 0.86 && p.airTime > 0.065) {
           this.impactTick = this.tick
           this.impactSpeed = -inward
+          set(this.impactPosition, p.x, ground, p.z)
         }
         support = true
       }
@@ -455,6 +461,17 @@ export class Simulation {
     const lateral = (rightX * force.x + rightZ * force.z) / s.gravity
     const pressure = (support ? length(f.contact) : length(f.lift)) / s.gravity
     p.lateral = approach(p.lateral, clamp(lateral, -2.5, 2.5), 10, DT)
+    // Drop into a sustained cut only when the edge can support the
+    // lean. The feet transfer weight before the body settles into it.
+    // The same filtered load drives the trailing boot and its spray.
+    const bite = support
+      ? smooth(0.61, 2.05, Math.abs(p.lateral)) *
+        smooth(9, 20, sp) *
+        smooth(0.77, 0.988, n.y) *
+        smooth(0.36, 0.97, pressure) *
+        clamp(p.roll * 2.35, -1, 1)
+      : 0
+    p.carveLoad = approach(p.carveLoad, bite, support ? 7.7 : 12, DT)
     p.load = approach(p.load, clamp(pressure, 0, 3.5), 12, DT)
     p.surge = approach(p.surge, clamp((length(v) - sp) / (s.gravity * DT), -2.5, 1.5), 7, DT)
     const breeze = (this.wind.x - v.x) * rightX + (this.wind.z - v.z) * rightZ

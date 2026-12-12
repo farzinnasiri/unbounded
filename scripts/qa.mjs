@@ -4,7 +4,7 @@ import { takeFilm } from './take.mjs'
 import { recordSound } from './record-sound.mjs'
 import { chromium, webkit } from 'playwright-core'
 import { createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -344,6 +344,33 @@ async function stress(family) {
   )
   assert.ok(bytes.at(-1) <= bytes[5] + 1024 * 512, 'Unexpected retained GPU memory across resets')
 }
+// Compare the approach, impact and departure without a camera cut. The
+// point stays fixed on the brine even after the rider leaves it.
+async function landing(spec) {
+  await api('load', { ...spec, seed: 421, gravity: 10.2, wind: 0, density: 0, convection: 0 })
+  const { pose } = await api('state')
+  assert.equal(pose.y, 0)
+  await api('place', { x: pose.x, y: 5, z: pose.z, yaw: pose.yaw })
+  const frames = []
+  for (const [name, n] of [
+    ['drop', 110],
+    ['impact', 18],
+    ['ripple', 38],
+    ['leave', 70],
+  ]) {
+    const s = await api('advance', n, { drive: name === 'ripple' || name === 'leave' ? 1 : 0 })
+    const png = await api('capture')
+    await writeFile(path.join(output, 'salt-' + name + '.png'), Buffer.from(png.split(',')[1], 'base64'))
+    frames.push(s)
+  }
+  assert.equal(frames[0].impact, null)
+  assert.ok(frames[1].impact.speed > 9 && frames[1].pose.landing > 0.8)
+  assert.equal(frames[1].impact.tick, 119)
+  assert.deepEqual(frames[3].impact, frames[1].impact)
+  assert.ok(frames[3].distance > frames[1].distance + 2)
+  await json('salt-contact', frames)
+  console.log('Brine impact at tick', frames[1].impact.tick, 'with normal speed', frames[1].impact.speed)
+}
 async function phoneTrial() {
   const button = (name) => page.getByLabel(name, { exact: true })
   const press = async (label) => button(label).click({ timeout: 9000 })
@@ -390,6 +417,7 @@ async function phoneTrial() {
     assert.equal(report.world.family, family)
     assert.equal(report.tick, 3600)
     assert.equal(report.trial.simulationTicks, report.tick)
+    assert.equal(report.replay, undefined)
     assert.equal(report.trial.seconds.length, 30)
     assert.equal(report.trial.interruptions, 0)
     assert.equal(report.recoveries, 0)
@@ -542,8 +570,13 @@ const stepUI = async () => {
   assert.equal(settings.options.distance, 1225)
   assert.equal(settings.options.quality, 'balanced')
   assert.ok(Object.values(settings.flags).every(Boolean))
+  const from = (await api('state')).distance
   await api('resume')
-  await page.waitForFunction(() => globalThis.__unbounded.metrics().samples > 36)
+  await page.keyboard.down('w')
+  await page.keyboard.down('d')
+  await page.waitForFunction((d) => globalThis.__unbounded.state().distance > d + 3, from)
+  await page.keyboard.up('d')
+  await page.keyboard.up('w')
   await snapshot('live')
   await goLab()
   await click('Stats')
@@ -555,6 +588,11 @@ const stepUI = async () => {
   assert.equal(run.world.seed, 9912)
   assert.equal(run.intervalsMs.length, run.timing.samples)
   assert.ok(run.timing.samples > 30)
+  assert.ok(run.replay.ticks > 0 && run.replay.ticks <= 3600)
+  assert.ok(run.distanceM > from + 3)
+  assert.ok(run.timing.slowestDraw.drawMs > 0 && run.timing.slowestDraw.tick <= run.tick)
+  assert.ok(run.replay.runs.some((row) => row[1] > 0 && row[2] > 0))
+  await json('manual-report', run)
   await click('Clear trace')
   assert.equal((await api('metrics')).samples, 0)
   await click('Debug')
@@ -576,6 +614,10 @@ const stepUI = async () => {
     'Debug lines must reset on fresh launch',
   )
   await api('pause')
+  const replayed = await api('replayReport', run)
+  assert.deepEqual(JSON.parse(JSON.stringify(replayed.pose)), run.pose)
+  assert.equal(replayed.tick, run.tick)
+  assert.equal(replayed.distance, run.distanceM)
   await api('advance', 172, { drive: 1, steer: 0.42 })
   const raw = await api('capture', true)
   const source = await api('capture')
@@ -611,7 +653,37 @@ try {
   if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
-  else if (production) {
+  else if (mode === 'replay') {
+    // The test context is disposable. Keep device metadata outside the page.
+    assert.ok(
+      ['localhost', '127.0.0.1', '[::1]'].includes(new URL(page.url()).hostname),
+      'Replay on local Metro',
+    )
+    const { world, replay, options, pose, distanceM } = JSON.parse(
+      await readFile(process.env.REPORT, 'utf8'),
+    )
+    assert.ok(replay, 'Copy a manual ride from Stats after moving. A test ride uses the built-in recipe.')
+    await api('pause')
+    await api('options', { ...options, sensitivity: 1, adaptive: false })
+    const end = await takeFilm({
+      page,
+      api,
+      family: world.family,
+      output,
+      json,
+      report: { world, replay },
+    })
+    if (!process.env.QA_STILLS && pose) {
+      const error = Math.hypot(end.pose.x - pose.x, end.pose.y - pose.y, end.pose.z - pose.z)
+      console.log(
+        'Final position difference',
+        error,
+        'm. Distance difference',
+        end.distance - distanceM,
+        'm.',
+      )
+    }
+  } else if (production) {
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
     await snapshot('web')
     await choose('Wind Loom')
@@ -683,6 +755,7 @@ try {
         assert.ok(field.max < 0.12 && field.mean < 0.004 && field.near < 0.035, JSON.stringify(field))
         const capture = await api('capture')
         assert.match(capture, /^data:image\/png;base64,/)
+        if (family === 'salt') await landing(initial.world)
       }
     }
   }

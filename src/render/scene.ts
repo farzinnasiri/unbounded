@@ -6,7 +6,8 @@ import {
   WebGPURenderer,
   UnsignedByteType,
 } from 'three/webgpu'
-import { type Pose, type Simulation } from '../core/sim'
+import { DT, type Pose, type Simulation } from '../core/sim'
+import { smooth } from '../core/math'
 import type { World } from '../core/world'
 import type { DebugFlags, Options } from '../core/config'
 import { Terrain } from './terrain'
@@ -38,6 +39,7 @@ export class Landscape {
   private readonly reflection = new RenderTarget(1, 1, { type: UnsignedByteType, depthBuffer: true })
   private readonly virtual = new PerspectiveCamera()
   private mirrored = false
+  readonly passes = { tiles: 0, terrainEnd: 0, offscreenEnd: 0 }
   constructor(readonly world: World) {
     const atlas = new HeightAtlas(world)
     const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas))
@@ -101,6 +103,22 @@ export class Landscape {
     this.terrain.update(focus.x, focus.z, o.distance)
     this.terrain.cull(cam)
     m.scout.value.set(p.x, p.z, p.y, p.spread * p.airborneBlend)
+    m.cast.value.set(
+      Math.cos(p.yaw),
+      Math.sin(p.yaw),
+      p.roll + 0.43 * p.carveLoad,
+      p.airborneBlend * this.world.wing,
+    )
+    // Use a shallow ripple speed for the brine sheet. Launch intensity
+    // follows the velocity normal to the surface, even on a vertical drop.
+    const impact = sim.impactPosition,
+      elapsed = time - sim.impactTick * DT
+    const weight =
+      elapsed < 0 || elapsed > 0.81 || impact.y > 0.045 || this.world.spec.family !== 'salt'
+        ? 0
+        : smooth(1.7, 9.2, sim.impactSpeed) * (1 - smooth(0.08, 0.81, elapsed))
+    const radius = weight ? 0.19 + Math.sqrt(this.world.spec.gravity * 0.47) * elapsed : 0
+    m.impact.value.set(impact.x, impact.z, radius, weight)
     m.update(focus.x, focus.z, time, o.distance, flags)
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
@@ -147,9 +165,19 @@ export class Landscape {
     }
     await renderer.compileAsync(this.scene, this.camera.lens)
   }
-  draw(renderer: WebGPURenderer, o: Options, frame: number, force = false) {
+  draw(
+    renderer: WebGPURenderer,
+    o: Options,
+    frame: number,
+    force = false,
+    sample?: { trackTimestamp: boolean },
+  ) {
     renderer.info.reset()
-    this.terrain.atlas.flush(renderer)
+    this.passes.tiles = this.terrain.atlas.flush(renderer)
+    this.passes.terrainEnd = performance.now()
+    // Only the render passes belong to this sample. The compute pass
+    // above has separate dispatches whenever the tile set changes.
+    if (sample) sample.trackTimestamp = true
     if (
       this.world.spec.family === 'salt' &&
       (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)
@@ -172,6 +200,7 @@ export class Landscape {
         this.weather.end(renderer, this.camera.lens)
       }
     }
+    this.passes.offscreenEnd = performance.now()
     renderer.render(this.scene, this.camera.lens)
   }
   dispose() {

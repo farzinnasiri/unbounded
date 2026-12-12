@@ -141,10 +141,12 @@ export class HeightAtlas {
     a[j + 3] = slot * STRIDE
   }
   flush(r: WebGPURenderer) {
-    if (!this.pending) return
+    const tiles = this.pending
+    if (!tiles) return 0
     this.jobs.needsUpdate = true
     r.compute(this.kernel, [this.pending * (STRIDE / 64), 1, 1])
     this.pending = 0
+    return tiles
   }
   reset() {
     this.pending = 0

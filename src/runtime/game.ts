@@ -9,6 +9,7 @@ import { WebGPURenderer, UnsignedByteType } from 'three/webgpu'
 import { debugFlags, type Signature, preferences, type Options } from '../core/config'
 import { Clock, DT, Simulation, interpolate, type Input } from '../core/sim'
 import { Controls } from '../core/controls'
+import { RideRecorder } from '../core/recording'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
 import { Landscape } from '../render/scene'
@@ -25,6 +26,7 @@ const browser = Platform.OS === 'web'
 
 export class Game {
   readonly controls = new Controls()
+  readonly recorder = new RideRecorder()
   clock = new Clock()
   trial?: Trial
   rehearsal?: () => Input
@@ -45,6 +47,7 @@ export class Game {
   private handle: number | null = null
   private lost = false
   private timing = false
+  private gpuQueries?: Queries
   private background = false
   private loading = false
   private paused = false
@@ -91,6 +94,11 @@ export class Game {
     this.feedback.prepare()
     await r.init()
     if (this.disposed) return
+    const backend = r.backend as unknown as Queries
+    if (backend.trackTimestamp) {
+      this.gpuQueries = backend
+      backend.trackTimestamp = false
+    }
     await this.load(spec, spot)
   }
   async load(spec: Signature, spot?: Spot) {
@@ -107,6 +115,7 @@ export class Game {
       this.controls.reset(spot?.tune ?? tune)
       this.clock.dropped = 0
       this.metrics.reset()
+      this.recorder.clear()
       this.feedback.beginSample()
       this.prevQuality = ''
       this.prepare(this.sim.p, 0, 0)
@@ -158,11 +167,20 @@ export class Game {
   private draw(force = false) {
     const m = this.metrics.live,
       r = this.renderer
-    const q = r.backend as unknown as Queries
+    this.frame++
+    // Three returns the most recent frame from a readback. Avoid
+    // writing timestamps for fourteen frames we would never inspect.
+    const q = this.frame % 15 === 0 && !this.timing ? this.gpuQueries : undefined
     const encoding = now()
-    this.land.draw(r, this.options, ++this.frame, force)
+    this.land.draw(r, this.options, this.frame, force, q)
     const encoded = now()
     this.metrics.encode = encoded - encoding
+    const passes = this.land.passes
+    this.metrics.tick = this.sim.tick
+    this.metrics.newTiles = passes.tiles
+    this.metrics.terrain = passes.terrainEnd - encoding
+    this.metrics.offscreen = passes.offscreenEnd - passes.terrainEnd
+    this.metrics.main = encoded - passes.offscreenEnd
     if (!browser) {
       this.context.present()
       // This call can block. It does not expose display scan-out.
@@ -171,12 +189,15 @@ export class Game {
     m.calls = r.info.render.drawCalls
     m.triangles = r.info.render.triangles
     m.chunks = this.land.terrain.count
-    if (q.trackTimestamp && this.frame % 15 === 0 && !this.timing) {
+    if (q) {
       this.timing = true
       const metrics = this.metrics
-      q.resolveTimestampsAsync('render')
+      const epoch = metrics.epoch
+      const reading = q.resolveTimestampsAsync('render')
+      q.trackTimestamp = false
+      reading
         .then((value) => {
-          if (value != null && value > 0) metrics.recordGpu(value)
+          if (metrics.epoch === epoch && value != null && value > 0) metrics.recordGpu(value)
         })
         .catch(() => {
           m.gpu = null
@@ -198,6 +219,7 @@ export class Game {
     this.draw(true)
   }
   beginSample() {
+    this.recorder.clear()
     this.metrics.beginSample()
     this.feedback.beginSample()
   }
@@ -237,10 +259,9 @@ export class Game {
       if (this.sim.tick >= this.trial.ticks) return
       this.sim.step(this.trial.input(this.sim.tick), this.options.sensitivity)
     } else {
-      this.sim.step(
-        __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read(),
-        this.options.sensitivity,
-      )
+      const input = __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read()
+      this.recorder.write(this.sim, input, this.options.sensitivity)
+      this.sim.step(input, this.options.sensitivity)
     }
     this.feedback.step(this.sim)
   }
@@ -309,6 +330,7 @@ export class Game {
   }
   returnTo(spot: Spot) {
     this.stop()
+    this.recorder.clear()
     restoreSpot(this.sim, spot)
     this.controls.reset(this.sim.p.tune)
     this.land.camera.reset()
@@ -316,6 +338,7 @@ export class Game {
     this.schedule()
   }
   restart() {
+    this.recorder.clear()
     this.sim.restart()
     this.controls.reset(this.sim.p.tune)
     this.land.camera.reset()

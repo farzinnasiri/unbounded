@@ -123,7 +123,7 @@ fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
 
 const rockCode =
   `
-fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,
+fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,frame:vec4f,impact:vec4f,
    patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
@@ -206,6 +206,18 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let rim=1.-smoothstep(.0,.038+fwidth(wash),abs(wash+chip*.19-.167));
   let crust=local*(.196*islands+.19*rim*smoothstep(-.12,.06,chip))*(1.-coat);
   basin=mix(basin,mix(vec3f(.167,.667,.765),vec3f(.994,1.,1.),shoal),crust);
+  // The travelling impulse stays at the touchdown point, even when
+  // momentum carries the traveler out of the frame. Break the second
+  // capillary front where brine becomes dry salt.
+  if(impact.w>.001 && dot(p.xz-impact.xy,p.xz-impact.xy)<12.) {
+    let radial=length(p.xz-impact.xy)-impact.z+.054*chip+.072*wash;
+    let front=1.-smoothstep(.011,.078,abs(radial));
+    let tail=1.-smoothstep(.005,.041,abs(radial+.25*impact.z));
+    let band=1.-smoothstep(.015,.16,abs(radial+.097));
+    let strength=impact.w*shoal*wet;
+    basin*=1.-strength*.27*band;
+    basin=mix(basin,vec3f(.97,.995,1.),strength*(.77*front+.23*tail)*(.81+.19*seam));
+  }
   // Laminated blue shale and a dry ochre cap. Lighting is deliberately
   // quantised into printed planes, with thin chips breaking the joins.
   let shale=mix(vec3f(.012,.139,.341),vec3f(.009,.484,.672),smoothstep(-.33,.18,direct+pigment*.46));
@@ -228,25 +240,50 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   var c=mix(basin,loomRock,loom);
   let overcast=smoothstep(.56,.62,clouds.r+.16*(clouds.g-.5));
   c*=mix(1.,.81,overcast*(.35+.65*loom));
+  // Back-project the sun ray onto a simplified figure. Contact shadows
+  // follow the two sole probes. A bank tilts the wing in the light and
+  // a spread mantle casts a much broader shadow than a folded one.
   let rel=p.xz-scout.xy;
-  let gap=max(0.,scout.z-p.y);
-  let blur=1.+gap*.13;
+  let gap=scout.z-p.y;
   let dirSun=sun.xz/max(.56,sun.y);
   let base=rel+gap*dirSun;
-  let len=dot(dirSun,dirSun);
-  let along=clamp(dot(-base,dirSun)/max(.01,len),.0,1.42);
-  let footShadow=length(base+along*dirSun)/blur;
-  let shoulder=.09+.121*smoothstep(.12,1.,along)+scout.w*.54;
-  var occlude=0.;
-  if (dot(rel,rel)<4. && gap<2.) {
-    let a1=p.xz-leftSole.xy;
-    let a2=p.xz-rightSole.xy;
-    let heel=exp(-dot(a1,a1)*48.-8.*abs(leftSole.z-p.y));
-    let toe=exp(-dot(a2,a2)*48.-8.*abs(rightSole.z-p.y));
-    occlude=.35*exp(-dot(rel,rel)*5.5-2.8*gap)+.93*max(heel,toe);
+  if(gap> -1.93 && gap<34. && dot(base,base)<28.) {
+    let right=frame.xy;
+    let ahead=vec2f(right.y,-right.x);
+    let bend=frame.z;
+    let soar=frame.w;
+    let blur=.056+max(0.,gap)*.044;
+    let hips=right*(.086*bend)-dirSun*(.89-.11*abs(bend));
+    let neck=hips+.31*bend*right+(.089+.34*soar)*ahead-(.57-.29*soar)*dirSun;
+    let spine=neck-hips;
+    let part=clamp(dot(base-hips,spine)/max(.001,dot(spine,spine)),0.,1.);
+    let body=length(base-hips-part*spine);
+    let head=length(base-neck+.156*dirSun-.073*ahead);
+    let flesh=max(1.-smoothstep(.078,.173+blur,head),1.-smoothstep(.088,.171+.058*part+blur,body));
+    let heel=hips-(.83*soar+.24)*ahead+.66*(1.-soar)*dirSun;
+    let leg=heel-hips;
+    let shin=clamp(dot(base-hips,leg)/max(.001,dot(leg,leg)),0.,1.);
+    let legs=1.-smoothstep(.041,.136+blur,length(base-hips-shin*leg));
+    let sail=right*.93+dirSun*bend*.45;
+    let wing=clamp(scout.w*1.17,0.,1.);
+    let span=mix(.29,2.1,wing);
+    let u=clamp(dot(base-neck,sail)/max(.16,dot(sail,sail)),-span,span);
+    let tip=abs(u)/span;
+    let trailing=length(base-neck-sail*u+ahead*(.07+.36*wing*tip*tip));
+    let cloth=1.-smoothstep(.035,.13+.38*wing*(1.-tip)+blur,trailing);
+    var occlude=0.;
+    if (dot(rel,rel)<4. && gap<2.) {
+      let a1=p.xz-leftSole.xy;
+      let a2=p.xz-rightSole.xy;
+      let contactL=exp(-dot(a1,a1)*48.-8.*abs(leftSole.z-p.y));
+      let contactR=exp(-dot(a2,a2)*48.-8.*abs(rightSole.z-p.y));
+      occlude=.35*exp(-dot(rel,rel)*5.5-2.8*abs(gap))+.93*max(contactL,contactR);
+    }
+    let attenuation=smoothstep(-.08,.16,sun.y)*smoothstep(-1.93,-1.47,gap)*
+      (1.-smoothstep(15.,34.,gap))/(1.+max(0.,gap)*.152);
+    let penumbra=max(max(flesh,legs),cloth)*attenuation;
+    c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.45*penumbra,0.,.82);
   }
-  let penumbra=(1.-smoothstep(.013,shoulder+.18,footShadow))*smoothstep(-.08,.16,sun.y)/(1.+gap*.28);
-  c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.38*penumbra,0.,.82);
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
   c+=vec3f(.092,.012,-.066)*(1.-smoothstep(.18,.6,sun.y))*day;
   let fogColor=mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom);
@@ -276,6 +313,8 @@ export class Pigments {
   readonly fabric = uniform(new Vector2())
   readonly soles = [uniform(new Vector3()), uniform(new Vector3())]
   readonly scout = uniform(new Vector4())
+  readonly cast = uniform(new Vector4())
+  readonly impact = uniform(new Vector4())
   readonly focus = uniform(new Vector2())
   readonly sun = uniform(new Vector3())
   readonly climate = uniform(new Vector4())
@@ -365,6 +404,8 @@ export class Pigments {
       this.debug,
       varying(float(t)),
       this.scout,
+      this.cast,
+      this.impact,
       broad,
       grain,
       streaks,

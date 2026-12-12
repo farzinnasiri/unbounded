@@ -36,6 +36,11 @@ const channels = 7
 const capacity = 1800
 
 export class Metrics {
+  tick = 0
+  newTiles = 0
+  terrain = 0
+  offscreen = 0
+  main = 0
   prepare = 0
   encode = 0
   present: number | null = null
@@ -59,6 +64,25 @@ export class Metrics {
   private gpuAverage = 0
   private gpuReadings = 0
   private gpuAge = 0
+  epoch = 0
+  private slowest: ReturnType<Metrics['drawCost']> | null = null
+  private drawCost(drawMs: number) {
+    return {
+      tick: this.tick,
+      drawMs,
+      prepareMs: this.prepare,
+      encodeMs: this.encode,
+      presentMs: this.present,
+      tileDispatchMs: this.terrain,
+      newTiles: this.newTiles,
+      offscreenMs: this.offscreen,
+      mainMs: this.main,
+      width: this.live.width,
+      height: this.live.height,
+      calls: this.live.calls,
+      triangles: this.live.triangles,
+    }
+  }
   callback() {
     this.callbackCount++
   }
@@ -71,6 +95,9 @@ export class Metrics {
     this.gpuAge = 0
   }
   beginSample() {
+    this.epoch++
+    this.slowest = null
+    this.live.gpu = null
     this.submissions = this.activeMs = this.over25Ms = this.over50Ms = this.worstMs = 0
     this.cursor = this.count = this.elapsed = this.frames = this.steps = 0
     this.pendingGpu = -1
@@ -93,6 +120,9 @@ export class Metrics {
     l.interval = delta
     l.simulation = sim
     l.render = render
+    // Keep the phases of one real submission together. Independent
+    // per-stage maxima often belong to completely different frames.
+    if (!this.slowest || render > this.slowest.drawMs) this.slowest = this.drawCost(render)
     const j = this.cursor * channels
     this.samples[j] = delta
     this.samples[j + 1] = sim
@@ -154,6 +184,7 @@ export class Metrics {
         over50Ms: this.over50Ms,
         worstMs: this.worstMs,
       },
+      slowestDraw: this.slowest && { ...this.slowest },
       latest: { ...this.live },
       submittedMs: summary(0),
       simulationMs: summary(1),

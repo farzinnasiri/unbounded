@@ -232,8 +232,8 @@ fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
 }
 `
 const nearCount = 228
-// Contact at most 26 stamps × 9 grains, plus 228 dust and the close layer.
-const motes = 26 * 9 + 228 + nearCount
+// Each stamp emits up to eight spray grains and two tuning glints.
+const motes = 26 * 10 + 228 + nearCount
 class Flecks {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly centers = new Float32Array(motes * 4)
@@ -308,7 +308,34 @@ class Flecks {
     for (let i = 0; i < Math.min(trace.count, 26); i++) {
       const s = trace.ago(i),
         age = time - s.tick * DT
-      if (age < 0 || s.foot <= 0) continue
+      // A hard, almost vertical touchdown still displaces salt or dust.
+      const emission = Math.max(s.foot, s.shock)
+      if (age < 0) continue
+      // An adjustment frees a little dust from the boots or the loaded
+      // hem. Wind carries it away from where the gesture happened.
+      if (s.retune > 0.06 && age < 0.29) {
+        const h = hash(seed + Math.imul(s.tick, 0x927c1))
+        const fade = s.retune * (1 - smooth(0.02, 0.29, age))
+        for (let side = -1; side <= 1; side += 2) {
+          const rand = ((h >>> (side > 0 ? 16 : 0)) & 65535) / 65535
+          const reach = 0.155 + 0.18 * s.tune + 1.43 * s.fabric
+          const drift = (reducedMotion ? 0.25 : 1) * age
+          const radius = side * (reach + rand * 0.102 + drift * (0.62 + rand * 1.39))
+          const height =
+            0.083 +
+            s.fabric * (1.12 - side * s.bank * 0.78) +
+            drift * (rand * 1.46 + 0.51 - 0.27 * drift * this.world.spec.gravity)
+          this.put(
+            s.x + radius * s.sx + drift * s.wx * 0.35,
+            s.y + height + drift * s.wy * 0.23,
+            s.z + radius * s.sz + drift * s.wz * 0.35,
+            (0.018 + 0.026 * rand) * (1 - age),
+            1,
+            fade * (0.52 + 0.46 * rand),
+          )
+        }
+      }
+      if (emission <= 0.008) continue
       const pressure = clamp((0.31 * s.speed) / 25 + 0.13 * s.load + 0.55 * Math.abs(s.edge) + s.shock)
       const count = 1 + Math.floor(pressure * 5.2 + s.wet * 1.8)
       for (let k = 0; k < count; k++) {
@@ -327,7 +354,7 @@ class Flecks {
           s.z + s.dz * d - s.dx * drift + age * s.wz * 0.14,
           (0.007 + 0.024 * b) * (0.52 + pressure),
           loom * 0.67,
-          s.foot * (1 - smooth(0.09, 0.62, age)) * (1 - 0.5 * loom),
+          emission * (1 - smooth(0.09, 0.62, age)) * (1 - 0.5 * loom),
         )
       }
     }

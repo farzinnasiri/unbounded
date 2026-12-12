@@ -158,6 +158,41 @@ describe('telemetry', () => {
     expect(m.report().presentCallMs).toMatchObject({ samples: 1, p50: 3.25 })
     expect(m.report().displayPresentMs).toBeNull()
   })
+  it('retains the stages of the same slow draw after the interval trace wraps', () => {
+    const m = new Metrics()
+    Object.assign(m, {
+      tick: 43,
+      newTiles: 17,
+      terrain: 2.4,
+      offscreen: 4.7,
+      main: 22,
+      encode: 29.1,
+      present: 1.9,
+    })
+    m.append(17, 2, 0.1, 33, true)
+    Object.assign(m, {
+      tick: 49,
+      newTiles: 0,
+      terrain: 0,
+      offscreen: 12,
+      main: 3,
+      encode: 15,
+      present: 0.2,
+    })
+    for (let i = 0; i < 1900; i++) m.append(20, 2, 0.1, 16, true)
+    expect(m.report().slowestDraw).toMatchObject({
+      tick: 43,
+      drawMs: 33,
+      newTiles: 17,
+      tileDispatchMs: 2.4,
+      offscreenMs: 4.7,
+      mainMs: 22,
+      presentMs: 1.9,
+    })
+    expect(m.report().renderCpuMs.worst).toBe(16)
+    m.beginSample()
+    expect(m.report().slowestDraw).toBeNull()
+  })
   it('distinguishes callbacks, submissions, ticks and a GPU backlog', () => {
     const m = new Metrics()
     for (let i = 0; i < 180; i++) {

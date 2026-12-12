@@ -4,6 +4,7 @@ import { clamp, mix, smooth, type V3 } from '../core/math'
 import { speed, STRIDE_LENGTH, type Pose } from '../core/sim'
 import { type Pigments } from './materials'
 import { Ink } from './ink'
+import { skateLead, skateOffset } from '../core/trace'
 
 const black = 0x091b30,
   navy = 0x103451,
@@ -308,13 +309,14 @@ export class Traveler {
     carve: number,
     swing: number,
     glide: number,
+    reach: number,
   ) {
     const b = this.brush
     const outer = side * turn
     // Pivot two fixed length segments instead of stretching the outside
     // hand. In a turn the loaded shoulder drops and the other arm counters.
-    const raise = 0.19 + 0.84 * carve - 0.28 * outer + 0.84 * glide - 0.15 * swing
-    const forearm = raise - 0.29 * carve - 0.11 + 0.18 * glide - 0.13 * outer
+    const raise = 0.19 + 0.84 * carve - 0.28 * outer + 0.84 * glide - 0.15 * swing - 0.336 * reach
+    const forearm = raise - 0.29 * carve - 0.11 + 0.18 * glide - 0.13 * outer + 0.31 * reach
     const elbowX = x + side * 0.322 * Math.sin(raise)
     const elbowY = y - 0.322 * Math.cos(raise) + 0.036 * swing
     const wx = elbowX + side * 0.289 * Math.sin(forearm)
@@ -408,6 +410,7 @@ export class Traveler {
     const palmX = wx + side * 0.041,
       palmY = wy - 0.042
     if (side === 1) {
+      const ring = b.mark()
       b.halo(palmX, palmY - 0.098, 0.105, 0.032, plum)
       b.halo(palmX, palmY - 0.098, 0.099, 0.022, ochre)
       b.line(
@@ -422,6 +425,8 @@ export class Traveler {
         0.001,
         lemon,
       )
+      // Roll the ring up alongside the wrist at the lowest point of a cut.
+      b.fit(ring, palmX, palmY, 1, 1 - 0.68 * reach)
     }
     b.line(wx, wy + 0.013, palmX, palmY + 0.028, palmX, palmY - 0.046, 0.043, 0.039, 0.023, hand)
     for (let j = 0; j < 3; j++)
@@ -582,7 +587,15 @@ export class Traveler {
     const tuck =
       hop * smooth(0.068, 0.39, p.airTime) * smooth(0.062, 0.36, p.clearance / Math.max(3, -p.vy))
     const dive = glide * smooth(0.14, 0.92, 0.42 * p.trim - 0.81 * p.pitch) * (1 - p.flare)
-    const wing = clamp(p.spread * 1.15) * flight
+    // Show what a change of trim will do before takeoff. The loose
+    // mantle catches more of a gust in dense air. On a slippery surface
+    // a tighter edge spreads the feet and softens the knees.
+    const still = (1 - fast) * (1 - flight)
+    const edgeSet = (p.tune - 0.38) * (1 - soaring) * still
+    const weight = smooth(10.2, 26, this.world.spec.gravity) * still
+    const breeze = smooth(0, 8, Math.hypot(wind.x, wind.y, wind.z))
+    const filling = (1 - flight) * soaring * p.tune * (0.068 + 0.19 * breeze) * (1 - 0.32 * fast)
+    const wing = clamp(p.spread * 1.15) * flight + filling
     const lean = clamp(mix(0.71 * p.roll + 0.115 * p.lateral, p.roll * 0.84, glide), -0.86, 0.86)
     const curve = clamp(fast * (0.78 + 0.19 * Math.abs(lean)) + 0.19 * p.landing) * (1 - glide)
     const gait = p.gait,
@@ -591,13 +604,17 @@ export class Traveler {
     const side = 2 * smooth(-0.49, 0.055, lean - cross * 0.012) - 1
     // Keep the right foot in front through edge changes. Lift the heels
     // in the slipstream and move weight onto the loaded foot on the ground.
+    const carve = p.carveLoad * (1 - flight)
+    const sit = Math.abs(carve)
     const bias = 0.073 * curve
     const layback = glide * clamp(0.14 + 0.48 * lean + 0.006 * cross, -0.42, 0.63)
     const rest = (1 - smooth(0.09, 1.63, vel)) * (1 - flight) * (1 - steep)
     const upright = (1 - glide) * (1 - curve)
     const hipX =
       bias +
-      0.131 * lean -
+      0.131 * lean +
+      0.06 * carve +
+      0.16 * Math.min(0, carve) -
       0.36 * layback -
       0.041 * Math.cos(gait) * walk -
       0.081 * glide * lean -
@@ -608,7 +625,10 @@ export class Traveler {
       0.189 * curve +
       breath -
       0.066 * Math.abs(lean) -
-      0.129 * p.landing -
+      0.119 * sit -
+      0.091 * edgeSet -
+      0.132 * weight -
+      0.212 * p.landing * (1 - 0.76 * sit) -
       0.031 * clamp(p.load - 1) -
       0.064 * glide
     const b = this.brush
@@ -633,9 +653,17 @@ export class Traveler {
       const swing = clamp(2 * (stride - 0.25))
       const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
       const step = STRIDE_LENGTH * plant * walk
-      const sx = sign * (0.127 + (0.168 - 0.047 * narrow) * curve) + 0.012 * rest - bias * 0.28
+      const sx =
+        sign *
+          (0.127 +
+            (0.168 - 0.047 * narrow) * curve +
+            skateOffset(sign, carve) +
+            0.092 * edgeSet +
+            0.055 * weight) +
+        0.012 * rest -
+        bias * 0.28
       const sz =
-        (step - sign * (0.024 + 0.085 * rest + 0.364 * curve) + 0.042 * curve) * (1 - 0.886 * narrow)
+        (step - sign * (skateLead(curve, carve) + 0.085 * rest) + 0.042 * curve) * (1 - 0.886 * narrow)
       let tx = cy * sx - sy * sz,
         tz = sy * sx + cy * sz
       let ground = 0
@@ -680,14 +708,16 @@ export class Traveler {
       b.feet.value.setComponent(k * 2, footX)
       b.feet.value.setComponent(k * 2 + 1, (1 - glide) * delta.dot(forward))
     }
-    const angle = lean + 0.078 * curve + 0.097 * rest
+    const angle = clamp(lean + 0.359 * carve + 0.078 * curve * (1 - sit) + 0.097 * rest, -1.03, 1.03)
     const x = hipX + 0.591 * Math.sin(angle)
     const y = hipY + 0.591 * Math.cos(angle)
+    b.atFeet = true
     for (let k = 0; k < 2; k++) {
       const sign = k === 0 ? -1 : 1,
         boot = this.boots[k]
       this.leg(hipX + 0.094 * sign, hipY, boot.x, boot.y, sign, curve, glide, boot.z > 0, fast)
     }
+    b.atFeet = false
     const shirt = b.mark()
     b.line(hipX, hipY - 0.069, hipX, hipY + 0.24, x, y, 0.245, 0.164, 0.213, black)
     b.leaf(
@@ -732,9 +762,10 @@ export class Traveler {
         y - 0.035 - 0.181 * s * Math.sin(angle),
         s,
         lean,
-        curve + 0.45 * tuck,
+        curve + 0.45 * tuck + 0.41 * p.landing,
         -Math.sin(gait - 0.35) * s * walk + 0.16 * s * rest,
-        glide,
+        glide + 0.52 * filling + 0.22 * edgeSet,
+        Math.max(0, s * carve),
       )
     const pull = 1.092 * p.cloth - 0.115 * rush - 0.14 * upright
     const clock = p.flutter
@@ -747,6 +778,9 @@ export class Traveler {
       const t = j / rows,
         t2 = t * t
       const arc = Math.sin(t * Math.PI)
+      // Until the wing is loaded, keep the neckline attached to the
+      // shoulders. A gust first widens the loose lower half of the cape.
+      const clothLift = wing - filling * (0.94 - 0.98 * smooth(0, 0.66, t))
       const sweep = t * (0.084 + 0.092 * rush) * Math.sin(4.8 * t - clock * 0.75)
       const width =
         0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc - upright * (0.043 + 0.072 * t + 0.051 * arc)
@@ -759,7 +793,15 @@ export class Traveler {
           e2 = e * e
         const flank = 0.033 * Math.sin(11 * u + 1) + 0.022 * Math.sin(u * 19) + 0.047 * e
         const ripple = Math.sin(6 * u - t * 6 + clock * 0.81) * 0.046 * t
-        const drape = (1.017 - 0.27 * rush - 0.151 * curve - 0.066 * upright - 0.16 * steep) * t
+        const drape =
+          (1.017 -
+            0.27 * rush -
+            0.151 * curve -
+            0.066 * upright -
+            0.16 * steep -
+            0.215 * sit -
+            0.171 * p.landing) *
+          t
         const coastX = width * u + pull * (0.21 * t + 0.79 * t2) + sweep
         const coastY =
           -drape -
@@ -783,8 +825,8 @@ export class Traveler {
           0.09 * arc +
           billow * 0.54 -
           flank * t
-        const px = x + mix(coastX, wingX, wing),
-          py = y + 0.015 + mix(coastY, wingY, wing)
+        const px = x + mix(coastX, wingX, clothLift),
+          py = y + 0.015 + mix(coastY, wingY, clothLift) + filling * 0.38 * e2 * t
         if (j === 0 && (i === 0 || i === cols - 1)) {
           this.tips[i === 0 ? 0 : 1]
             .set(px, py, 0)
@@ -808,6 +850,7 @@ export class Traveler {
         1.11 +
         0.32 * rush +
         0.162 * curve +
+        0.15 * sit +
         0.16 * wing +
         0.16 * tuck +
         0.163 * Math.cos(clock * 0.8 + i) +

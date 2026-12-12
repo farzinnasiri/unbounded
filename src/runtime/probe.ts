@@ -1,5 +1,6 @@
 import { fromByteArray } from 'base64-js'
 import { soundtrack } from './soundtrack'
+import { readReplay, type RecordedReport } from './replay'
 import { encode } from 'fast-png'
 import { RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
 import { DT, speed, type Input } from '../core/sim'
@@ -22,6 +23,14 @@ export function attachProbe(game: Game) {
     flags: { ...game.flags },
     feedback: game.feedback.report(),
     agl: game.sim.p.y - game.land.world.height(game.sim.p.x, game.sim.p.z),
+    impact:
+      game.sim.impactSpeed > 0
+        ? {
+            tick: game.sim.impactTick,
+            speed: game.sim.impactSpeed,
+            position: { ...game.sim.impactPosition },
+          }
+        : null,
     recoveries: game.sim.recoveries,
     wind: { ...game.sim.wind },
     normal: { ...game.sim.n },
@@ -32,6 +41,7 @@ export function attachProbe(game: Game) {
   const advance = (ticks: number, inputs?: Partial<Input>) => {
     if (!Number.isInteger(ticks) || ticks < 0 || ticks > 216000) throw Error('Invalid tick count')
     game.play(false)
+    game.recorder.clear()
     const s = game.sim
     const input = { drive: 0, steer: 0, tune: game.controls.input.tune, brake: false, ...inputs }
     game.controls.input.tune = input.tune
@@ -47,7 +57,7 @@ export function attachProbe(game: Game) {
   const api = {
     state,
     advance,
-    soundtrack: (route: Segment[]) => soundtrack(game, route),
+    soundtrack: (route: Segment[], report?: RecordedReport) => soundtrack(game, route, report),
     options: (patch: Partial<Game['options']>) => {
       Object.assign(
         game.options,
@@ -93,6 +103,7 @@ export function attachProbe(game: Game) {
     },
     place: (at: V3 & { yaw: number }, velocity = v3()) => {
       game.play(false)
+      game.recorder.clear()
       game.sim.place(at, velocity)
       game.land.camera.reset()
       game.refresh()
@@ -107,6 +118,22 @@ export function attachProbe(game: Game) {
       game.play(false)
       game.restart()
       for (const part of steps) advance(part.ticks, part.input)
+      return state()
+    },
+    replayReport: async (report: RecordedReport, count?: number) => {
+      if (game.trial) throw Error('Finish the test before replaying')
+      const run = readReplay(report, game.sim.p, count)
+      game.play(false)
+      if (JSON.stringify(run.world) !== JSON.stringify(game.land.world.spec)) await game.load(run.world)
+      game.recorder.clear()
+      const s = game.sim
+      game.land.camera.reset()
+      run.play(s, () => {
+        if (s.tick % 2 === 0)
+          game.land.camera.update(s.world, s.p, game.options, DT * 2, game.land.camera.lens.aspect)
+      })
+      game.controls.reset(s.p.tune)
+      game.refresh()
       return state()
     },
     camera: (v: Viewpoint | null) => {

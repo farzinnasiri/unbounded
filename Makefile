@@ -3,7 +3,7 @@ SHELL := /bin/bash
 PORT ?= 8081
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-trial qa-stress profile film record atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -58,6 +58,10 @@ record: ## Record real-time multitouch gameplay from Chrome
 
 film: ## Export 30 fps fixed-tick clips, stills and input logs with ffmpeg
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa film
+
+replay: ## Render a copied manual run with REPORT=path/to/report.json
+	@test -n "$$REPORT" || (echo 'Use make replay REPORT=/path/to/report.json' && exit 2)
+	QA_URL="http://localhost:$(PORT)" pnpm run qa replay
 
 atlas: ## Capture a reproducible survey of seeds for art and movement review
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa atlas

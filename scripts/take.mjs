@@ -83,36 +83,49 @@ function encoder(file, soundtrack) {
   )
   return process
 }
-export async function takeFilm({ page, api, family, output, json }) {
-  const take = process.env.QA_TAKE ?? 'ride'
-  assert.ok(['walk', 'ride'].includes(take))
+export async function takeFilm({ page, api, family, output, json, report }) {
+  const take = report ? 'replay' : (process.env.QA_TAKE ?? 'ride')
+  assert.ok(report || ['walk', 'ride'].includes(take))
   const stills = process.env.QA_STILLS?.split(',').map(Number)
   const shots = new Set(
-    stills ?? (take === 'ride' ? [0, 94, 152, 211, 256, 378, 498] : [0, 50, 62, 81, 104, 121, 186]),
+    stills ??
+      (report
+        ? [0, Math.ceil(report.replay.ticks / 4)]
+        : take === 'ride'
+          ? [0, 94, 152, 211, 256, 378, 498]
+          : [0, 50, 62, 81, 104, 121, 186]),
   )
-  const count = stills ? Math.max(...shots) + 1 : fps * (take === 'ride' ? 18 : 7)
+  const total = report ? 1 + Math.ceil(report.replay.ticks / 4) : fps * (take === 'ride' ? 18 : 7)
+  for (const shot of shots)
+    assert.ok(Number.isInteger(shot) && shot >= 0 && shot < total, 'Frame out of bounds')
+  const count = stills ? Math.max(...shots) + 1 : total
   const file = family + '-' + take
   const route = [],
     samples = []
-  await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
-  await api('reset')
-  const initial = await api('state')
-  for (let i = 1; i < count; i++) {
-    const input = gesture(family, take, i)
-    const last = route[route.length - 1]
-    if (last && ['drive', 'tune', 'steer', 'brake'].every((k) => last.input[k] === input[k]))
-      last.ticks += 4
-    else route.push({ ticks: 4, input })
+  if (report) {
+    await api('replayReport', report, 0)
+    // The phone stores already-normalized controls. Boundaries can fall
+    // inside one video frame, including a one-tick brake or change of edge.
+    for (const [ticks, steer, drive, tune, brake] of report.replay.runs)
+      route.push({ ticks, input: { steer, drive, tune, brake: !!brake } })
+  } else {
+    await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
+    await api('reset')
+    for (let i = 1; i <= count; i++) {
+      const input = gesture(family, take, i)
+      const last = route[route.length - 1]
+      if (last && ['drive', 'tune', 'steer', 'brake'].every((k) => last.input[k] === input[k]))
+        last.ticks += 4
+      else route.push({ ticks: 4, input })
+    }
   }
+  const initial = await api('state')
   const soundtrack = path.join(output, file + '.s16le')
   if (!stills) {
-    const { pcm, ...audio } = await api('soundtrack', [
-      ...route,
-      { ticks: 4, input: gesture(family, take, count) },
-    ])
+    const { pcm, ...audio } = await api('soundtrack', route, report)
     await json(file + '-mix', audio)
     assert.equal(audio.rate, 48000)
-    assert.ok(audio.peak > 0.01 && audio.peak < 0.96, 'Silent or clipped output')
+    assert.ok(audio.peak < 0.96 && (report || audio.peak > 0.01), 'Silent or clipped output')
     await writeFile(soundtrack, Buffer.from(pcm, 'base64'))
   }
   const video = stills ? null : encoder(path.join(output, file + '.mp4'), soundtrack)
@@ -125,25 +138,32 @@ export async function takeFilm({ page, api, family, output, json }) {
     failure = e
   })
   try {
-    let ticks = 0,
-      step
+    let at = 0,
+      cursor = 0,
+      offset = 0
     for (let i = 0; i < count; i++) {
       if (failure) throw failure
-      const input = gesture(family, take, i)
-      if (i) {
-        // Batch identical inputs between requested stills.
-        if (step && ['drive', 'tune', 'steer', 'brake'].some((k) => step[k] !== input[k])) {
-          await api('advance', ticks, step)
-          ticks = 0
-        }
-        step = input
-        ticks += 4
-      }
       const shot = shots.has(i)
       if (!video && !shot) continue
+      const target = Math.min(i * 4, report?.replay.ticks ?? Infinity)
+      const batch = []
+      while (at < target) {
+        const { ticks, input } = route[cursor]
+        const n = Math.min(target - at, ticks - offset)
+        batch.push({ ticks: n, input })
+        at += n
+        offset += n
+        if (offset === ticks) {
+          cursor++
+          offset = 0
+        }
+      }
       const frame = await page.evaluate(
-        ([n, input, shot, video]) => {
-          const state = globalThis.__unbounded.advance(n, input)
+        ([batch, shot, video]) => {
+          const game = globalThis.__unbounded
+          let state
+          for (const entry of batch) state = game.advance(entry.ticks, entry.input)
+          if (!state) state = game.advance(0)
           const surface = document.querySelector('canvas')
           return {
             png: shot ? surface.toDataURL('image/png').split(',')[1] : null,
@@ -151,12 +171,10 @@ export async function takeFilm({ page, api, family, output, json }) {
             state,
           }
         },
-        [ticks, step ?? {}, shot, !!video],
+        [batch, shot, !!video],
       )
-      ticks = 0
-      step = undefined
-      assert.equal(frame.state.tick, i * 4)
-      assert.equal(frame.state.recoveries, 0)
+      assert.equal(frame.state.tick, initial.tick + target)
+      if (!report) assert.equal(frame.state.recoveries, 0)
       if (i % 15 === 0 || shot || i === count - 1) samples.push(frame.state)
       if (shot)
         await writeFile(
@@ -184,4 +202,5 @@ export async function takeFilm({ page, api, family, output, json }) {
     'm peak clearance',
   )
   await json(file + '-inputs', { fps, initial, route, samples })
+  return last
 }

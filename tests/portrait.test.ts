@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { defaults, preferences } from '../src/core/config'
+import { debugFlags, defaults, preferences } from '../src/core/config'
 import { rideInput } from '../src/core/ride'
-import { Simulation } from '../src/core/sim'
+import { Simulation, DT, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
 import { Landscape } from '../src/render/scene'
 
@@ -67,5 +67,135 @@ describe('portrait view on steep approaches', () => {
       expect(available).toBeGreaterThan(0)
       expect(bootSpan).toBeGreaterThan(0)
     })
+  }
+})
+
+it('emits salt on a vertical landing and leaves the ripple at the point of impact', () => {
+  const w = new World({ ...defaults.salt, wind: 0, density: 0, convection: 0 })
+  const start = w.launch()
+  const sim = new Simulation(w, start)
+  const scene = new Landscape(w)
+  const draw = () => scene.prepare(sim.p, sim, sim.tick * DT, preferences, debugFlags, 402 / 874, 1 / 60)
+  draw()
+  const amount = () => scene.passage.flecks.mesh.geometry.instanceCount
+  const rest = amount()
+  expect(start.y).toBe(0)
+  expect(scene.pigments.impact.value.w).toBe(0)
+  sim.place({ ...start, y: 5 })
+  const input = neutral()
+  while (!sim.p.grounded && sim.tick < 240) sim.step(input)
+  expect(sim.impactSpeed).toBeGreaterThan(9)
+  for (let i = 0; i < 10; i++) sim.step(input)
+  draw()
+  expect(sim.trace.ago(0).foot).toBe(0)
+  expect(amount()).toBeGreaterThan(rest)
+  const pulse = scene.pigments.impact.value
+  expect(pulse.w).toBeGreaterThan(0.8)
+  const radius = pulse.z
+  const push = { ...input, drive: 1 }
+  for (let i = 0; i < 35; i++) sim.step(push)
+  draw()
+  expect(pulse.x).toBeCloseTo(start.x)
+  expect(pulse.y).toBeCloseTo(start.z)
+  expect(pulse.z).toBeGreaterThan(radius)
+  expect(Math.hypot(pulse.x - sim.p.x, pulse.y - sim.p.z)).toBeGreaterThan(0.1)
+  for (let i = 0; i < 70; i++) sim.step(push)
+  draw()
+  expect(pulse.w).toBe(0)
+  sim.restart()
+  expect(sim.impactSpeed).toBe(0)
+  scene.dispose()
+})
+
+it('settles into a loaded turn on either edge without dipping the hem into the salt', () => {
+  const w = new World({ ...defaults.salt, relief: 0, wind: 0, density: 0, basin: -0.8, hardness: 0 })
+  const start = { x: 0, y: 0, z: 0, yaw: 0 }
+  const sim = new Simulation(w, start, 1)
+  sim.place(start, { x: 0, y: 0, z: -25 })
+  const scene = new Landscape(w)
+  const { traveler, camera } = scene
+  const g = traveler.mesh.geometry
+  const points = g.getAttribute('position'),
+    cut = g.getAttribute('cut'),
+    ix = g.getIndex()!
+  const heights: number[] = []
+  let hem = Infinity,
+    last = 0,
+    step = 0
+  for (let frame = 0; frame < 300; frame++) {
+    const steer = frame < 30 ? 0 : frame < 120 ? 1 : frame < 210 ? -1 : 0
+    const input = { ...neutral(1), drive: 0.96, steer }
+    sim.step(input)
+    sim.step(input)
+    const p = sim.p
+    camera.update(w, p, preferences, 1 / 60, 402 / 874)
+    traveler.update(p, sim.wind, sim.n, sim.tick / 120, camera.lens)
+    let top = -Infinity
+    for (let i = 0; i < g.drawRange.count; i++) {
+      const index = ix.getX(i)
+      const y = points.getY(index)
+      top = Math.max(top, y)
+      if (cut.getY(index) >= 0) hem = Math.min(hem, y)
+    }
+    heights.push(top)
+    if (frame > 0) step = Math.max(step, Math.abs(top - last))
+    last = top
+    if (frame === 119 || frame === 209) {
+      expect(p.carveLoad * steer).toBeGreaterThan(0.9)
+      const soles = scene.pigments.soles
+      const trailing = soles[steer === 1 ? 0 : 1].value
+      expect(Math.hypot(trailing.x - p.x, trailing.y - p.z)).toBeGreaterThan(0.46)
+    }
+  }
+  expect(heights[119]).toBeLessThan(heights[29] - 0.21)
+  expect(heights[209]).toBeLessThan(heights[29] - 0.21)
+  expect(heights[299]).toBeGreaterThan(heights[119] + 0.21)
+  expect(step).toBeLessThan(0.075)
+  expect(hem).toBeGreaterThan(0.01)
+  expect(Math.abs(sim.p.carveLoad)).toBeLessThan(0.01)
+  scene.dispose()
+})
+
+it('previews grip and opening at rest and sheds tuning dust even at zero ground speed', () => {
+  for (const family of ['salt', 'wind'] as const) {
+    const world = new World({
+      ...defaults[family],
+      relief: 0,
+      wind: 0,
+      density: family === 'salt' ? 0 : 2.7,
+      convection: 0,
+    })
+    const start = { x: 0, y: 0, z: 0, yaw: 0 }
+    const s = new Simulation(world, start, 0)
+    const scene = new Landscape(world)
+    const draw = () => {
+      scene.prepare(s.p, s, s.tick * DT, preferences, debugFlags, 402 / 874, 1 / 60)
+      const [a, b] = scene.pigments.soles
+      if (family === 'salt') return a.value.distanceTo(b.value)
+      const g = scene.traveler.mesh.geometry,
+        cut = g.getAttribute('cut'),
+        pos = g.getAttribute('position'),
+        ix = g.getIndex()!
+      let min = Infinity,
+        max = -Infinity
+      for (let j = 0; j < g.drawRange.count; j++) {
+        const i = ix.getX(j)
+        if (Math.abs(cut.getY(i) - 0.75) > 0.02) continue
+        min = Math.min(min, pos.getX(i))
+        max = Math.max(max, pos.getX(i))
+      }
+      return max - min
+    }
+    const before = draw()
+    for (let i = 0; i < 8; i++) s.step(neutral(0))
+    for (let i = 0; i < 8; i++) s.step(neutral(1))
+    draw()
+    const emitted = scene.passage.flecks.mesh.geometry.instanceCount
+    for (let i = 0; i < 120; i++) s.step(neutral(1))
+    const after = draw()
+    expect(s.distance).toBe(0)
+    expect(after - before).toBeGreaterThan(0.13)
+    expect(emitted).toBeGreaterThan(scene.passage.flecks.mesh.geometry.instanceCount)
+    scene.dispose()
   }
 })

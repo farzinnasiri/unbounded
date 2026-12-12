@@ -69,6 +69,9 @@ export class Ink {
   private v = 0
   private count = 0
   private first = 0
+  // The cut attribute uses nonnegative coordinates on the mantle,
+  // -1 on body strokes and -2 on strokes anchored to the boot probes.
+  atFeet = false
   readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>
   readonly feet = uniform(new Vector4())
   readonly eye = uniform(new Vector3())
@@ -86,7 +89,8 @@ export class Ink {
     // while the reflected boots meet their soles on the brine plane.
     m.positionNode = shader<'vec3'>(
       `
-fn footing(p:vec3f,eye:vec3f,feet:vec4f) -> vec3f {
+fn footing(p:vec3f,eye:vec3f,feet:vec4f,cut:vec2f) -> vec3f {
+ if(cut.y > -1.5) {return p;}
  let span=feet.z-feet.x;
  let a=clamp((p.x-feet.x)*span/max(.001,span*span),0.,1.);
  let shift=mix(feet.y,feet.w,a)*(1.-smoothstep(.31,.77,p.y));
@@ -95,6 +99,7 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f) -> vec3f {
       positionGeometry,
       this.eye,
       this.feet,
+      attribute('cut', 'vec2'),
     )
     m.colorNode = shader<'vec3'>(
       inkCode,
@@ -137,7 +142,7 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f) -> vec3f {
     this.dyes[j * 3 + 1] = ((color >> 8) & 255) / 255
     this.dyes[j * 3 + 2] = (color & 255) / 255
     this.cut[j * 2] = u
-    this.cut[j * 2 + 1] = t
+    this.cut[j * 2 + 1] = this.atFeet ? -2 : t
   }
   join(width = 2) {
     if (this.v - this.first <= width) return

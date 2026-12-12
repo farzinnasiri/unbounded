@@ -208,11 +208,13 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
   const [notice, setNotice] = useState('')
   const report = useMemo(() => game.metrics.report(), [game, stamp])
   const audio = game.feedback.report()
+  const worst = report.slowestDraw
   async function copyRun() {
     try {
       const payload = {
         version: 1,
         trial: game.trial?.report(),
+        replay: game.trial ? undefined : game.recorder.export(),
         platform: Platform.OS,
         model: Platform.OS === 'web' ? null : Device.modelName,
         osVersion: Platform.OS === 'web' ? null : Device.osVersion,
@@ -308,7 +310,10 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
         )}
       </View>
       <Text style={shared.note} accessibilityLiveRegion="polite">
-        {notice || 'Includes device model, world, settings and up to 1,800 frame intervals.'}
+        {notice ||
+          (game.trial
+            ? 'Includes device model, settings, test recipe and frame intervals.'
+            : 'Includes device model, world, frame intervals and up to 30 s of movement inputs.')}
       </Text>
       <Section>{`Timings · ${report.samples} samples`}</Section>
       <View style={styles.line}>
@@ -343,6 +348,31 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
         value={audio.peak ? (20 * Math.log10(audio.peak)).toFixed(1) + ' dBFS' : '—'}
       />
       <Reading label="Haptic API" value={audio.haptics} />
+      {audio.coreHaptics?.supported === 1 && (
+        <Reading
+          label="Pulses since launch"
+          value={audio.coreHaptics.started + ' started · ' + audio.coreHaptics.failed + ' failed'}
+        />
+      )}
+      {worst && (
+        <>
+          <Section>Slowest CPU draw</Section>
+          <Reading
+            label={'Tick ' + worst.tick + ' · ' + worst.newTiles + ' new tiles'}
+            value={ms(worst.drawMs) + ' ms'}
+          />
+          <Reading label="Scene preparation" value={ms(worst.prepareMs) + ' ms'} />
+          <Reading label="Terrain dispatch" value={ms(worst.tileDispatchMs) + ' ms'} />
+          <Reading
+            label={game.land.world.spec.family === 'salt' ? 'Mirror' : 'Air & clouds'}
+            value={ms(worst.offscreenMs) + ' ms'}
+          />
+          <Reading label="Main scene" value={ms(worst.mainMs) + ' ms'} />
+          {worst.presentMs !== null && (
+            <Reading label="Present call" value={ms(worst.presentMs) + ' ms'} />
+          )}
+        </>
+      )}
       {!game.trial && (
         <>
           <Section>Since last clear</Section>
