@@ -23,12 +23,33 @@ const right = new Vector3()
 const forward = new Vector3()
 const delta = new Vector3()
 
+// Sample the cut of the mantle once across its width. The scallops and
+// bias of the hem are fixed. The two waves travelling across these samples
+// are shared by all 29 rows.
+const cols = 43,
+  rows = 28
+const mantle = Array.from({ length: cols }, (_, i) => {
+  const u = (i / (cols - 1)) * 2 - 1,
+    e = Math.abs(u)
+  return {
+    u,
+    e,
+    e2: e * e,
+    flank: 0.033 * Math.sin(11 * u + 1) + 0.022 * Math.sin(u * 19) + 0.047 * e,
+    bias: 0.167 * u + 0.132 * (1 - smooth(0, 0.59, Math.abs(u - 0.13))),
+    arch: 0.063 * Math.sin(3.14 * e),
+    neck: 0.23 * (1 - smooth(0.015, 0.46, e)),
+  }
+})
+
 // The traveler is drawn in a plane normal to the chase lens. Project the
 // foot contacts from the actual slope into this plane, then articulate the
 // drawing from that stance. All layers share a single draw. The camera, contact probes and the
 // foreground pass keep the boots visible when the bank curves up.
 export class Traveler {
   private readonly brush: Ink
+  private readonly twist = new Float64Array(cols)
+  private readonly curl = new Float64Array(cols)
   readonly mesh: Ink['mesh']
   private readonly boots = [new Vector3(), new Vector3()]
   readonly tips = [new Vector3(), new Vector3()]
@@ -48,8 +69,8 @@ export class Traveler {
     side: number,
     bend: number,
     glide: number,
-    planted: boolean,
-    spray: number,
+    contact: number,
+    heelExposure: number,
   ) {
     const b = this.brush
     // A flat-out glide has one loaded knee and one long, trailing
@@ -64,9 +85,9 @@ export class Traveler {
     const ankleY = footY + 0.125
     const toe = footX + side * (0.094 - 0.072 * glide + 0.024 * bend)
     const start = b.mark()
-    if (planted) {
+    if (contact) {
       b.oval(footX, footY + 0.003, 0.092, 0.014, this.world.spec.family === 'salt' ? 0x115076 : 0x776a58)
-      if (spray > 0.18)
+      if (contact === 2)
         b.leaf(
           footX - 0.17,
           footY + 0.003,
@@ -243,8 +264,8 @@ export class Traveler {
       4,
     )
     // The heels point toward the lens as the body lies out in the air.
-    if (glide > 0.07) {
-      const t = smooth(0.07, 0.82, glide)
+    if (heelExposure) {
+      const t = heelExposure
       const heel = footY + 0.044 - t * 0.041
       const nose = footX - 0.048 * side - 0.015
       b.line(
@@ -632,7 +653,6 @@ export class Traveler {
       0.031 * clamp(p.load - 1) -
       0.064 * glide
     const b = this.brush
-    b.begin()
     this.mesh.quaternion.copy(cam.quaternion)
     this.mesh.position.set(p.x, p.y + 0.012, p.z)
     up.setFromMatrixColumn(cam.matrixWorld, 1)
@@ -711,11 +731,29 @@ export class Traveler {
     const angle = clamp(lean + 0.359 * carve + 0.078 * curve * (1 - sit) + 0.097 * rest, -1.03, 1.03)
     const x = hipX + 0.591 * Math.sin(angle)
     const y = hipY + 0.591 * Math.cos(angle)
+    // Only three details change the stroke list. Each boot can have
+    // no mark, a contact oval, or an oval and spray. The heel accents
+    // appear on both boots as they turn towards the camera.
+    const mark = fast > 0.18 ? 2 : 1
+    const left = this.boots[0].z * mark,
+      rightContact = this.boots[1].z * mark
+    const heels = smooth(0.07, 0.82, glide)
+    b.begin(left + 3 * rightContact + (heels ? 9 : 0))
     b.atFeet = true
     for (let k = 0; k < 2; k++) {
       const sign = k === 0 ? -1 : 1,
         boot = this.boots[k]
-      this.leg(hipX + 0.094 * sign, hipY, boot.x, boot.y, sign, curve, glide, boot.z > 0, fast)
+      this.leg(
+        hipX + 0.094 * sign,
+        hipY,
+        boot.x,
+        boot.y,
+        sign,
+        curve,
+        glide,
+        k ? rightContact : left,
+        heels,
+      )
     }
     b.atFeet = false
     const shirt = b.mark()
@@ -770,8 +808,20 @@ export class Traveler {
     const pull = 1.092 * p.cloth - 0.115 * rush - 0.14 * upright
     const clock = p.flutter
     const swell = clamp(wind.y, -4, 7) * 0.026
-    const cols = 43,
-      rows = 28
+    const tension = clamp(0.37 * p.load)
+    const length =
+      1.017 -
+      0.27 * rush -
+      0.151 * curve -
+      0.066 * upright -
+      0.16 * steep -
+      0.215 * sit -
+      0.171 * p.landing
+    for (let i = 0; i < cols; i++) {
+      const { u, e2 } = mantle[i]
+      this.twist[i] = 0.21 * Math.cos(4.1 * u + clock * 0.34) * e2
+      this.curl[i] = swell + 0.082 * Math.cos(4 * u - 0.55 * clock)
+    }
     this.palette.fabric.value.set(wing, clock * 0.56)
     b.start()
     for (let j = 0; j <= rows; j++) {
@@ -784,24 +834,13 @@ export class Traveler {
       const sweep = t * (0.084 + 0.092 * rush) * Math.sin(4.8 * t - clock * 0.75)
       const width =
         0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc - upright * (0.043 + 0.072 * t + 0.051 * arc)
-      const tension = clamp(0.37 * p.load)
+      const drape = length * t
+      const curlX = Math.sin(8 * t - clock)
       const fan = (2.12 - 0.55 * t + 0.104 * Math.sin(t * 4.8)) * (1 - 0.25 * dive + 0.043 * p.flare)
       const billow = Math.sin(6.6 * t - clock * 0.97) * 0.103 * t
       for (let i = 0; i < cols; i++) {
-        const u = (i / (cols - 1)) * 2 - 1,
-          e = Math.abs(u),
-          e2 = e * e
-        const flank = 0.033 * Math.sin(11 * u + 1) + 0.022 * Math.sin(u * 19) + 0.047 * e
+        const { u, e, e2, flank, bias, arch, neck } = mantle[i]
         const ripple = Math.sin(6 * u - t * 6 + clock * 0.81) * 0.046 * t
-        const drape =
-          (1.017 -
-            0.27 * rush -
-            0.151 * curve -
-            0.066 * upright -
-            0.16 * steep -
-            0.215 * sit -
-            0.171 * p.landing) *
-          t
         const coastX = width * u + pull * (0.21 * t + 0.79 * t2) + sweep
         const coastY =
           -drape -
@@ -810,18 +849,18 @@ export class Traveler {
           (billow + ripple + swell - flank) * t +
           0.125 * rush * arc +
           0.18 * tuck * t +
-          upright * (0.167 * u + 0.132 * (1 - smooth(0, 0.59, Math.abs(u - 0.13)))) * t2
-        const wingX = fan * u - 0.13 * lean - 0.39 * layback * t + 0.023 * e * Math.sin(8 * t - clock)
+          upright * bias * t2
+        const wingX = fan * u - 0.13 * lean - 0.39 * layback * t + 0.023 * e * curlX
         const wingY =
           -0.1 * e -
           (1.01 - 0.17 * dive) * t * (1 - 0.22 * e2) +
           0.17 * e2 +
           (0.34 * p.flare + 0.24 * tension - 0.65 * dive) * e2 -
-          0.063 * Math.sin(3.14 * e) +
-          0.21 * Math.cos(4.1 * u + clock * 0.34) * e2 +
-          (swell + 0.082 * Math.cos(4 * u - 0.55 * clock)) * (e + arc * 0.39) -
+          arch +
+          this.twist[i] +
+          this.curl[i] * (e + arc * 0.39) -
           fan * u * lean * (0.57 - 0.29 * t) +
-          0.23 * (1 - smooth(0.015, 0.46, e)) * t +
+          neck * t +
           0.09 * arc +
           billow * 0.54 -
           flank * t

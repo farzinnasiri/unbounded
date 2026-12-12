@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Quaternion, Vector3 } from 'three/webgpu'
+import { type BufferAttribute, Quaternion, Vector3 } from 'three/webgpu'
+import { Traveler } from '../src/render/traveler'
 import { debugFlags, defaults, preferences } from '../src/core/config'
 import { rideInput } from '../src/core/ride'
 import { Simulation, DT, neutral } from '../src/core/sim'
@@ -198,4 +199,55 @@ it('previews grip and opening at rest and sheds tuning dust even at zero ground 
     expect(emitted).toBeGreaterThan(scene.passage.flecks.mesh.geometry.instanceCount)
     scene.dispose()
   }
+})
+
+it('reuses ink through a pose change and repaints after a change of foot or heel exposure', () => {
+  const w = new World(defaults.wind)
+  const sim = new Simulation(w, w.launch(), 0.79)
+  const scene = new Landscape(w)
+  const { traveler, camera } = scene
+  const g = traveler.mesh.geometry
+  const p = sim.p
+  const revision = (key: string) => (g.attributes[key] as BufferAttribute).version
+  let reused = 0,
+    repainted = 0
+  for (let frame = 0; frame < 900; frame++) {
+    const input = rideInput('wind', Math.floor(frame / 30))
+    sim.step(input)
+    sim.step(input)
+    camera.update(w, p, preferences, 1 / 60, 402 / 874)
+    const last = revision('cut')
+    const draw = (t: Traveler) => t.update(p, sim.wind, sim.n, sim.tick * DT, camera.lens)
+    draw(traveler)
+    const version = revision('cut')
+    expect(g.index!.version).toBe(version)
+    expect(revision('dye')).toBe(version)
+    expect(revision('position')).toBe(frame + 1)
+    if (last === version) reused++
+    else repainted++
+    if (last === version && frame % 43 !== 0) continue
+    // A one-frame drawing cannot inherit colours or connectivity from a
+    // previous pose. Compare the live prefix, ignoring the unused buffer.
+    const reference = new Traveler(w, scene.pigments)
+    draw(reference)
+    const fresh = reference.mesh.geometry
+    const count = fresh.drawRange.count
+    expect(g.drawRange.count).toBe(count)
+    let vertices = 0
+    for (let i = 0; i < count; i++) vertices = Math.max(vertices, 1 + fresh.index!.getX(i))
+    const same = (a: ArrayLike<number>, b: ArrayLike<number>, length: number) => {
+      for (let i = 0; i < length; i++) if (a[i] !== b[i]) return false
+      return true
+    }
+    expect(same(g.index!.array, fresh.index!.array, count)).toBe(true)
+    for (const key of ['cut', 'dye']) {
+      const a = g.attributes[key],
+        b = fresh.attributes[key]
+      expect(same(a.array, b.array, vertices * b.itemSize)).toBe(true)
+    }
+    reference.dispose()
+  }
+  expect(repainted).toBeGreaterThan(2)
+  expect(reused).toBeGreaterThan(800)
+  scene.dispose()
 })

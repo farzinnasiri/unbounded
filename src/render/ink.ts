@@ -2,7 +2,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
-  DynamicDrawUsage,
   Mesh,
   MeshBasicNodeMaterial,
   Vector3,
@@ -60,7 +59,9 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f) -> vec3f {
 }
 ` + noiseCode
 
-const limit = 11200
+// The largest drawing (both contact prints, spray and exposed heels)
+// uses 3,661 vertices and 13,422 indices.
+const limit = 4096
 export class Ink {
   private readonly pos = new Float32Array(3 * limit)
   private readonly dyes = new Float32Array(3 * limit)
@@ -69,6 +70,9 @@ export class Ink {
   private v = 0
   private count = 0
   private first = 0
+  private layout = -1
+  private redraw = true
+  private lastSize = 0
   // The cut attribute uses nonnegative coordinates on the mantle,
   // -1 on body strokes and -2 on strokes anchored to the boot probes.
   atFeet = false
@@ -109,16 +113,22 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f,cut:vec2f) -> vec3f {
       palette.climate,
       palette.fabric,
     )
-    g.setAttribute('position', new BufferAttribute(this.pos, 3).setUsage(DynamicDrawUsage))
-    g.setAttribute('dye', new BufferAttribute(this.dyes, 3).setUsage(DynamicDrawUsage))
-    g.setAttribute('cut', new BufferAttribute(this.cut, 2).setUsage(DynamicDrawUsage))
-    g.setIndex(new BufferAttribute(this.index, 1).setUsage(DynamicDrawUsage))
+    g.setAttribute('position', new BufferAttribute(this.pos, 3))
+    g.setAttribute('dye', new BufferAttribute(this.dyes, 3))
+    g.setAttribute('cut', new BufferAttribute(this.cut, 2))
+    g.setIndex(new BufferAttribute(this.index, 1))
     this.mesh = new Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 4
   }
-  begin() {
-    this.count = this.v = this.first = 0
+  // A pose moves the brush strokes but preserves their order, colour,
+  // UVs and connectivity. Repaint those only when the set of strokes
+  // changes. Use versioned attributes so a mirror can reuse the upload.
+  begin(layout: number) {
+    this.redraw = layout !== this.layout
+    this.layout = layout
+    if (this.redraw) this.count = 0
+    this.v = this.first = 0
   }
   // Scale a completed group of brush strokes about a joint. Keeping this
   // local avoids changing the projected foot contacts or the flowing cloth.
@@ -138,6 +148,7 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f,cut:vec2f) -> vec3f {
     const j = this.v++
     this.pos[j * 3] = x
     this.pos[j * 3 + 1] = y
+    if (!this.redraw) return
     this.dyes[j * 3] = (color >> 16) / 255
     this.dyes[j * 3 + 1] = ((color >> 8) & 255) / 255
     this.dyes[j * 3 + 2] = (color & 255) / 255
@@ -145,7 +156,7 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f,cut:vec2f) -> vec3f {
     this.cut[j * 2 + 1] = this.atFeet ? -2 : t
   }
   join(width = 2) {
-    if (this.v - this.first <= width) return
+    if (!this.redraw || this.v - this.first <= width) return
     for (let i = this.v - width; i < this.v - 1; i++) {
       const a = i - width
       this.index[this.count++] = a
@@ -234,9 +245,14 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f,cut:vec2f) -> vec3f {
   finish() {
     if (this.v > limit || this.count > this.index.length) throw Error('Illustration buffer overflow')
     const g = this.mesh.geometry
-    g.setDrawRange(0, this.count)
-    for (const a of Object.values(g.attributes)) a.needsUpdate = true
-    g.index!.needsUpdate = true
+    if (this.redraw) {
+      this.lastSize = this.v
+      g.setDrawRange(0, this.count)
+      g.attributes.cut.needsUpdate = true
+      g.attributes.dye.needsUpdate = true
+      g.index!.needsUpdate = true
+    } else if (this.v !== this.lastSize) throw Error('A new stroke needs a distinct illustration layout')
+    g.attributes.position.needsUpdate = true
   }
   dispose() {
     this.mesh.geometry.dispose()
