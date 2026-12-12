@@ -20,7 +20,7 @@ import { Game } from './src/runtime/game'
 import { Pad } from './src/ui/Pad'
 import { Lab, type Hud } from './src/ui/Lab'
 import { Sign, Wayfinder } from './src/ui/Wayfinder'
-import { Telemetry } from './src/ui/Telemetry'
+import { Telemetry, TrialHud } from './src/ui/Telemetry'
 
 function Play({ retry }: { retry: () => void }) {
   useKeepAwake()
@@ -30,7 +30,7 @@ function Play({ retry }: { retry: () => void }) {
   const [game, setGame] = useState<Game | null>(null)
   const [spec, setWorld] = useState(defaults.salt)
   const [error, setError] = useState('')
-  const [menu, setMenu] = useState<'world' | 'lab' | null>(null)
+  const [menu, setMenu] = useState<'world' | 'lab' | 'test' | 'report' | null>(null)
   const [hud, setHud] = useState<Hud>('fps')
   const [busy, setBusy] = useState(true)
   const insets = useSafeAreaInsets()
@@ -40,7 +40,7 @@ function Play({ retry }: { retry: () => void }) {
   const close = useCallback(() => setMenu(null), [])
   const save = useCallback(() => {
     const session = alive.current
-    if (!session?.sim || !session.land) return
+    if (!session?.sim || !session.land || session.trial) return
     const book = journal.current,
       world = session.land.world.spec
     const page = book.pages[world.family]
@@ -53,7 +53,8 @@ function Play({ retry }: { retry: () => void }) {
   }, [])
   useEffect(() => {
     if (!game) return
-    game.setMenu(menu !== null)
+    if (menu !== 'test' && menu !== 'report') game.returnFromTrial()
+    game.setMenu(menu !== null && menu !== 'test')
     save()
     if (!menu || Platform.OS !== 'web') return
     const escape = (e: KeyboardEvent) => {
@@ -197,11 +198,20 @@ function Play({ retry }: { retry: () => void }) {
           randomize={() => void load({ ...spec, seed: Math.floor(Math.random() * 4294967296) })}
         />
       )}
-      {menu === 'lab' && game && (
+      {menu === 'test' && game && (
+        <View style={[styles.bar, { top: Math.max(insets.top + 7, 18) }]}>
+          <TrialHud game={game} cancel={close} />
+        </View>
+      )}
+      {(menu === 'lab' || menu === 'report') && game && (
         <Lab
           game={game}
           onClose={close}
           onApply={load}
+          onTest={() => {
+            game.beginTrial(() => setMenu('report'))
+            if (game.trial) setMenu('test')
+          }}
           hud={hud}
           onHud={(mode) => {
             book.hud = mode

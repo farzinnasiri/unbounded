@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
-import { speed } from '../core/sim'
+import { speed, HZ } from '../core/sim'
 import type { Game } from '../runtime/game'
 import type { Hud } from './Lab'
 import { Button, Section, color, shared } from './labControls'
@@ -164,6 +164,34 @@ export function Telemetry({ game, hud, open }: { game: Game; hud: Hud; open: () 
   )
 }
 
+export function TrialHud({ game, cancel }: { game: Game; cancel: () => void }) {
+  const [, update] = useReducer((n) => n + 1, 0)
+  useEffect(() => {
+    const timer = setInterval(update, 250)
+    return () => clearInterval(timer)
+  }, [])
+  if (!game.trial) return null
+  const remaining = Math.ceil((game.trial.ticks - game.sim.tick) / HZ)
+  return (
+    <>
+      <View style={styles.chip}>
+        <Text style={styles.metric}>
+          Test · {remaining} s · {Math.round(game.metrics.live.hz) || '–'} FPS
+        </Text>
+      </View>
+      <Pressable
+        onPress={cancel}
+        hitSlop={9}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel test"
+        style={styles.chip}
+      >
+        <Text style={styles.metric}>Cancel</Text>
+      </Pressable>
+    </>
+  )
+}
+
 function Reading({ label, value }: { label: string; value: string }) {
   return (
     <View style={[shared.row, styles.reading]}>
@@ -175,7 +203,7 @@ function Reading({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function Overview({ game }: { game: Game }) {
+export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => void; dirty: boolean }) {
   const [stamp, clear] = useReducer((n) => n + 1, 0)
   const [notice, setNotice] = useState('')
   const report = useMemo(() => game.metrics.report(), [game, stamp])
@@ -183,6 +211,7 @@ export function Overview({ game }: { game: Game }) {
     try {
       const payload = {
         version: 1,
+        trial: game.trial?.report(),
         platform: Platform.OS,
         model: Platform.OS === 'web' ? null : Device.modelName,
         osVersion: Platform.OS === 'web' ? null : Device.osVersion,
@@ -192,6 +221,8 @@ export function Overview({ game }: { game: Game }) {
         distanceM: game.sim.distance,
         pose: game.sim.p,
         wind: game.sim.wind,
+        accelerations: game.sim.forces,
+        recoveries: game.sim.recoveries,
         options: game.options,
         flags: game.flags,
         adaptiveScale: game.metrics.scale,
@@ -214,6 +245,28 @@ export function Overview({ game }: { game: Game }) {
   }
   return (
     <>
+      {game.trial ? (
+        <>
+          <Section>30 second test</Section>
+          {game.trial.interruptions > 0 && (
+            <Text style={shared.note}>The app was backgrounded. Repeat for an uninterrupted sample.</Text>
+          )}
+          <Reading label="Average submitted" value={hz(game.trial.rate)} />
+          <Reading label="Distance" value={Math.round(game.sim.distance) + ' m'} />
+          <Text style={shared.note}>Resume returns to your original position and timing trace.</Text>
+        </>
+      ) : (
+        <>
+          <View style={{ marginTop: 14, marginBottom: 5 }}>
+            <Button title="Run 30 s test" disabled={dirty} onPress={onTest} />
+          </View>
+          <Text style={shared.note}>
+            {dirty
+              ? 'Apply or discard world edits before a test.'
+              : 'Replay the same inputs from the start using these settings. Your ride stays saved.'}
+          </Text>
+        </>
+      )}
       <Section>Frame pacing</Section>
       <View style={styles.rates}>
         {[
@@ -238,14 +291,16 @@ export function Overview({ game }: { game: Game }) {
       </Text>
       <View style={shared.row}>
         <Button title="Copy run report" onPress={copyRun} primary />
-        <Button
-          title="Clear trace"
-          onPress={() => {
-            game.metrics.beginSample()
-            clear()
-            setNotice('Trace cleared. Resume to sample.')
-          }}
-        />
+        {!game.trial && (
+          <Button
+            title="Clear trace"
+            onPress={() => {
+              game.metrics.beginSample()
+              clear()
+              setNotice('Trace cleared. Resume to sample.')
+            }}
+          />
+        )}
       </View>
       <Text style={shared.note} accessibilityLiveRegion="polite">
         {notice || 'Includes device model, world, settings and up to 1,800 frame intervals.'}
@@ -287,6 +342,18 @@ export function Overview({ game }: { game: Game }) {
       <Reading label={p.contact} value={p.speed} />
       <Reading label="Altitude" value={p.altitude} />
       <Reading label="Above ground" value={p.agl} />
+      <Reading
+        label="Position X / Z"
+        value={game.sim.p.x.toFixed(1) + ' / ' + game.sim.p.z.toFixed(1) + ' m'}
+      />
+      <Reading
+        label="Velocity X / Y / Z"
+        value={
+          [game.sim.p.vx, game.sim.p.vy, game.sim.p.vz].map((n) => n.toFixed(1)).join(' / ') + ' m/s'
+        }
+      />
+      <Reading label="Distance" value={Math.round(game.sim.distance) + ' m'} />
+      <Reading label="Recoveries" value={String(game.sim.recoveries)} />
       <Section>Forces & local wind</Section>
       <Forces game={game} />
     </>

@@ -13,6 +13,7 @@ import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
 import { Landscape } from '../render/scene'
 import { Metrics } from './metrics'
+import { Trial } from './trial'
 
 type Queries = {
   trackTimestamp: boolean
@@ -23,9 +24,10 @@ const browser = Platform.OS === 'web'
 
 export class Game {
   readonly controls = new Controls()
-  readonly clock = new Clock()
+  clock = new Clock()
+  trial?: Trial
   rehearsal?: () => Input
-  readonly metrics = new Metrics()
+  metrics = new Metrics()
   readonly flags = { ...debugFlags }
   readonly options: Options = { ...preferences }
   sim!: Simulation
@@ -182,11 +184,46 @@ export class Game {
     this.prepare(this.sim.p, this.sim.tick * DT, this.paused ? -1 : 0)
     this.draw(true)
   }
-  private fixed = () =>
+  beginTrial(finish: () => void) {
+    if (this.trial || !this.paused || this.loading || this.lost) return
+    this.stop()
+    const { sim, clock, metrics, frame } = this
+    this.trial = new Trial({ sim, clock, metrics, frame, playing: this.playing }, finish)
+    this.playing = true
+    this.sim = sim.fromStart()
+    this.metrics = new Metrics()
+    this.clock = new Clock()
+    this.frame = 0
+    this.land.camera.reset()
+    this.refresh()
+  }
+  returnFromTrial() {
+    if (!this.trial) return
+    this.stop()
+    const { sim, clock, metrics, frame, playing } = this.trial.original
+    this.playing = playing
+    this.trial = undefined
+    this.sim = sim
+    this.clock = clock
+    this.metrics = metrics
+    this.frame = frame
+    this.prevQuality = ''
+    this.land.camera.reset()
+    this.refresh()
+  }
+  private fixed = () => {
+    if (this.trial) {
+      // A late display frame can straddle the last step. End at precisely
+      // the same physics tick on every device.
+      if (this.sim.tick < this.trial.ticks)
+        this.sim.step(this.trial.input(this.sim.tick), this.options.sensitivity)
+      return
+    }
     this.sim.step(
       __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read(),
       this.options.sensitivity,
     )
+  }
   private loop = (stamp: number) => {
     this.handle = null
     if (this.suspended) return
@@ -198,7 +235,9 @@ export class Game {
     this.last = stamp
     const start = now()
     try {
-      const ticks = this.clock.advance(delta * 0.001, this.fixed)
+      const before = this.sim.tick
+      this.clock.advance(delta * 0.001, this.fixed)
+      const ticks = this.sim.tick - before
       const middle = now()
       const s = this.sim
       const pose = interpolate(s.previous, s.p, this.clock.alpha, s.frame)
@@ -206,6 +245,13 @@ export class Game {
       this.draw()
       if (delta > 0)
         this.metrics.append(delta, ticks, middle - start, now() - middle, this.options.adaptive)
+      if (this.trial) {
+        this.trial.record(delta, s.tick, this.metrics)
+        if (s.tick === this.trial.ticks) {
+          this.setMenu(true)
+          this.trial.finish()
+        }
+      }
     } catch (error) {
       this.fail(String(error))
     }
@@ -223,6 +269,7 @@ export class Game {
     this.controls.cancel()
   }
   setBackground(value: boolean) {
+    if (value && !this.background && this.trial && !this.paused) this.trial.interruptions++
     this.background = value
     if (value) this.stop()
     else this.schedule()

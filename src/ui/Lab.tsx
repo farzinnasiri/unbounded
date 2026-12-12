@@ -30,6 +30,7 @@ export type Hud = 'hidden' | 'fps' | 'full'
 type Props = {
   game: Game
   onClose: () => void
+  onTest: () => void
   onApply: (s: Signature) => Promise<void>
   hud: Hud
   onHud: (mode: Hud) => void
@@ -251,7 +252,7 @@ function JsonEditor({
 
 const edit = (s: Signature) => ({ ...s, seed: String(s.seed) })
 
-export function Lab({ game, onClose, onApply, hud, onHud }: Props) {
+export function Lab({ game, onClose, onApply, onTest, hud, onHud }: Props) {
   const insets = useSafeAreaInsets()
   const { width, height } = useWindowDimensions()
   const compact = height < 480 || width < 360
@@ -259,7 +260,7 @@ export function Lab({ game, onClose, onApply, hud, onHud }: Props) {
   const original = game.sim.world.spec
   const [draft, setDraft] = useState(() => edit(original))
   const [json, setJson] = useState<string | null>(null)
-  const [tab, setTab] = useState<(typeof tabs)[number]>('World')
+  const [tab, setTab] = useState<(typeof tabs)[number]>(game.trial ? 'Stats' : 'World')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [tiny, setTiny] = useState(false)
@@ -362,7 +363,7 @@ export function Lab({ game, onClose, onApply, hud, onHud }: Props) {
             <View style={shared.row}>
               <View style={styles.heading}>
                 <Text accessibilityRole="header" style={styles.title}>
-                  Field lab
+                  {game.trial ? 'Ride report' : 'Field lab'}
                 </Text>
                 <Text style={styles.status}>PAUSED</Text>
               </View>
@@ -374,24 +375,26 @@ export function Lab({ game, onClose, onApply, hud, onHud }: Props) {
               />
             </View>
           </View>
-          <View style={styles.tabs}>
-            {tabs.map((name) => (
-              <Pressable
-                key={name}
-                accessibilityRole="tab"
-                accessibilityLabel={name}
-                aria-selected={tab === name}
-                onPress={() => setTab(name)}
-                style={({ pressed }) => [
-                  styles.tab,
-                  name === tab && styles.active,
-                  pressed && shared.dim,
-                ]}
-              >
-                <Text style={[styles.tabName, name === tab && { color: color.mint }]}>{name}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {!game.trial && (
+            <View style={styles.tabs}>
+              {tabs.map((name) => (
+                <Pressable
+                  key={name}
+                  accessibilityRole="tab"
+                  accessibilityLabel={name}
+                  aria-selected={tab === name}
+                  onPress={() => setTab(name)}
+                  style={({ pressed }) => [
+                    styles.tab,
+                    name === tab && styles.active,
+                    pressed && shared.dim,
+                  ]}
+                >
+                  <Text style={[styles.tabName, name === tab && { color: color.mint }]}>{name}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           <ScrollView
             key={tab === 'World' && json !== null ? 'JSON' : tab}
             keyboardShouldPersistTaps="handled"
@@ -403,7 +406,7 @@ export function Lab({ game, onClose, onApply, hud, onHud }: Props) {
             {tab === 'Debug' && (
               <DebugSettings flags={game.flags} hud={hud} onHud={onHud} refresh={refresh} />
             )}
-            {tab === 'Stats' && <Overview game={game} />}
+            {tab === 'Stats' && <Overview game={game} onTest={onTest} dirty={dirty} />}
             {tab === 'World' &&
               (json !== null ? (
                 <JsonEditor

@@ -41,6 +41,10 @@ final class Traversal: XCTestCase {
         tap("Stats")
         XCTAssertTrue(element("Copy run report").waitForExistence(timeout: 20))
         observe("wind-stats")
+        tap("Run 30 s test")
+        XCTAssertTrue(element("Cancel test").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("Ride report").waitForExistence(timeout: 120))
+        observe("wind-report")
         tap("Resume")
         XCTAssertTrue(element("Worlds").waitForExistence(timeout: 20))
     }

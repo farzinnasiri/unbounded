@@ -13,7 +13,7 @@
     "check": "pnpm typecheck && pnpm test",
     "build": "node scripts/export-web.mjs",
     "doctor": "pnpm dlx expo-doctor",
-    "qa": "node scripts/qa.mjs",
+    "qa": "tsx scripts/qa.mjs",
     "bench": "tsx scripts/bench.ts",
     "format": "prettier --write src tests scripts App.tsx index.ts app.config.ts",
     "deploy": "pnpm run build && pnpm dlx cf@1.1.0 deploy ./dist"

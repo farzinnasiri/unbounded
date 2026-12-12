@@ -1,3 +1,4 @@
+import { rideInput } from '../src/core/ride.ts'
 import { takeFilm } from './take.mjs'
 import { chromium, webkit } from 'playwright-core'
 import { createHash } from 'node:crypto'
@@ -13,7 +14,7 @@ const viewport = desktop ? { width: 1180, height: 736 } : { width: 402, height: 
 const dpr = Number(process.env.QA_DPR ?? (desktop ? 1 : 2))
 const seconds = Number(process.env.QA_SECONDS ?? 12)
 const recording = mode === 'record' || mode === 'record-site'
-const production = mode === 'production' || mode === 'record-site'
+const production = mode === 'production' || mode === 'record-site' || mode === 'trial-site'
 await mkdir(output, { recursive: true })
 const safari = process.env.QA_BROWSER === 'webkit'
 const browser = safari
@@ -82,11 +83,7 @@ const timing = async (name) => {
   if (wind) await api('atmosphere', !process.env.QA_NO_AIR, !process.env.QA_NO_CLOUDS)
   const route = Array.from({ length: Math.ceil(seconds * 2) }, (_, i) => ({
     ticks: Math.min(60, Math.round(seconds * 120) - i * 60),
-    input: {
-      steer: i < 3 ? 0 : Math.sin((i - 3) * 0.52) * (wind ? 0.39 : 0.49),
-      drive: wind ? (i < 5 ? 1 : i % 22 > 17 ? -0.43 : i % 22 > 13 ? 0.86 : 0.028) : i % 14 < 10 ? 1 : 0,
-      tune: wind ? 0.85 : 0.58,
-    },
+    input: rideInput(name, i),
   }))
   const first = await api('rehearse', [{ ticks: 168, input: { drive: 1, tune: wind ? 0.83 : 0.44 } }])
   await page.waitForFunction((t) => globalThis.__unbounded.state().tick >= t, first, { polling: 100 })
@@ -320,6 +317,80 @@ async function stress(family) {
   )
   assert.ok(bytes.at(-1) <= bytes[5] + 1024 * 512, 'Unexpected retained GPU memory across resets')
 }
+async function phoneTrial() {
+  const button = (name) => page.getByLabel(name, { exact: true })
+  const press = async (label) => button(label).click({ timeout: 9000 })
+  const run = async () => {
+    await press('Developer mode')
+    await press('Stats')
+    await press('Run 30 s test')
+    await button('Cancel test').waitFor({ timeout: 8000 })
+  }
+  await context.grantPermissions(['clipboard-write', 'clipboard-read'])
+  for (const family of ['salt', 'wind']) {
+    if (family === 'wind') await choose('Wind Loom')
+    if (process.env.QA_FAMILY && process.env.QA_FAMILY !== family) continue
+    // Freeze an arbitrary live ride and verify that neither exit path
+    // advances it or consumes its timing history.
+    let before, metrics
+    if (!production) {
+      await page.waitForFunction(() => globalThis.__unbounded.metrics().samples >= 40)
+      before = await api('advance', 204, { drive: 0.88, steer: 0.12, tune: 0.78 })
+      metrics = await api('metrics')
+    }
+    const checkReturn = async () => {
+      await controls.waitFor()
+      if (production) return
+      await page.waitForFunction((tick) => globalThis.__unbounded.state().tick === tick, before.tick)
+      const now = await api('state')
+      assert.deepEqual(now.pose, before.pose)
+      assert.equal(now.distance, before.distance)
+      assert.equal((await api('metrics')).samples, metrics.samples)
+    }
+    await run()
+    if (!production) await page.waitForFunction(() => globalThis.__unbounded.state().tick > 48)
+    await press('Cancel test')
+    await checkReturn()
+    await run()
+    const result = page.getByText('Ride report', { exact: true })
+    await result.waitFor({ timeout: 75000 })
+    await snapshot(family + '-report')
+    await press('Copy run report')
+    await page.getByText('Run report copied.').waitFor({ timeout: 5000 })
+    const report = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+    assert.equal(report.world.family, family)
+    assert.equal(report.tick, 3600)
+    assert.equal(report.trial.simulationTicks, report.tick)
+    assert.equal(report.trial.seconds.length, 30)
+    assert.equal(report.trial.interruptions, 0)
+    assert.equal(report.recoveries, 0)
+    assert.equal(report.accelerations.gravity.y, -report.world.gravity)
+    assert.equal(report.intervalsMs.length, report.timing.samples)
+    assert.ok(report.distanceM > 200 && report.trial.averageHz > 0)
+    assert.equal(report.development, !production)
+    console.log(
+      family,
+      report.trial.submissions,
+      'submissions',
+      report.trial.averageHz.toFixed(2),
+      'Hz,',
+      report.distanceM.toFixed(2),
+      'm',
+    )
+    await json(family + '-report', report)
+    await press('Resume')
+    await checkReturn()
+    if (!production) {
+      const expected = await api(
+        'replay',
+        Array.from({ length: 60 }, (_, i) => ({ ticks: 60, input: rideInput(family, i) })),
+      )
+      // The JSON clipboard format serializes both signed zeroes as 0.
+      assert.deepEqual(JSON.parse(JSON.stringify(expected.pose)), report.pose)
+      await api('resume')
+    }
+  }
+}
 const stepUI = async () => {
   page.setDefaultTimeout(7000)
   const click = (name) => page.getByLabel(name, { exact: true }).click()
@@ -477,7 +548,8 @@ try {
       return [navigator.userAgent, a?.info?.vendor, a?.info?.architecture].join(' ')
     }),
   )
-  if (recording) await recordRun()
+  if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
+  else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
   else if (production) {
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))

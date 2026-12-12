@@ -3,7 +3,7 @@ SHELL := /bin/bash
 PORT ?= 8081
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-stress profile film record atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-trial qa-stress profile film record atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -49,6 +49,9 @@ qa: ## Run browser replays against a running Metro server
 
 qa-ui: ## Exercise multitouch, settings, overlays and saves with Chrome
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa ui
+
+qa-trial: ## Exercise the 30 second phone benchmark and restore in Chrome
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa trial
 
 record: ## Record real-time multitouch gameplay from Chrome
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa record

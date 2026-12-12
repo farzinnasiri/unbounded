@@ -171,6 +171,9 @@ export class Simulation {
     this.frame = { ...this.p }
     this.sample()
   }
+  fromStart() {
+    return new Simulation(this.world, this.launch, this.initialTune)
+  }
   private sample() {
     const { x, y, z } = this.p
     this.world.normal(x, z, this.n)

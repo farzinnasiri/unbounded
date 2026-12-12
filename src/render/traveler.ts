@@ -50,8 +50,12 @@ export class Traveler {
     spray: number,
   ) {
     const b = this.brush
-    const kx = mix(x, footX, 0.48) + side * (0.025 + bend * 0.139 - 0.038 * glide)
-    const ky = mix(y, footY, 0.46) + 0.085 * bend
+    // A flat-out glide has one loaded knee and one long, trailing
+    // leg. Work in the projected boot frame so the leading knee
+    // compresses further when that foot is already high on a bank.
+    const load = smooth(0.94, 0.45, y - footY) * bend
+    const kx = mix(x, footX, 0.48) + side * (0.025 + load * 0.142 - 0.021 * glide)
+    const ky = mix(y, footY, 0.46) + 0.106 * load
     const front = side > 0
     const drop = front ? 0.012 : -0.017
     const ankleY = footY + 0.125
@@ -579,16 +583,23 @@ export class Traveler {
     const lean = clamp(p.roll, -0.91, 0.91)
     const breath = 0.011 * Math.sin(3.2 * time) + 0.022 * walk * Math.cos(2 * gait)
     const side = 2 * smooth(-0.49, 0.055, lean - cross * 0.012) - 1
+    // Keep the right foot forward through an edge change. Switching
+    // the lead with every steering reversal plants both feet side by side
+    // at the midpoint and makes the rear leg pop from back to front.
+    const bias = 0.128 * curve * (1 - 0.46 * Math.abs(lean))
+    const layback = wing * clamp(0.31 + 0.76 * lean + 0.012 * cross, -0.5, 0.81)
     const rest = (1 - smooth(0.09, 1.63, vel)) * (1 - p.airborneBlend) * (1 - steep)
     const upright = (1 - glide) * (1 - curve)
     const hipX =
-      0.179 * lean -
+      bias +
+      0.149 * lean -
+      0.26 * layback -
       0.038 * Math.cos(gait) * walk -
       0.095 * wing * lean -
       0.058 * rest +
       0.01 * rest * Math.sin(1.37 * time)
-    const hipY = 1.015 - 0.371 * curve + breath - (0.088 + 0.051 * Math.sin(p.pitch)) * glide
-    const x = hipX + 0.44 * lean + 0.18 * curve * side + 0.059 * rest
+    const hipY = 1.015 - 0.319 * curve + breath - (0.088 + 0.051 * Math.sin(p.pitch)) * glide
+    const x = hipX + 0.51 * lean + 0.13 * curve * side + 0.059 * rest + 0.42 * layback
     const y = hipY + 0.594 - 0.22 * curve - 0.08 * Math.abs(lean) + 0.051 * glide
     const b = this.brush
     b.begin()
@@ -609,8 +620,8 @@ export class Traveler {
       const swing = clamp(2 * (stride - 0.25))
       const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
       const step = STRIDE_LENGTH * plant * walk
-      const sx = sign * (0.127 + curve * 0.415) + 0.012 * rest
-      const sz = step - sign * (0.024 + 0.085 * rest + 0.018 * curve + 0.64 * curve * side) + 0.15 * curve
+      const sx = sign * (0.127 + curve * (0.23 + Math.abs(lean) * 0.16)) + 0.012 * rest - bias * 0.36
+      const sz = step - sign * (0.024 + 0.085 * rest + 0.56 * curve) + 0.12 * curve
       let tx = cy * sx - sy * sz,
         tz = sy * sx + cy * sz
       let ground = 0
@@ -630,15 +641,15 @@ export class Traveler {
       const perspective = d / Math.max(0.24, d - delta.dot(forward))
       const footX = mix(
         anchorX + (delta.dot(right) - anchorX) * perspective,
-        sign * (0.112 + 0.018 * Math.sin(p.flutter * 0.63)) -
-          0.58 * lean -
-          0.122 * rush +
+        sign * (0.094 + 0.012 * Math.sin(p.flutter * 0.63)) -
+          layback -
+          0.076 * rush +
           0.037 * Math.cos(p.flutter * 0.71),
         glide,
       )
       const footY = mix(
         anchorY + (delta.dot(up) - anchorY) * perspective,
-        0.048 + 0.045 * sign + 0.017 * Math.cos(p.flutter * 0.72 + sign) - 0.125 * Math.sin(p.pitch),
+        -0.017 + 0.035 * sign + 0.017 * Math.cos(p.flutter * 0.72 + sign) - 0.125 * Math.sin(p.pitch),
         glide,
       )
       b.feet.value.setComponent(k * 2, footX)
@@ -703,7 +714,7 @@ export class Traveler {
         -Math.sin(gait - 0.35) * s * walk + 0.16 * s * rest,
         glide,
       )
-    const pull = clamp(cross * 0.073 - lean * 1.61 - 0.77 * rush - 0.148 * upright, -1.83, 1.59)
+    const pull = clamp(cross * 0.062 - lean * 1.49 - 0.89 * rush - 0.148 * upright, -1.83, 1.59)
     const clock = p.flutter
     const swell = clamp(wind.y, -4, 7) * 0.026
     const cols = 43,
@@ -725,7 +736,7 @@ export class Traveler {
           e2 = e * e
         const flank = 0.033 * Math.sin(11 * u + 1) + 0.022 * Math.sin(u * 19) + 0.047 * e
         const ripple = Math.sin(6 * u - t * 6 + clock * 0.81) * 0.046 * t
-        const drape = (1.017 - 0.574 * rush - 0.165 * curve - 0.066 * upright) * t
+        const drape = (1.017 - 0.51 * rush - 0.165 * curve - 0.066 * upright - 0.16 * steep) * t
         const coastX = width * u + pull * (t * 0.52 + 0.48 * t2) + sweep
         const coastY =
           -drape -
@@ -734,7 +745,7 @@ export class Traveler {
           (billow + ripple + swell - flank) * t +
           0.125 * rush * arc +
           upright * (0.167 * u + 0.132 * (1 - smooth(0, 0.59, Math.abs(u - 0.13)))) * t2
-        const wingX = fan * u - 0.13 * lean + 0.023 * e * Math.sin(8 * t - clock)
+        const wingX = fan * u - 0.13 * lean - 0.39 * layback * t + 0.023 * e * Math.sin(8 * t - clock)
         const wingY =
           -0.1 * e -
           1.01 * t * (1 - 0.19 * e2) +
@@ -743,7 +754,7 @@ export class Traveler {
           0.21 * Math.cos(4.1 * u + clock * 0.34) * e2 +
           (swell + 0.082 * Math.cos(4 * u - 0.55 * clock)) * (e + arc * 0.39) -
           fan * u * lean * (0.57 - 0.29 * t) +
-          0.35 * (1 - smooth(0.015, 0.46, e)) * t +
+          0.23 * (1 - smooth(0.015, 0.46, e)) * t +
           0.09 * arc +
           billow * 0.54 -
           flank * t
