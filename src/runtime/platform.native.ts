@@ -5,11 +5,13 @@ import * as Haptics from 'expo-haptics'
 const tactile =
   Platform.OS === 'ios'
     ? requireOptionalNativeModule<{
+        readout?(): { supported: number; started: number; failed: number }
         pulse(intensity: number, sharpness: number, tail: number): void
         stop(): void
       }>('Tactile')
     : null
 export const hapticApi = () => (tactile ? 'Core Haptics' : 'Expo Haptics')
+export const hapticReadout = () => tactile?.readout?.() ?? null
 export function pulse(intensity: number, sharpness: number, tail: number) {
   if (tactile) return tactile.pulse(intensity, sharpness, tail)
   const style = Haptics.ImpactFeedbackStyle

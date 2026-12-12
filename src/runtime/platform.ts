@@ -13,4 +13,5 @@ export function stopPulse() {
   if (typeof navigator.vibrate === 'function' && navigator.userActivation?.hasBeenActive)
     navigator.vibrate(0)
 }
+export const hapticReadout = (): { supported: number; started: number; failed: number } | null => null
 export const hapticApi = () => (typeof navigator.vibrate === 'function' ? 'Vibration API' : 'unavailable')

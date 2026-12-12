@@ -10,6 +10,17 @@ private final class ContactPlayer: @unchecked Sendable {
   private var last: CHHapticPatternPlayer?
   private let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
+  // Inspection never waits for engine.start(), which can block on the
+  // haptics server. Counts cover this launch, including the test ride.
+  private let lock = NSLock()
+  private var started = 0
+  private var failed = 0
+  func readout() -> [String: Int] {
+    lock.lock()
+    defer { lock.unlock() }
+    return ["supported": supported ? 1 : 0, "started": started, "failed": failed]
+  }
+
   func strike(_ intensity: Float, _ sharpness: Float, _ tail: Double) {
     guard supported else { return }
     queue.async { [self] in
@@ -43,7 +54,9 @@ private final class ContactPlayer: @unchecked Sendable {
         let player = try engine.makePlayer(with: pattern)
         try player.start(atTime: CHHapticTimeImmediate)
         last = player
+        lock.withLock { started += 1 }
       } catch {
+        lock.withLock { failed += 1 }
         // Interruptions can invalidate the audio server connection.
         // On the next physical event make a fresh one.
         last = nil
@@ -65,6 +78,7 @@ public class TactileModule: Module {
   private let contacts = ContactPlayer()
   public func definition() -> ModuleDefinition {
     Name("Tactile")
+    Function("readout") { self.contacts.readout() }
     Function("pulse") { (intensity: Double, sharpness: Double, tail: Double) in
       self.contacts.strike(Float(intensity), Float(sharpness), tail)
     }

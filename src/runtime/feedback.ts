@@ -4,7 +4,7 @@ import type { Options } from '../core/config'
 import { makeVoices } from '../core/voices'
 import type { Simulation } from '../core/sim'
 import { Soundscape } from './sound'
-import { hapticApi, openSound, pulse, stopPulse } from './platform'
+import { hapticApi, hapticReadout, openSound, pulse, stopPulse } from './platform'
 
 // [intensity, sharpness, tail in seconds]. Continuous wind belongs in
 // sound. The hand feels changes in force, with quiet between contacts.
@@ -120,6 +120,16 @@ export class Feedback {
       /* Optional connection */
     }
   }
+  testHaptics(on: boolean) {
+    // Settings are only reachable while play is paused. Preview an
+    // impulse without changing the saved cue history.
+    try {
+      if (on) pulse(0.78, 0.63, 0.055)
+      else stopPulse()
+    } catch {
+      /* A missing actuator must not block the rest of the lab. */
+    }
+  }
   step(s: Simulation) {
     this.tune = s.p.tune
     this.contacts.update(s, this.play)
@@ -185,6 +195,7 @@ export class Feedback {
   }
   report() {
     const engine = this.sound
+    const motor = hapticReadout()
     return {
       state: this.error
         ? 'error'
@@ -194,7 +205,8 @@ export class Feedback {
       sampleRate: engine?.ctx.sampleRate ?? null,
       peak: engine?.peak ?? 0,
       error: this.error,
-      haptics: this.options.haptics ? hapticApi() : 'off',
+      haptics: !this.options.haptics ? 'off' : motor?.supported === 0 ? 'unavailable' : hapticApi(),
+      coreHaptics: motor,
       cues: { ...this.counts },
     }
   }

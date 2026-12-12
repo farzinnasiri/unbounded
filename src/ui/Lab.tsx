@@ -75,7 +75,8 @@ const layers: Record<keyof DebugFlags, string> = {
   lod: 'Level of detail',
 }
 
-function ViewSettings({ options, refresh }: { options: Options; refresh: () => void }) {
+function ViewSettings({ game, refresh }: { game: Game; refresh: () => void }) {
+  const { options } = game
   function change(patch: Partial<Options>) {
     Object.assign(options, patch)
     refresh()
@@ -112,7 +113,14 @@ function ViewSettings({ options, refresh }: { options: Options; refresh: () => v
         value={options.volume}
         onChange={(volume) => change({ volume })}
       />
-      <Toggle label="Haptics" value={options.haptics} onChange={(haptics) => change({ haptics })} />
+      <Toggle
+        label="Haptics"
+        value={options.haptics}
+        onChange={(haptics) => {
+          change({ haptics })
+          game.feedback.testHaptics(haptics)
+        }}
+      />
       <Section>Controls & camera</Section>
       <Toggle
         label="Reduced motion"
@@ -410,7 +418,7 @@ export function Lab({ game, onClose, onApply, onTest, hud, onHud }: Props) {
             style={styles.scroll}
             contentContainerStyle={[styles.content, compact && { paddingHorizontal: 13 }]}
           >
-            {tab === 'View' && <ViewSettings options={game.options} refresh={refresh} />}
+            {tab === 'View' && <ViewSettings game={game} refresh={refresh} />}
             {tab === 'Debug' && (
               <DebugSettings flags={game.flags} hud={hud} onHud={onHud} refresh={refresh} />
             )}
