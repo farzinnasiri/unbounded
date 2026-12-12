@@ -36,6 +36,7 @@ export function restoreSpot(sim: Simulation, s: Spot) {
     sim.p.spread = sim.previous.spread =
       s.tune * clamp((sim.world.spec.density * sim.world.spec.lift - 0.18) / 1.28)
     sim.p.airTime = sim.previous.airTime = 0.5
+    sim.p.airborneBlend = sim.previous.airborneBlend = 1
   } else if (!s.altitude) sim.p.grounded = sim.previous.grounded = true
 }
 

@@ -3,7 +3,7 @@
 name: EAS Build
 run-name: >-
   ${{ inputs.platform }} ${{ inputs.profile }} build
-  [eas:dispatch_id=${{ inputs.dispatch_id }};platform=${{ inputs.platform }};profile=${{ inputs.profile }};distribution=internal;simulator=${{ inputs.platform == 'ios' && inputs.profile == 'development' }}]
+  [eas:dispatch_id=${{ inputs.dispatch_id }};platform=${{ inputs.platform }};profile=${{ inputs.profile }};distribution=internal;simulator=${{ inputs.platform == 'ios' && (inputs.profile == 'development' || inputs.profile == 'simulator-internal') }}]
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         required: true
       profile:
         type: choice
-        options: [development-device, internal, development]
+        options: [development-device, internal, development, simulator-internal]
         required: true
       dispatch_id:
         description: Optional rnd correlation ID
@@ -84,7 +84,7 @@ jobs:
           scheme=$(basename "${workspaces[0]}" .xcworkspace)
           sdk=iphoneos
           destination="generic/platform=iOS"
-          if [[ "$PROFILE" == development ]]; then
+          if [[ "$PROFILE" == development || "$PROFILE" == simulator-internal ]]; then
             sdk=iphonesimulator
             destination="generic/platform=iOS Simulator"
           fi
@@ -104,9 +104,25 @@ jobs:
           [[ ${#apps[@]} == 1 && -f "${apps[0]}/Info.plist" ]]
           app=${apps[0]}
           test ! -f "$app/embedded.mobileprovision"
-          if [[ "$PROFILE" == internal ]]; then test -s "$app/main.jsbundle"; fi
+          if [[ "$CONFIGURATION" == Release ]]; then test -s "$app/main.jsbundle"; fi
           mkdir -p build
           COPYFILE_DISABLE=1 tar -czf build/unsigned.app.tar.gz -C "$(dirname "$app")" "$(basename "$app")"
+          if [[ "$PROFILE" == simulator-internal ]]; then
+            echo "SIM_APP=$app" >> "$GITHUB_ENV"
+          fi
+      - name: Check startup on a fresh Simulator
+        if: inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
+        timeout-minutes: 8
+        shell: bash
+        run: bash scripts/sim-smoke.sh
+      - name: Upload Simulator observations
+        if: always() && inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: simulator-observations
+          path: build/smoke/
+          if-no-files-found: warn
+          retention-days: 1
       - name: Build Android test APK
         if: inputs.platform == 'android'
         shell: bash

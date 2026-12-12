@@ -1,4 +1,4 @@
-import { chromium } from 'playwright-core'
+import { chromium, webkit } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -10,16 +10,21 @@ const desktop = !!process.env.QA_DESKTOP
 const viewport = desktop ? { width: 1180, height: 736 } : { width: 402, height: 874 }
 const dpr = Number(process.env.QA_DPR ?? (desktop ? 1 : 2))
 const seconds = Number(process.env.QA_SECONDS ?? 12)
-const production = mode === 'production'
+const recording = mode === 'record' || mode === 'record-site'
+const production = mode === 'production' || mode === 'record-site'
 await mkdir(output, { recursive: true })
-const browser = await chromium.launch({
-  ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
-  headless: !process.env.QA_HEADFUL,
-  args: ['--enable-unsafe-webgpu', '--disable-background-timer-throttling'],
-})
+const safari = process.env.QA_BROWSER === 'webkit'
+const browser = safari
+  ? await webkit.launch({ headless: true })
+  : await chromium.launch({
+      ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+      headless: !process.env.QA_HEADFUL,
+      args: ['--enable-unsafe-webgpu', '--disable-background-timer-throttling'],
+    })
 const errors = []
 const context = await browser.newContext({
   viewport,
+  ...(recording ? { recordVideo: { dir: output, size: { width: 804, height: 1748 } } } : {}),
   deviceScaleFactor: dpr,
   hasTouch: !desktop,
   isMobile: !desktop,
@@ -99,6 +104,105 @@ const timing = async (name) => {
     'GPU',
   )
   await json(name + '-perf', { viewport, dpr, seconds, metrics, state })
+}
+// The unmodified page, real display loop and actual DOM touch dispatch.
+// This recording intentionally includes loading, the HUD and the switch.
+async function recordRun() {
+  const pointer = await context.newCDPSession(page)
+  const send = (type, touchPoints) => pointer.send('Input.dispatchTouchEvent', { type, touchPoints })
+  const [x, y, r] = [72, 779, 43]
+  const stick = (steer, drive) => ({ x: x + r * steer, y: y - r * drive, id: 1 })
+  const dial = (tune) => ({
+    x: 330 + r * Math.sin((tune - 0.5) * Math.PI * 1.5),
+    y: y - r * Math.cos((tune - 0.5) * Math.PI * 1.5),
+    id: 2,
+  })
+  const gestures = async (family, duration) => {
+    const start = Date.now()
+    let last = 0
+    const frames = []
+    await send('touchStart', [stick(0, 0)])
+    await send('touchStart', [stick(0, 0), dial(0.55)])
+    while (Date.now() - start < duration * 1000) {
+      const t = (Date.now() - start) * 0.001
+      const salt = family === 'salt'
+      const lean = salt
+        ? 0.51 * Math.sin(t * 0.96 - 1.6) * Math.min(1, Math.max(0, t - 1.8))
+        : 0.46 * Math.sin(t * 0.74 - 2.1) * Math.min(1, Math.max(0, t - 2.8))
+      const drive = salt
+        ? t < 9
+          ? Math.min(1, 0.22 + t * 0.65)
+          : t < 11
+            ? 0.0
+            : t < duration - 2.5
+              ? 1
+              : 0
+        : t < 4
+          ? 1
+          : t < 7
+            ? 0.02
+            : t < 10
+              ? 0.93
+              : t < 13
+                ? -0.52
+                : 0.015
+      const tune = salt ? 0.47 + 0.25 * Math.sin(t * 0.69) : 0.8 + 0.16 * Math.cos(t * 0.75)
+      const brake = salt && t > duration - 2.5
+      await send('touchMove', [stick(lean, drive), brake ? { x: 330, y, id: 2 } : dial(tune)])
+      if (!production && t >= last) {
+        const { tick, speed, agl, wind, pose } = await api('state')
+        frames.push({ t, tick, speed, agl, wind, pose })
+        last = t + 0.25
+      }
+      await page.waitForTimeout(20)
+    }
+    await send('touchEnd', [])
+    if (!production) await json(family + '-touch', { frames, metrics: await api('metrics') })
+  }
+  await page.waitForTimeout(750)
+  await gestures('salt', 18)
+  await page.waitForTimeout(500)
+  await choose('Wind Loom')
+  await page.waitForTimeout(780)
+  await gestures('wind', 21)
+  await pointer.detach()
+}
+async function atlas(family) {
+  const seed = (await api('state')).world.seed
+  const seeds = (
+    process.env.QA_SEEDS ?? [seed, 0, 1, 7, 1122, 88954, 95171, 1323939, 1524, 4294967295].join(',')
+  )
+    .split(',')
+    .map(Number)
+  const data = []
+  for (const value of seeds) {
+    await api('seed', value)
+    assert.equal((await api('state')).world.seed, value)
+    await api('reset')
+    const shots = family === 'salt' ? [0, 258, 622, 1197] : [0, 383, 748, 1320]
+    const frames = []
+    let tick = 0
+    for (const at of shots) {
+      const state = await api('advance', at - tick, {
+        drive: family === 'salt' ? 1 : tick < 380 ? 1 : 0.04,
+        tune: family === 'salt' ? 0.51 : 0.83,
+      })
+      tick = at
+      const name = [family, value, at].join('-')
+      await snapshot(name)
+      frames.push({
+        name,
+        pose: state.pose,
+        agl: state.agl,
+        speed: state.speed,
+        metrics: (await api('metrics')).latest,
+      })
+      assert.equal(state.recoveries, 0)
+    }
+    console.log(family, value, frames.map((f) => Math.round(f.agl)).join('/'), frames[3].metrics.bytes)
+    data.push({ value, frames })
+  }
+  await json(family + '-atlas', data)
 }
 const stepUI = async () => {
   page.setDefaultTimeout(7000)
@@ -246,7 +350,8 @@ try {
       return [navigator.userAgent, a?.info?.vendor, a?.info?.architecture].join(' ')
     }),
   )
-  if (mode === 'ui') await stepUI()
+  if (recording) await recordRun()
+  else if (mode === 'ui') await stepUI()
   else if (production) {
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
     await snapshot('web')
@@ -263,6 +368,10 @@ try {
       await api('pause')
       await api('reset')
       if (process.env.QA_SEED) await api('seed', Number(process.env.QA_SEED))
+      if (mode === 'atlas') {
+        await atlas(family)
+        continue
+      }
       if (mode === 'timing') {
         await timing(family)
         continue
@@ -315,6 +424,11 @@ try {
   }
   throw error
 } finally {
+  const video = page.video()
   await context.close()
+  if (video) {
+    await video.saveAs(path.join(output, 'touch.webm'))
+    await video.delete()
+  }
   await browser.close()
 }

@@ -61,7 +61,7 @@ export class Trace {
     s.dx = s.speed > 1 ? -p.vz / s.speed : s.sx
     s.dz = s.speed > 1 ? p.vx / s.speed : s.sz
     s.foot = p.grounded ? smooth(0.66, 6, s.speed) : 0
-    s.wing = smooth(0.08, 0.38, p.airTime) * clamp(p.spread * 1.18)
+    s.wing = p.airborneBlend * clamp(p.spread * 1.18)
     if (s.foot > 0)
       for (let k = 0; k < 5; k++) {
         const lateral = (k * 0.5 - 1) * span

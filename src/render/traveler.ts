@@ -213,7 +213,7 @@ export class Traveler {
     const reach = carve * (0.36 + 0.19 * outer)
     const elbowX = x + side * (0.095 + reach * 0.7 + 0.38 * glide)
     const elbowY = y - 0.253 + 0.111 * carve - 0.11 * outer + 0.2 * glide + 0.046 * swing
-    const wx = x + side * (0.128 + reach * 1.17 + 0.75 * glide - 0.053 * swing)
+    const wx = x + side * (0.19 + reach * 1.17 + 0.75 * glide - 0.053 * swing)
     const wy = elbowY - 0.245 - 0.065 * outer + 0.12 * glide + 0.028 * swing
     b.line(x, y, elbowX, elbowY + 0.091, elbowX, elbowY, 0.102, 0.107, 0.079, black)
     b.line(
@@ -343,8 +343,8 @@ export class Traveler {
       const a = j / 14
       const sy = y + 0.028 + 0.22 * a
       const endX =
-        x - side * (0.21 + 0.068 * Math.sin(j * 3.94) + 0.13 * rush + 0.027 * Math.sin(j + time * 3))
-      const endY = sy + 0.017 + 0.062 * Math.cos(j * 0.85 + time * (2 + 0.1 * j)) + 0.061 * rush
+        x - side * (0.159 + 0.071 * Math.sin(j * 3.94) + 0.124 * rush + 0.025 * Math.sin(j + time * 3))
+      const endY = sy + 0.012 + 0.043 * Math.cos(j * 0.85 + time * (2 + 0.1 * j)) + 0.069 * rush
       const roll = 0.071 * Math.cos(j * 2.7 + 0.26 * time)
       b.line(
         x + side * 0.04,
@@ -384,17 +384,17 @@ export class Traveler {
     const airspeed = (p.vx - wind.x) * sy - (p.vz - wind.z) * cy
     const rush = smooth(1, 21, Math.max(0, airspeed))
     const fast = smooth(2, 12, vel)
-    const glide = smooth(0.03, 0.46, p.airTime) * (0.54 + 0.46 * p.spread)
-    const wing = clamp(p.spread * 1.18) * smooth(0.0, 0.32, p.airTime)
+    const glide = p.airborneBlend * (0.3 + 0.7 * p.spread)
+    const wing = clamp(p.spread * 1.18) * p.airborneBlend
     const curve = clamp(0.79 * fast + 0.25 * Math.abs(p.turn) + 0.48 * p.landing) * (1 - glide)
     const gait = p.gait,
       walk = smooth(0.05, 1.25, vel) * (1 - fast) * (1 - glide)
     const lean = clamp(p.roll, -0.91, 0.91)
     const breath = 0.016 * Math.sin(3.2 * time) + 0.043 * walk * Math.sin(2 * gait)
-    const side = lean < -0.19 ? -1 : 1
+    const side = 2 * smooth(-0.49, 0.055, lean - cross * 0.012) - 1
     const hipX = 0.179 * lean + 0.055 * Math.sin(gait) * walk
     const hipY = 0.909 - 0.265 * curve + breath + 0.008 * glide
-    const x = hipX + 0.44 * lean + 0.09 * curve * side
+    const x = hipX + 0.44 * lean + 0.18 * curve * side
     const y = hipY + 0.55 - 0.176 * curve - 0.08 * Math.abs(lean) + 0.095 * glide
     const b = this.brush
     b.begin()
@@ -406,11 +406,12 @@ export class Traveler {
     const d = delta.subVectors(cam.position, this.mesh.position).dot(forward)
     const anchorX = delta.dot(right),
       anchorY = delta.dot(up)
+    b.eye.value.set(anchorX, anchorY, d)
     for (let k = 0; k < 2; k++) {
-      const sign = k === 0 ? -side : side
+      const sign = k === 0 ? -1 : 1
       const step = Math.sin(gait) * sign * walk
       const sx = sign * (0.169 + curve * 0.373)
-      const sz = step * 0.394 - sign * (0.042 + 0.54 * curve) + 0.076 * curve
+      const sz = step * 0.394 - sign * (0.042 + 0.64 * curve * side) + 0.15 * curve
       const tx = cy * sx - sy * sz,
         tz = sy * sx + cy * sz
       const ground = p.grounded ? clamp(this.world.height(p.x + tx, p.z + tz) - p.y, -0.46, 0.46) : 0
@@ -421,10 +422,12 @@ export class Traveler {
       const perspective = d / Math.max(0.24, d - delta.dot(forward))
       const footX = mix(
         anchorX + (delta.dot(right) - anchorX) * perspective,
-        sign * 0.109 - 0.48 * lean,
+        sign * 0.097 - 0.52 * lean - 0.098 * rush,
         glide,
       )
-      const footY = mix(anchorY + (delta.dot(up) - anchorY) * perspective, 0.09 + 0.041 * sign, glide)
+      const footY = mix(anchorY + (delta.dot(up) - anchorY) * perspective, 0.004 + 0.054 * sign, glide)
+      b.feet.value.setComponent(k * 2, footX)
+      b.feet.value.setComponent(k * 2 + 1, (1 - glide) * delta.dot(forward))
       this.leg(hipX + 0.094 * sign, hipY, footX, footY, sign, curve, glide, p.grounded)
     }
     b.line(hipX, hipY - 0.069, hipX, hipY + 0.24, x, y, 0.245, 0.164, 0.213, black)
@@ -466,15 +469,15 @@ export class Traveler {
     for (let s = -1; s <= 1; s += 2)
       this.arm(
         x + 0.207 * s,
-        y - 0.035 - 0.15 * s * lean,
+        y - 0.035 - 0.18 * s * lean,
         s,
         lean,
         curve,
         Math.sin(gait) * s * walk,
         glide,
       )
-    const pull = clamp(cross * 0.066 - lean * 1.37 - 0.64 * rush, -1.62, 1.48)
-    const clock = time * (3.46 + Math.min(vel, 30) * 0.195)
+    const pull = clamp(cross * 0.073 - lean * 1.61 - 0.77 * rush, -1.83, 1.59)
+    const clock = p.flutter
     const swell = clamp(wind.y, -4, 7) * 0.026
     const cols = 43,
       rows = 28
@@ -486,7 +489,7 @@ export class Traveler {
       const arc = Math.sin(t * Math.PI)
       const sweep = t * (0.084 + 0.092 * rush) * Math.sin(4.8 * t - clock * 0.75)
       const width = 0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc
-      const fan = 2.096 - 0.53 * t + 0.104 * Math.sin(t * 4.8)
+      const fan = 2.162 - 0.55 * t + 0.104 * Math.sin(t * 4.8)
       const billow = Math.sin(6.6 * t - clock * 0.97) * 0.103 * t
       for (let i = 0; i < cols; i++) {
         const u = (i / (cols - 1)) * 2 - 1,
@@ -505,11 +508,11 @@ export class Traveler {
         const wingX = fan * u - 0.13 * lean + 0.023 * e * Math.sin(8 * t - clock)
         const wingY =
           -0.1 * e -
-          0.86 * t * (1 - 0.37 * e2) +
-          0.21 * e2 +
-          0.28 * Math.cos(4.1 * u + clock * 0.48) * e2 -
+          1.01 * t * (1 - 0.19 * e2) +
+          0.13 * e2 +
+          0.23 * Math.cos(4.1 * u + clock * 0.34) * e2 -
           fan * u * lean * (0.57 - 0.29 * t) +
-          0.27 * (1 - smooth(0.015, 0.39, e)) * t +
+          0.35 * (1 - smooth(0.015, 0.46, e)) * t +
           0.09 * arc +
           billow * 0.54 -
           flank * t

@@ -33,6 +33,8 @@ export type Pose = {
   pitch: number
   spread: number
   gait: number
+  flutter: number
+  airborneBlend: number
   landing: number
   airTime: number
   grounded: boolean
@@ -52,6 +54,8 @@ function pose(spawn: Launch, tune: number): Pose {
     pitch: 0,
     spread: 0,
     gait: 0,
+    flutter: 0,
+    airborneBlend: 0,
     landing: 0,
     airTime: 0,
   }
@@ -74,6 +78,8 @@ const poseKeys = [
   'pitch',
   'spread',
   'gait',
+  'flutter',
+  'airborneBlend',
   'landing',
   'airTime',
   'tune',
@@ -353,6 +359,10 @@ export class Simulation {
     }
     const vertical = support ? v.y : mix(beforeY, v.y, 0.5)
     p.pitch = approach(p.pitch, Math.atan2(vertical, Math.max(2, Math.hypot(v.x, v.z))), 9, DT)
+    // Integrate cloth phase. Multiplying elapsed time by the current
+    // wind speed would turn a late gust into a discontinuous frame jump.
+    p.flutter += DT * (2.76 + Math.min(airspeed, 36) * 0.192)
+    p.airborneBlend = approach(p.airborneBlend, smooth(0.032, 0.26, p.airTime), support ? 12 : 9, DT)
     const stride = length(v) * DT
     if (support) p.gait += Math.min(0.18, stride * 3.35)
     this.distance += stride

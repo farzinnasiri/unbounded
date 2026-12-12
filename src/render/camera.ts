@@ -47,12 +47,12 @@ export class ChaseCamera {
     this.yaw = angle(this.yaw + follow(0, angle(desired - this.yaw), mix(7.5, 5.6, fast)))
     const fx = Math.sin(this.yaw),
       fz = -Math.cos(this.yaw)
-    const reach = (5.7 + fast * 1.17 + wing * 3.15) * o.follow
+    const reach = (6.14 + fast * 0.04 + wing * 2.63) * o.follow
     const ahead = world.height(p.x + fx * reach * 1.45, p.z + fz * reach * 1.45)
     const path = Math.atan2(ahead - p.y, reach * 1.45)
-    const tilt = clamp(path, -0.53, 0.56) * 0.48 + clamp(p.pitch, -0.7, 0.67) * 0.32
+    const tilt = clamp(path, -0.45, 0.56) * mix(0.48, 0.24, wing) + clamp(p.pitch, -0.7, 0.67) * 0.32
     this.pitch = follow(this.pitch, tilt, 3.8)
-    this.rise = follow(this.rise, 0.291 + fast * 0.021 + wing * 0.27 - this.pitch, 5)
+    this.rise = follow(this.rise, 0.303 + fast * 0.047 + wing * 0.146 - this.pitch, 5)
     const high = reach * Math.sin(this.rise)
     const back = reach * Math.cos(this.rise)
     // Keep every sample on the segment from the shoulders to the eye

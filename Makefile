@@ -3,8 +3,8 @@ SHELL := /bin/bash
 PORT ?= 8081
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench qa qa-ui profile build-web deploy \
-	build-ios-dev build-ios-internal build-ios-sim build-android-dev build-android-internal \
+	check test typecheck doctor bench qa qa-ui profile record atlas build-web deploy \
+	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
 help: ## List commands
@@ -50,6 +50,12 @@ qa: ## Run browser replays against a running Metro server
 qa-ui: ## Exercise multitouch, settings, overlays and saves with Chrome
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa ui
 
+record: ## Record real-time multitouch gameplay from Chrome
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa record
+
+atlas: ## Capture a reproducible survey of seeds for art and movement review
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa atlas
+
 profile: ## Sample interactive GPU / CPU timings against Metro
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa timing
 
@@ -72,6 +78,9 @@ build-ios-internal: ## Build the offline iPhone app and show its private install
 
 build-ios-sim: ## Build an unsigned arm64 Simulator app on GitHub
 	rnd build --platform ios --profile development
+
+test-ios-sim: ## Capture a release Simulator launch on the public GitHub runner
+	gh workflow run eas-build.yml --ref main -f platform=ios -f profile=simulator-internal
 
 build-android-dev: ## Build the Android dev client APK on GitHub
 	rnd build --platform android --profile development-device

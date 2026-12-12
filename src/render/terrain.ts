@@ -1,19 +1,11 @@
-import {
-  BufferAttribute,
-  BufferGeometry,
-  DynamicDrawUsage,
-  Group,
-  type Material,
-  Mesh,
-  Sphere,
-} from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, Group, type Material, Mesh, Sphere } from 'three/webgpu'
 import type { World } from '../core/world'
 
 // Eight tiles across. Every ring is snapped by TWO tiles so its boundary
 // aligns exactly to full cells of the next ring, even west/south of zero.
-export const CELLS = 16
+export const CELLS = 24
 export const SIDE = CELLS + 1
-export const BASE = 0.75
+export const BASE = 0.625
 const HALO = SIDE + 4
 export const levelsFor = (meters: number) =>
   Math.max(1, Math.ceil(Math.log2(meters / (3 * CELLS * BASE))) + 1)
@@ -125,9 +117,11 @@ class Patch {
   readonly parent = new Float32Array(SIDE * SIDE * 4)
   readonly mesh: Mesh
   constructor(material: Material) {
-    this.geometry.setAttribute('position', new BufferAttribute(this.pos, 3).setUsage(DynamicDrawUsage))
-    this.geometry.setAttribute('field', new BufferAttribute(this.field, 4).setUsage(DynamicDrawUsage))
-    this.geometry.setAttribute('coarse', new BufferAttribute(this.parent, 4).setUsage(DynamicDrawUsage))
+    // The WebGPU backend submits DynamicDrawUsage buffers on every draw,
+    // including the reflection. Only upload these when a patch changes.
+    this.geometry.setAttribute('position', new BufferAttribute(this.pos, 3))
+    this.geometry.setAttribute('field', new BufferAttribute(this.field, 4))
+    this.geometry.setAttribute('coarse', new BufferAttribute(this.parent, 4))
     this.geometry.boundingSphere = new Sphere()
     this.mesh = new Mesh(this.geometry, material)
     this.mesh.visible = false

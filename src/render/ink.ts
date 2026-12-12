@@ -5,8 +5,10 @@ import {
   DynamicDrawUsage,
   Mesh,
   MeshBasicNodeMaterial,
+  Vector3,
+  Vector4,
 } from 'three/webgpu'
-import { attribute, positionGeometry, varying } from 'three/tsl'
+import { attribute, positionGeometry, varying, uniform } from 'three/tsl'
 import { type Pigments, shader, noiseCode } from './materials'
 
 // An illustration in a moving plane. Coordinates are metres, measured
@@ -45,6 +47,11 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f) -> vec3f {
   cloth=mix(cloth,vec3f(1.,.616,.276),.86*lip+thread*.75);
   let dart=abs(abs(u)-.12-.72*abs(t-.27));
   cloth=mix(cloth,vec3f(1.,.444,.209),.81*(1.-smoothstep(.0,.017,dart))*(1.-smoothstep(.025,.081,abs(t-.27))));
+  // Swept copper threads follow tension in the pleats as the mantle opens.
+  let threadUV=(.43*t+.58*fork+.076*f-.13*hem)*73.;
+  let threadWidth=fwidth(threadUV);
+  let silk=(1.-smoothstep(.043,.093+threadWidth,abs(fract(threadUV)-.5)))*(1.-smoothstep(.08,.51,threadWidth));
+  cloth=mix(cloth,vec3f(1.,.58,.22),wing*silk*(.15+.28*shade)*smoothstep(.03,.24,hem));
   let cap=mix(dye,cloth,step(.0,t));
   let nap=.034*(tooth-.5)+.095*(grain-.5);
   let dry=step(.982,grain)*smoothstep(.46,.79,tooth);
@@ -63,6 +70,8 @@ export class Ink {
   private count = 0
   private first = 0
   readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>
+  readonly feet = uniform(new Vector4())
+  readonly eye = uniform(new Vector3())
   constructor(palette: Pigments) {
     const g = new BufferGeometry()
     const m = new MeshBasicNodeMaterial({
@@ -72,6 +81,21 @@ export class Ink {
       depthTest: false,
       forceSinglePass: true,
     })
+    // Move the leg strokes along their view rays to the true depth
+    // of each boot. This leaves the drawing unchanged in the main view
+    // while the reflected boots meet their soles on the brine plane.
+    m.positionNode = shader<'vec3'>(
+      `
+fn footing(p:vec3f,eye:vec3f,feet:vec4f) -> vec3f {
+ let span=feet.z-feet.x;
+ let a=clamp((p.x-feet.x)*span/max(.001,span*span),0.,1.);
+ let shift=mix(feet.y,feet.w,a)*(1.-smoothstep(.31,.77,p.y));
+ return mix(p,eye,shift/max(.14,eye.z));
+}`,
+      positionGeometry,
+      this.eye,
+      this.feet,
+    )
     m.colorNode = shader<'vec3'>(
       inkCode,
       varying(positionGeometry),

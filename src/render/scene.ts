@@ -13,6 +13,7 @@ import { Terrain } from './terrain'
 import { Traveler } from './traveler'
 import { Pigments } from './materials'
 import { Air } from './air'
+import { Clouds } from './clouds'
 import { Passage } from './passage'
 import { Inspector } from './inspector'
 import { ChaseCamera } from './camera'
@@ -28,6 +29,7 @@ export class Landscape {
   readonly traveler: Traveler
   readonly passage: Passage
   readonly air?: Air
+  readonly clouds?: Clouds
   private overlay?: Inspector
   private debugging = false
   private readonly reflection = new RenderTarget(1, 1, { type: UnsignedByteType, depthBuffer: true })
@@ -40,7 +42,8 @@ export class Landscape {
     this.passage = new Passage(world, m)
     if (world.spec.family === 'wind') {
       this.air = new Air(world, m)
-      this.scene.add(this.air.root)
+      this.clouds = new Clouds(world, m)
+      this.scene.add(this.air.root, this.clouds.mesh)
     }
     this.scene.add(this.traveler.mesh, this.terrain.root, m.dome, this.passage.root)
   }
@@ -75,6 +78,7 @@ export class Landscape {
     const cam = this.camera.lens
     const focus = this.camera.manual ? cam.position : p
     this.air?.update(focus.x, focus.z)
+    this.clouds?.update(focus.x, focus.z, o.quality)
     this.terrain.update(focus.x, focus.z, o.distance)
     m.scout.value.set(p.x, p.z, p.y, p.spread)
     m.update(focus.x, focus.z, time, o.distance, flags)
@@ -138,6 +142,7 @@ export class Landscape {
     this.traveler.dispose()
     this.passage.dispose()
     this.air?.dispose()
+    this.clouds?.dispose()
     this.overlay?.dispose()
     this.pigments.dispose()
     this.reflection.dispose()

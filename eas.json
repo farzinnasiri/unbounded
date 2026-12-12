@@ -15,6 +15,11 @@
       "ios": { "buildConfiguration": "Debug" },
       "android": { "buildType": "apk" }
     },
+    "simulator-internal": {
+      "distribution": "internal",
+      "env": { "APP_VARIANT": "internal" },
+      "ios": { "simulator": true, "buildConfiguration": "Release" }
+    },
     "internal": {
       "distribution": "internal",
       "env": { "APP_VARIANT": "internal" },

@@ -27,27 +27,29 @@ fn wake(p:vec3f,t:vec4f,climate:vec4f) -> vec4f {
   let strength=t.w-2.*wing;
   let salt=1.-climate.x;
   let v=t.y;
-  let printUV=vec2f(u*8.,v*.72);
+  let printUV=vec2f(u*18.,v*.92);
   let fiber=value2(printUV*2.7);
   let lobe=value2(printUV+fiber*.8);
   let width=.106+.143*strength+.21*smoothstep(.04,1.8,age);
   let edge=abs(u)-width-(lobe-.5)*.176;
   let brush=smoothstep(.05,.42,lobe);
-  let crack=1.-smoothstep(.0,.087,abs(edge+.014));
+  let sliver=value2(vec2f(u*93.,v*4.2));
+  let nick=(sliver-.5)*.046;
+  let crack=1.-smoothstep(.0,.072,abs(edge+.014+nick));
   let froth=(.43+.75*fiber)*crack;
   let second=1.-smoothstep(.0,.041,abs(edge-.153-.03*lobe));
   let track=1.-smoothstep(-.079,.024,edge);
-  let core=vec3f(.009,.17,.81)+vec3f(.01,.20,.175)*fiber;
-  let lye=mix(core,vec3f(.061,.63,.94),smoothstep(.04,.37,abs(u)));
+  let core=vec3f(.009,.137,.836)+vec3f(.01,.23,.175)*fiber;
+  let lye=mix(core,vec3f(.061,.63,.94),smoothstep(.085,.37,abs(u)));
   let flash=vec3f(.94,1.,1.);
   var c=mix(vec3f(.96,.72,.44),lye,salt);
-  c=mix(c,flash,clamp(froth*1.35+.24*crack+second+.16*fiber,0.,1.));
-  var a=clamp(.87*track+froth+second*.69*brush,0.,1.);
+  c=mix(c,flash,clamp(froth*1.35+.24*crack+second+.07*fiber+.42*smoothstep(.72,.93,sliver),0.,1.));
+  var a=clamp(.98*track+froth+second*.77*brush,0.,1.);
   let fade=1.-smoothstep(.12,6.8,age);
   let vapor=1.-smoothstep(.0,1.0,abs(u));
   c=mix(c,mix(vec3f(1.,.51,.13),flash,.35+.60*vapor),wing);
   a=mix(a*fade*fade*mix(.58,1.,salt),vapor*.86*(1.-smoothstep(.01,2.1,age)),wing);
-  a*=strength*(.77+.28*brush)*mix(smoothstep(.0,.090,age),1.,wing);
+  a*=strength*(.77+.28*brush)*mix(smoothstep(.0,.046,age),1.,wing);
   return vec4f(toLinear(c)*(.35+.65*climate.y),a);
 }
 ` + noiseCode

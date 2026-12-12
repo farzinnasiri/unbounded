@@ -173,19 +173,21 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   basin+=vec3f(.7,.44,.28)*foam;
   // Laminated blue shale and a dry ochre cap. Lighting is deliberately
   // quantised into printed planes, with thin chips breaking the joins.
-  let shale=mix(vec3f(.008,.152,.348),vec3f(.007,.489,.591),smoothstep(-.33,.18,direct+pigment*.46));
-  let verdigris=mix(shale,vec3f(.093,.637,.604),.68*crisp);
-  let cap=mix(vec3f(.358,.669,.615),vec3f(.988,.868,.588),smoothstep(.006,.15,direct+scatter));
-  let mesa=smoothstep(.836,.935,n.y+scatter+.099*pigment);
+  let shale=mix(vec3f(.003,.180,.387),vec3f(.009,.540,.650),smoothstep(-.33,.18,direct+pigment*.46));
+  let verdigris=mix(shale,vec3f(.081,.687,.638),.75*crisp);
+  let cap=mix(vec3f(.386,.732,.678),vec3f(.997,.895,.68),smoothstep(.006,.15,direct+scatter));
+  let mesa=smoothstep(.764,.841,n.y+scatter+.117*pigment);
   let abrasionValue=.076*brush+.045*wash+.082*chip+.022*dry+.059*grain;
   var loomRock=mix(verdigris,cap,mesa);
   let gold=vec3f(1.,.813,.418);
   let sediment=1.-smoothstep(.0,.023+aa,abs(fract((bed+brush*.49)*.026)-.5));
   loomRock=mix(loomRock,gold,clamp(.14*sediment+.18*abrasion+.071*contour,0.,.45));
-  loomRock+=abrasionValue+pigment*.28+.05*seam;
+  let cliffs=sin(bed*1.52+pigment*8.+.3*chip);
+  let striae=(1.-smoothstep(.0,.11+aa,abs(cliffs)))*(1.-smoothstep(.002,.059,aa));
+  loomRock+=abrasionValue+pigment*.28+.05*seam+.065*striae*(1.-mesa);
   loomRock+=vec3f(.123,.078,.011)*smoothstep(.36,.79,direct)*mesa;
   let mist=exp(-max(0.,p.y)*.019)*.54;
-  loomRock=mix(loomRock,vec3f(.011,.386,.582),mist);
+  loomRock=mix(loomRock,vec3f(.012,.312,.699),mist);
   var c=mix(basin,loomRock,loom);
   let overcast=smoothstep(.56,.62,clouds.r+.16*(clouds.g-.5));
   c*=mix(1.,.81,overcast*(.35+.65*loom));
@@ -212,7 +214,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let fadedSky=mix(horizon,low,smoothstep(0.,.21,d.y));
   c=mix(c,mix(vec3f(.135,.244,.421),fadedSky,day),far);
   c+=grain*.047;
-  let cell=fract(p.xz/(16.*a.w));
+  let cell=fract(p.xz/(${CELLS}.*a.w));
   let cellEdge=min(cell,1.-cell);
   if (debug.x>.5 && min(cellEdge.x,cellEdge.y)<.009) { c=vec3f(1.,.19,.1); }
   if (debug.y>.5) { c=mix(c,.5+.48*cos(log2(a.w)*2.+vec3f(0,2,4)),.44)+phase*.19; }
@@ -221,7 +223,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
 ` + noiseCode
 
 export class Pigments {
-  private readonly print = paper()
+  readonly print = paper()
   readonly fabric = uniform(new Vector2())
   readonly scout = uniform(new Vector4())
   readonly focus = uniform(new Vector2())
@@ -294,7 +296,12 @@ export class Pigments {
       positionWorld.xz.sub(this.vapor.xy.mul(this.climate.w)).mul(0.00165),
     )
     m.colorNode = shader<'vec3'>(
-      rockCode,
+      // Only compile the relevant pigment stack. Uniform branches
+      // would evaluate both sets of terrain chemistry on some backends.
+      rockCode.replace(
+        'let loom=climate.x;',
+        this.world.spec.family === 'wind' ? 'let loom=1.;' : 'let loom=0.;',
+      ),
       positionWorld,
       cameraPosition,
       data,

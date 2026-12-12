@@ -2,7 +2,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
-  DynamicDrawUsage,
   Group,
   Mesh,
   MeshBasicNodeMaterial,
@@ -28,39 +27,46 @@ for (let j = 0; j < streams; j++)
       index.push(a, a - 1, a - ribs, a - ribs, a - 1, a - 1 - ribs)
     }
 const veil = `
-fn loom(p:vec3f,eye:vec3f,f:vec4f,life:vec2f,climate:vec4f) -> vec4f {
+fn loom(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec4f {
   let dist=distance(eye,p);
   let u=f.x;
   let v=f.y;
   let time=climate.w;
-  let up=smoothstep(.35,6.1,f.z);
-  let down=smoothstep(.6,5.,-f.z);
-  let opacity=clamp(f.w*.105,0.,1.);
+  let up=smoothstep(.35,5.,f.z);
+  let down=smoothstep(.6,4.2,-f.z);
+  let speed=clamp(f.w*.122,0.,1.);
   let phase=life.x;
   let seed=life.y;
-  let view=smoothstep(3.,22.,dist)*(1.-smoothstep(122.,271.,dist));
-  let window=smoothstep(.0,.17,v)*(1.-smoothstep(.76,1.,v));
+  // Fade by emission point too, so no distant tip can appear when its
+  // parent cell enters the scrolling window at three cells of separation.
+  let coverage=1.-smoothstep(196.,285.,distance(life.zw,focus));
+  let view=smoothstep(3.,25.,dist)*(1.-smoothstep(154.,281.,dist));
+  let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(7.*u+16.*v-.22*time)*.039;
   let fold=u+drift+sin(18.*v+seed*6.)*.11;
   let stripe=fold*24.4+sin(u*14.+v*9.)*.65;
   let grain=abs(fract(stripe)-.5);
   let width=clamp(fwidth(stripe),.01,.57);
-  let fine=(1.-smoothstep(.012,.065+width,grain))*(1.-smoothstep(.06,.68,width));
+  let fine=(1.-smoothstep(.009,.051+width,grain))*(1.-smoothstep(.04,.51,width));
   let flow=phase-time;
   let ridge=abs(fold+.27*sin(6.6*v+seed));
-  let glint=1.-smoothstep(.003,.018+fwidth(ridge),ridge);
+  let glint=1.-smoothstep(.002,.012+fwidth(ridge),ridge);
   let core=exp(-ridge*5.7);
-  let second=exp(-abs(fold-.51)*58.);
+  let second=exp(-abs(fold-.51)*32.);
   let pulse=.5+.5*cos(flow*.67+12.*u+seed*3.);
-  let beam=smoothstep(.69,.999,pulse)*smoothstep(.23,.99,.5+.5*cos(31.*u+3.*v+seed));
-  let fringe=1.-smoothstep(.59,1.,abs(u));
-  var c=mix(vec3f(.013,.95,.802),vec3f(.66,1.,.51),core);
-  c=mix(c,vec3f(1.,.744,.207),up*.92);
-  c=mix(c,vec3f(.036,.395,1.),down*.95);
-  c=mix(c,vec3f(.978,1.,.858),clamp(glint*.9+fine*.48+beam*.7+second*.47,0.,1.));
-  var alpha=(.049+core*.219+glint*.50+second*.18+fine*.28+beam*.21)*(.76+.33*pulse);
-  alpha*=window*view*fringe*opacity*(1.+.21*up);
-  return vec4f(c*(.32+.81*climate.y),clamp(alpha,0.,.77));
+  let beam=smoothstep(.67,.996,pulse)*smoothstep(.15,.91,.5+.5*cos(24.*u+3.*v+seed));
+  let fringe=1.-smoothstep(.47,1.,abs(u));
+  let ripples=smoothstep(.31,.77,.5+.5*cos(17.*fold+6.*v+.25*flow+seed));
+  // The strokes carry cool descending air, green level wind and the
+  // warmer flashes of updrafts. Distance keeps each ink at its own value.
+  let green=mix(vec3f(.005,.46,.39),vec3f(.062,.995,.675),core);
+  var c=mix(green,vec3f(.84,.72,.084),up*.96);
+  c=mix(c,vec3f(.015,.195,.716),down*.94);
+  let highlight=mix(vec3f(.677,1.,.648),vec3f(1.,.945,.389),up);
+  c=mix(c,highlight,clamp(glint*.97+fine*.20+beam*.28+second*.46,0.,1.));
+  var alpha=(.043+core*.29+glint*.56+second*.28+fine*.129+beam*.26+.096*ripples)*(.81+.29*pulse);
+  alpha*=window*view*coverage*fringe*speed*(.86+.44*up);
+  return vec4f(c*(.36+.73*climate.y),clamp(alpha,0.,.78));
 }
 `
 
@@ -68,14 +74,14 @@ class AirCell {
   readonly geo = new BufferGeometry()
   readonly points = new Float32Array(stride * streams * 3)
   readonly flow = new Float32Array(stride * streams * 4)
-  readonly travel = new Float32Array(stride * streams * 2)
+  readonly travel = new Float32Array(stride * streams * 4)
   readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>
   x = Infinity
   z = Infinity
   constructor(material: MeshBasicNodeMaterial) {
-    this.geo.setAttribute('position', new BufferAttribute(this.points, 3).setUsage(DynamicDrawUsage))
-    this.geo.setAttribute('flow', new BufferAttribute(this.flow, 4).setUsage(DynamicDrawUsage))
-    this.geo.setAttribute('progress', new BufferAttribute(this.travel, 2).setUsage(DynamicDrawUsage))
+    this.geo.setAttribute('position', new BufferAttribute(this.points, 3))
+    this.geo.setAttribute('flow', new BufferAttribute(this.flow, 4))
+    this.geo.setAttribute('progress', new BufferAttribute(this.travel, 4))
     this.geo.setIndex(index)
     this.mesh = new Mesh(this.geo, material)
     this.mesh.renderOrder = 1
@@ -102,8 +108,8 @@ class AirCell {
               ? world.heightScale * (0.42 + 0.59 * rng()) + 10
               : world.heightScale * (1.12 + 0.85 * rng()) + 16
       const phase = rng() * TAU
-      const width = 7 + rng() * 17
-      const step = 5.1 + 2.6 * rng()
+      const width = 9 + rng() * 16
+      const step = 5.7 + 2.6 * rng()
       for (let dir = -1; dir <= 1; dir += 2) {
         let x = originX,
           y = altitude,
@@ -135,8 +141,10 @@ class AirCell {
             flow[id * 4 + 1] = a
             flow[id * 4 + 2] = wind.y
             flow[id * 4 + 3] = strength
-            t[id * 2] = secs
-            t[id * 2 + 1] = phase
+            t[id * 4] = secs
+            t[id * 4 + 1] = phase
+            t[id * 4 + 2] = originX
+            t[id * 4 + 3] = originZ
           }
           const dt = (dir * step) / Math.max(1.5, strength)
           x += dt * wind.x
@@ -171,8 +179,9 @@ export class Air {
       positionWorld,
       cameraPosition,
       attribute('flow', 'vec4'),
-      attribute('progress', 'vec2'),
+      attribute('progress', 'vec4'),
       palette.climate,
+      palette.focus,
     )
   }
   update(x: number, z: number) {

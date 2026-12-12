@@ -46,7 +46,16 @@ describe('world fields', () => {
     const h = (input: Partial<typeof w.spec>) => new World({ ...w.spec, ...input }).height(spot.x, spot.z)
     expect(h({ gravity: 14 })).toBeLessThan(spot.y)
     expect(h({ erosion: 0.95 })).not.toBeCloseTo(spot.y, 2)
-    expect(h({ bearing: 31 })).not.toBeCloseTo(spot.y, 2)
+    // Compare a region. A single launch point can sit on a flat cap
+    // under both wind bearings even when the valleys move by metres.
+    const rotated = new World({ ...w.spec, bearing: 31 })
+    let change = 0
+    for (let i = -10; i <= 10; i++) {
+      const x = spot.x + i * 18,
+        z = spot.z + i * 11
+      change += Math.abs(w.height(x, z) - rotated.height(x, z))
+    }
+    expect(change / 21).toBeGreaterThan(1)
     const night = new World({ ...w.spec, hour: 0 })
     let up = 0,
       down = 0

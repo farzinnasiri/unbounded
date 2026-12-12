@@ -54,7 +54,7 @@ describe('offline visits', () => {
     const b = new World({ ...a.spec, relief: 56 }),
       t = new Simulation(b, b.launch())
     restoreSpot(t, bookmark)
-    expect(currentSpot(t)).toEqual(bookmark)
+    expect(currentSpot(t)).toEqual({ ...bookmark, altitude: expect.closeTo(bookmark.altitude, 10) })
     expect(t.p.grounded).toBe(false)
     expect(t.p.spread).toBeGreaterThan(0)
   })

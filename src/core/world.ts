@@ -89,14 +89,21 @@ export class World implements Environment {
     const weather = 1 - s.erosion
     const weak = weather * (0.24 * fluting + 0.09 * fine + 0.17 * long)
     const crag =
-      cap * (smooth(0.19, 0.53, fault) * 0.47 + smooth(0.48, 0.57, fault) * 0.18) * (0.42 + weather)
+      cap *
+      (smooth(0.19, 0.53, fault) * 0.47 + smooth(0.48, 0.57, fault) * 0.18) *
+      (0.42 + weather) *
+      (0.32 + 0.83 * s.hardness)
     const shelf =
       stratum * (0.53 + 0.15 * long) +
       0.14 * bank +
       0.29 * smooth(0.38, 0.48, raw + 0.025 * fine) +
       0.09 * smooth(0.55, 0.604, raw + 0.026 * fluting) +
       0.12 * smooth(0.83, 1.12, raw)
-    return this.heightScale * (mix(bank, shelf, s.hardness) + cap * weak + crag)
+    const strata = mix(bank, shelf, s.hardness) + cap * weak + crag
+    // Exposed peaks abrade fastest. A resistant surface wears toward
+    // a broad table with a gently undulating cap above fluted walls.
+    const tip = Math.max(0, strata - 1.12)
+    return this.heightScale * (strata - (s.hardness * tip * tip) / (0.18 + tip))
   }
 
   height(x: number, z: number) {
@@ -209,11 +216,14 @@ export class World implements Environment {
             Math.min(sample(245), 132) * 0.28
           score -= Math.max(0, sample(-6) - y - 1) * 11 + 3 * Math.max(0, y - sample(8) - 1.9)
         } else {
-          const tower = Math.max(sample(170, -34), sample(170, 34))
-          score =
-            0.35 * Math.max(left, right) + 0.17 * Math.min(left, right) + Math.min(tower, 110) * 0.55
-          score += Math.min(sample(245), 77) * 0.42 - Math.abs(9 - front) - 5 * sample(48) - 18 * y
-          score += Math.min(19, sample(62, -27) + sample(62, 27)) - 3 * sample(19)
+          // Look for a view along a basin's long axis. Avoid starting
+          // face-on to a cliff and reward a bank on just one side.
+          const tower = Math.max(sample(176, -62), sample(176, 62))
+          const ridge = Math.max(sample(87), front, sample(166))
+          const coast = Math.abs(left - right)
+          score = 0.49 * Math.min(coast, 52) + Math.min(tower, 65) * 0.37 - 2.7 * Math.max(0, ridge - 13)
+          score += Math.min(sample(266), 52) * 0.36 - Math.abs(2 - front) - 7 * sample(48) - 18 * y
+          score += Math.min(16, sample(62, -34) + sample(62, 34)) - 3 * sample(19) - 4 * sample(67)
           score += Math.min(0, this.bed(x, z) + 3) * 0.07
         }
         if (score > best) {
