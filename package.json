@@ -5,7 +5,7 @@
   "main": "index.ts",
   "packageManager": "pnpm@12.16.1",
   "scripts": {
-    "start": "expo start --dev-client --lan --max-workers 2",
+    "start": "expo start --dev-client --scheme unbounded-dev --lan --max-workers 2",
     "dev": "node scripts/dev-portless.mjs",
     "web": "expo start --web --max-workers 2",
     "typecheck": "tsc --noEmit",

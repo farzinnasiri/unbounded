@@ -20,7 +20,10 @@ const config: ExpoConfig = {
   },
   android: { package: id },
   web: { bundler: 'metro', output: 'single' },
-  plugins: ['react-native-webgpu', ['expo-dev-client', { launchMode: 'most-recent' }]],
+  plugins: [
+    'react-native-webgpu',
+    ['expo-dev-client', { launchMode: 'most-recent', addGeneratedScheme: variant === 'development' }],
+  ],
   updates: { enabled: false },
 }
 export default config

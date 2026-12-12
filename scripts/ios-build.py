@@ -161,8 +161,14 @@ def download_app(run_id, folder, profile):
             and info["CFBundleSupportedPlatforms"] == ["iPhoneOS"], "Wrong app or platform")
     require(not list(app.rglob("*.appex")) and not list(app.rglob("*.app"))
             and not list(app.rglob("*.mobileprovision")), "Unexpected nested app, extension or profile")
+    schemes = {scheme for group in info.get("CFBundleURLTypes", [])
+               for scheme in group.get("CFBundleURLSchemes", [])}
     if profile == "internal":
+        require(not schemes.intersection({"unbounded-dev", "exp+unbounded"}),
+                "Internal app must not intercept development links")
         require((app / "main.jsbundle").stat().st_size > 0, "Missing offline bundle")
+    else:
+        require("unbounded-dev" in schemes, "Missing development client link scheme")
     return app, info
 
 
