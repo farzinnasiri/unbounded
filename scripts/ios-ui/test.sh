@@ -36,7 +36,9 @@ function runRide() {
     return 1
   fi
   exportObservations "$ride"
-  xcrun simctl pbpaste "$udid" | python3 "$readReport" "$ride" "$out/$ride-report.json"
+  if [[ "$ride" != video ]]; then
+    xcrun simctl pbpaste "$udid" | python3 "$readReport" "$ride" "$out/$ride-report.json"
+  fi
 }
 
 settings=(-scheme GameControls -project GameControls.xcodeproj
@@ -46,3 +48,20 @@ settings=(-scheme GameControls -project GameControls.xcodeproj
 xcodebuild build-for-testing "${settings[@]}" | tee "$work/build.log" | grep -Ei 'error:|failed|succeeded'
 runRide salt testSaltPrint
 runRide wind testWindLoom
+
+if [[ "${RECORD:-false}" == true ]]; then
+  xcrun simctl io "$udid" recordVideo --codec=h264 "$out/traversal.mp4" > "$work/record.log" 2>&1 &
+  recorder=$!
+  function finishCapture() {
+    kill -INT "$recorder" 2>/dev/null || true
+    wait "$recorder" || true
+  }
+  trap finishCapture EXIT
+  runRide video testRecording
+  finishCapture
+  trap - EXIT
+  if [[ ! -s "$out/traversal.mp4" ]]; then
+    tail -10 "$work/record.log"
+    exit 1
+  fi
+fi

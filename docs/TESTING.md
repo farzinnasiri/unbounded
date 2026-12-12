@@ -27,6 +27,8 @@ Run with one browser at a time. Use the same `PORT` as Metro or supply `QA_URL`.
 | `QA_URL=https://unbounded.farzin-nasiri.workers.dev pnpm run qa production` | Verify the public build omits the development API, switch worlds, disable the network and reload. |
 | `make test-ios-sim` | Launch a release build on a fresh iPhone Simulator. XCUITest pushes the pad, switches families, runs both 30-second tests, copies their JSON and checks for a nonzero audio peak. Inspect `simulator-observations` for screenshots, system errors and reports. |
 
+Use `make test-ios-sim RECORD=true` to include a native Simulator video. [Simulator recording](https://developer.apple.com/library/archive/documentation/IDEs/Conceptual/iOS_Simulator_Guide/InteractingwiththeiOSSimulator/InteractingwiththeiOSSimulator.html) starts after the timing tests, for a separate XCUITest session. It steers on salt, brakes, switches worlds and dives. The recording is for inspecting touch, framing and transitions. Use the JSON from the first two sessions to evaluate cadence.
+
 For a single family set `QA_FAMILY=salt` or `QA_FAMILY=wind`. Use `QA_SEED` for one seed. `QA_SMALL=1` saves CSS-sized screenshots. `QA_DESKTOP=1` selects 1180 × 736. `QA_ADAPTIVE=0`, `QA_QUALITY=ultra` and `QA_RESOLUTION=1` fix the quality settings in timing runs. Use `QA_NO_AIR=1` or `QA_NO_CLOUDS=1` to isolate the cost of a layer. Do not compare frame times across recordings, headless CPU benchmarks and native release play.
 
 ## Reproduce a turn

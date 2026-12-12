@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 PORT ?= 8081
+RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
 	check test typecheck doctor bench bench-hermes qa qa-ui qa-trial qa-stress profile film record replay atlas build-web deploy \
@@ -95,8 +96,8 @@ build-ios-internal: ## Build the offline iPhone app and show its private install
 build-ios-sim: ## Build an unsigned arm64 Simulator app on GitHub
 	rnd build --platform ios --profile development
 
-test-ios-sim: ## Capture a release Simulator launch on the public GitHub runner
-	gh workflow run eas-build.yml --ref main -f platform=ios -f profile=simulator-internal
+test-ios-sim: ## Test both rides on iOS Simulator. RECORD=true adds a separate video
+	gh workflow run eas-build.yml --ref main -f platform=ios -f profile=simulator-internal -f record="$(RECORD)"
 
 build-android-dev: ## Build the Android dev client APK on GitHub
 	rnd build --platform android --profile development-device

@@ -25,6 +25,10 @@ on:
       config_json:
         description: Ignored in favor of the committed eas.json
         type: string
+      record:
+        description: Record a separate Simulator ride after measuring
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -113,6 +117,8 @@ jobs:
       - name: Check startup on a fresh Simulator
         if: inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
         timeout-minutes: 30
+        env:
+          RECORD: ${{ inputs.record }}
         shell: bash
         run: bash scripts/sim-smoke.sh
       - name: Upload Simulator observations

@@ -4,14 +4,17 @@ import XCTest
 // the game. This also catches native touch routing and safe-area regressions.
 final class Traversal: XCTestCase {
     @MainActor
-    func testSaltPrint() { testRide(wind: false) }
+    func testSaltPrint() { ride(family: "salt") }
 
     @MainActor
-    func testWindLoom() { testRide(wind: true) }
+    func testWindLoom() { ride(family: "wind") }
 
     @MainActor
-    private func testRide(wind: Bool) {
-        let family = wind ? "wind" : "salt"
+    func testRecording() { ride(family: "video") }
+
+    @MainActor
+    private func ride(family: String) {
+        let wind = family == "wind"
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.oooflabs.unbounded.internal")
         app.launch()
@@ -30,19 +33,42 @@ final class Traversal: XCTestCase {
             frame.name = name
             add(frame)
         }
-        func runForward() {
+        func push(_ x: CGFloat, _ y: CGFloat, _ duration: TimeInterval) {
             XCTAssertTrue(element("Worlds").waitForExistence(timeout: 45))
             let pad = app.coordinate(withNormalizedOffset: CGVector(dx: 0.219, dy: 0.855))
-            let push = app.coordinate(withNormalizedOffset: CGVector(dx: 0.219, dy: 0.755))
-            pad.press(forDuration: 0.18, thenDragTo: push, withVelocity: .fast, thenHoldForDuration: 4.2)
+            let destination = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+            pad.press(forDuration: 0.15, thenDragTo: destination, withVelocity: .fast, thenHoldForDuration: duration)
         }
 
         XCTAssertGreaterThan(app.frame.height, app.frame.width)
+        if family == "video" {
+            // Use the ordinary interface after both measured rides have
+            // finished. Only this separate run has a video encoder active.
+            let brake = app.coordinate(withNormalizedOffset: CGVector(dx: 0.781, dy: 0.855))
+            for world in ["Salt Print", "Wind Loom"] {
+                tap("Worlds")
+                tap(world)
+                tap("Worlds")
+                tap("Return to start")
+                if world == "Salt Print" {
+                    push(0.219, 0.755, 2.45)
+                    push(0.398, 0.844, 1)
+                    push(0.056, 0.79, 1.15)
+                } else {
+                    push(0.219, 0.755, 5.3)
+                    push(0.219, 0.943, 1.24)
+                    push(0.34, 0.855, 1.5)
+                }
+                brake.press(forDuration: 1.35)
+                XCTAssertTrue(element("Worlds").exists)
+            }
+            return
+        }
         if wind {
             tap("Worlds")
             tap("Wind Loom")
         }
-        runForward()
+        push(0.219, 0.755, 4.2)
         observe(wind ? "wind-glide" : "salt-carve")
         tap("Developer mode")
         tap("Stats")
