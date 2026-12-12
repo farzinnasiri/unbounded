@@ -1,0 +1,106 @@
+import { describe, it, expect } from 'vitest'
+import { Controls, pads, sweep } from '../src/core/controls'
+import { defaults } from '../src/core/config'
+import { currentSpot, readJournal, restoreSpot } from '../src/core/journal'
+import { Simulation, neutral } from '../src/core/sim'
+import { World } from '../src/core/world'
+import { v3 } from '../src/core/math'
+import { Metrics } from '../src/runtime/metrics'
+
+describe('portrait steering', () => {
+  it('keeps finger identities when crossing sides and releases cleanly', () => {
+    const c = new Controls(),
+      pad = pads(393, 852, 34)
+    c.resize(pad)
+    c.down(5, pad.x, pad.y - pad.radius)
+    c.down(11, pad.ringX + pad.radius, pad.y)
+    expect(c.read().drive).toBe(1)
+    expect(c.read().tune).toBeCloseTo(0.5 + Math.PI / 4 / sweep)
+    const tuning = c.input.tune
+    c.drag(5, pad.ringX, pad.y)
+    c.drag(11, pad.ringX, pad.y)
+    expect(c.read()).toMatchObject({ steer: 1, tune: tuning, brake: true })
+    c.release(11)
+    expect(c.read().brake).toBe(false)
+    expect(c.read().steer).toBe(1)
+    c.cancel()
+    expect(c.read()).toEqual(neutral(tuning))
+  })
+  it('handles a floating stick, dead zone, keyboard repeat and brake', () => {
+    const c = new Controls()
+    c.down(1, 111, 200)
+    c.drag(1, 112, 200)
+    expect(c.read().steer).toBe(0)
+    c.drag(1, 111, 235)
+    expect(c.read().drive).toBeLessThan(-0.9)
+    c.release(1)
+    c.keys.add('KeyW')
+    c.keys.add('KeyE')
+    c.keys.add('Space')
+    for (let i = 0; i < 200; i++) c.read()
+    expect(c.read()).toMatchObject({ drive: 1, brake: true, tune: 1 })
+    c.wheel(-1.3)
+    c.keys.clear()
+    expect(c.read()).toEqual(neutral(0))
+  })
+})
+describe('offline visits', () => {
+  it('reconstructs the current height above a changed surface and keeps the motion vector', () => {
+    const a = new World(defaults.wind),
+      spot = a.launch(),
+      s = new Simulation(a, spot)
+    s.place({ ...spot, y: spot.y + 75 }, v3(2, -3, 15))
+    const bookmark = currentSpot(s)
+    const b = new World({ ...a.spec, relief: 56 }),
+      t = new Simulation(b, b.launch())
+    restoreSpot(t, bookmark)
+    expect(currentSpot(t)).toEqual(bookmark)
+    expect(t.p.grounded).toBe(false)
+    expect(t.p.spread).toBeGreaterThan(0)
+  })
+  it('persists two signatures and discards malformed saves, out-of-range preferences and unusable marks', () => {
+    const journal = readJournal(null)
+    journal.current = 'wind'
+    journal.hud = 'full'
+    journal.options.quality = 'balanced'
+    journal.pages.wind.world = { ...defaults.wind, seed: 34 }
+    const json = JSON.stringify(journal)
+    expect(readJournal(json)).toEqual(journal)
+    expect(readJournal(json.slice(0, 20))).toEqual(readJournal(null))
+    const stored = JSON.parse(json)
+    stored.pages.wind.world.basin = 'infinite'
+    stored.pages.salt.mark = { x: 9 }
+    stored.options.fov = -4
+    const safe = readJournal(JSON.stringify(stored))
+    expect(safe.pages.salt.mark).toBeUndefined()
+    expect(safe.pages.wind.world).toEqual(defaults.wind)
+    expect(safe.options.fov).toBeGreaterThanOrEqual(45)
+  })
+})
+describe('telemetry', () => {
+  it('counts submitted frames and ticks separately with honest, sparse GPU samples', () => {
+    const m = new Metrics()
+    for (let i = 0; i < 2400; i++) {
+      if (i % 15 === 0) m.recordGpu(7)
+      m.append(1000 / 60, 2, 0.07, 2.1, true)
+    }
+    const report = m.report()
+    expect(report.samples).toBe(1800)
+    expect(report.gpuMs.samples).toBe(120)
+    expect(report.gpuMs.p50).toBe(7)
+    expect(report.latest.hz).toBeCloseTo(60)
+    expect(report.latest.ticks).toBeCloseTo(120)
+    expect(report.displayPresentMs).toBeNull()
+    m.beginSample()
+    expect(m.report().gpuMs.samples).toBe(0)
+    expect(m.report().gpuMs.p95).toBeNull()
+  })
+  it('steps down under sustained load and restores the requested scale in fixed mode', () => {
+    const m = new Metrics()
+    for (let i = 0; i < 360; i++) m.append(1000 / 32, 4, 0.5, 5, true)
+    expect(m.scale).toBeLessThan(0.9)
+    expect(m.scale).toBeGreaterThanOrEqual(0.52)
+    m.append(16.7, 2, 0.04, 1.3, false)
+    expect(m.scale).toBe(1)
+  })
+})

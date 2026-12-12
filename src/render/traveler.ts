@@ -1,207 +1,555 @@
-import { BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, Mesh, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu'
-import { attribute, cameraPosition, normalWorld, positionWorld, screenUV } from 'three/tsl'
+import { type PerspectiveCamera, Vector3 } from 'three/webgpu'
 import type { World } from '../core/world'
-import { clamp, mix, smooth, TAU, type V3 } from '../core/math'
+import { clamp, mix, smooth, type V3 } from '../core/math'
 import { speed, type Pose } from '../core/sim'
-import { type Pigments, shader } from './materials'
+import { type Pigments } from './materials'
+import { Ink } from './ink'
 
-// Cylindrical pattern pieces in local coordinates. Each row gives the station
-// along the bone, half-width, depth, then an optional offset toward the back.
-type Section = readonly [number,number,number,number?]
-const trousers:Section[]=[[0,.103,.109],[.14,.135,.134],[.49,.126,.132],[.72,.118,.098],[.77,.122,.115],[.92,.1,.116],[1,.082,.09]]
-const shin:Section[]=[[0,.086,.093],[.12,.099,.098],[.21,.097,.113],[.48,.078,.092],[.56,.082,.084],[.62,.067,.078],[1,.052,.06]]
-const sleeve:Section[]=[[0,.098,.101],[.16,.104,.11],[.37,.092,.093],[.73,.074,.09],[.86,.084,.085],[1.04,.075,.078]]
-const wrap:Section[]=[[0,.076,.08],[.14,.08,.08],[.2,.068,.07],[.48,.061,.063],[1,.044,.045]]
-const hand:Section[]=[[0,.039,.037],[.42,.054,.04],[.7,.048,.03],[1,.035,.02],[1.1,.017,.018]]
-const boot:Section[]=[[.02,.083,.176,-.068],[.14,.087,.181,-.068],[.25,.085,.179,-.068],[.34,.079,.157,-.056],[.53,.066,.094,.007],[.71,.075,.087,.0],[.92,.078,.089,.0],[1,.074,.085]]
-const coat:Section[]=[[-.28,.228,.196],[-.12,.244,.173],[.1,.198,.153],[.4,.155,.137],[.73,.192,.15],[.94,.229,.14],[1.03,.168,.126],[1.15,.095,.102]]
-const hood:Section[]=[[-.1,.13,.138,.024],[.03,.198,.165,.029],[.19,.209,.179,.037],[.32,.194,.204,.039],[.57,.157,.194,.022],[.81,.138,.162,.003],[.95,.094,.113,.005],[1,.035,.044,.014],[.997,0,0,.014]]
-const cowl:Section[]=[[-.21,.311,.217,.022],[-.12,.31,.215,.016],[.09,.216,.193,.018],[.22,.243,.211,.024],[.30,.198,.197,.015],[.42,.217,.217,.01],[.55,.139,.152]]
-const red=0xe02a21,scarlet=0xff4326,wine=0x9a1220,gold=0xffcf6e,ink=0x172b3b,sand=0xdf8e61
-const N=12
-const up = new Vector3(0,1,0), right=new Vector3(1,0,0)
+const black = 0x091b30,
+  navy = 0x103451,
+  slate = 0x225472,
+  sea = 0x55acae
+const chili = 0xff4122,
+  ox = 0x9f1022,
+  scar = 0xdb2020,
+  plum = 0x47172a,
+  flame = 0xff7540
+const ochre = 0xffbf5b,
+  lemon = 0xffefb5,
+  hand = 0xd78960
+const up = new Vector3()
+const right = new Vector3()
+const forward = new Vector3()
+const delta = new Vector3()
 
-// The seam, binding, boots, scarf and cloth share one draw. Topology and
-// dyes are written once. The pose streams just positions and normals.
+// The traveler is drawn in a plane normal to the chase lens. Project the
+// foot contacts from the actual slope into this plane, then articulate the
+// drawing from that stance. All layers share a single draw. The camera, contact probes and the
+// foreground pass keep the boots visible when the bank curves up.
 export class Traveler {
-  private geo=new BufferGeometry()
-  private color=new Float32Array(5300*3)
-  private positions=new Float32Array(5300*3)
-  private triangles:number[]=[]
-  private vert=0
-  private built=false
-  private points=Array.from({length:104},()=>new Vector3())
-  private cursor=0
-  private u=new Vector3()
-  private v=new Vector3()
-  private w=new Vector3()
-  private r=new Vector3()
-  readonly mesh:Mesh<BufferGeometry,MeshBasicNodeMaterial>
-  constructor(readonly world:World,palette:Pigments){
-    const material=new MeshBasicNodeMaterial({side:DoubleSide})
-    material.colorNode=shader<'vec3'>(`
-      fn cloth(pos:vec3f,eye:vec3f,norm:vec3f,dye:vec3f,light:vec3f,climate:vec4f,uv:vec2f) -> vec3f {
-        let n=normalize(norm);
-        let v=normalize(eye-pos);
-        let rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),2.6);
-        let lum=dot(n,light);
-        let sky=n.y*.27+.73;
-        let grain=fract(52.982*fract(dot(uv*vec2f(821.,1680.),vec2f(.06711056,.00583715))))-.5;
-        let hue=mix(vec3f(.64,.42,.58),vec3f(1.,.945,.84),smoothstep(-.24,.35,lum));
-        var c=dye*hue*(.83+sky*.31)+vec3f(.02,.047,.07)*(.8-.6*lum);
-        c+=vec3f(1.,.68,.37)*(rim*.27*max(.16,lum+.49)+smoothstep(.76,1.,lum)*.084);
-        c*=mix(vec3f(.68,.58,.75),vec3f(1.),climate.y);
-        return pow(max(c+grain*.052,vec3f(0)),vec3f(2.2));
-      }`,positionWorld,cameraPosition,normalWorld,attribute('dye','vec3'),palette.sun,palette.climate,screenUV)
-    this.mesh=new Mesh(this.geo,material)
-    this.mesh.frustumCulled=false
+  private readonly brush: Ink
+  readonly mesh: Ink['mesh']
+  readonly tips = [new Vector3(), new Vector3()]
+  constructor(
+    readonly world: World,
+    readonly palette: Pigments,
+  ) {
+    this.brush = new Ink(palette)
+    this.mesh = this.brush.mesh
   }
-  private point(x=0,y=0,z=0){return this.points[this.cursor++].set(x,y,z)}
-  private put(x:number,y:number,z:number,rgb:number,shade=1){
-    const i=3*this.vert++
-    this.positions[i]=x;this.positions[i+1]=y;this.positions[i+2]=z
-    if(!this.built){
-      this.color[i]=(rgb>>16)*shade/255
-      this.color[i+1]=(rgb>>8&255)*shade/255
-      this.color[i+2]=(rgb&255)*shade/255
+
+  private leg(
+    x: number,
+    y: number,
+    footX: number,
+    footY: number,
+    side: number,
+    bend: number,
+    glide: number,
+    planted: boolean,
+  ) {
+    const b = this.brush
+    const kx = mix(x, footX, 0.48) + side * (0.059 + bend * 0.105 - 0.072 * glide)
+    const ky = mix(y, footY, 0.46) + 0.085 * bend
+    const front = side > 0
+    const drop = front ? 0.012 : -0.017
+    const ankleY = footY + 0.125
+    const toe = footX + side * (0.118 - 0.071 * glide)
+    if (planted) {
+      b.oval(footX, footY + 0.006, 0.135, 0.022, 0x186c89)
+      b.leaf(
+        footX - 0.17,
+        footY + 0.003,
+        footX - 0.06,
+        footY - 0.019,
+        footX + 0.03,
+        footY + 0.032,
+        footX + 0.16,
+        footY + 0.01,
+        0xd4fafa,
+      )
     }
-  }
-  private join(cols:number,reverse=false){
-    if(this.built)return
-    for(let i=this.vert-cols;i<this.vert-1;i++){
-      const a=i-cols,b=a+1,c=i,d=i+1
-      if(reverse)this.triangles.push(a,c,b,b,c,d)
-      else this.triangles.push(a,b,c,b,d,c)
+    b.line(x, y + 0.057, kx - 0.1 * side, ky + 0.171, kx, ky, 0.128, 0.145, 0.108, black)
+    b.line(
+      x + 0.028 * side,
+      y + 0.04,
+      kx,
+      ky + 0.15,
+      kx + 0.019 * side,
+      ky + 0.025,
+      0.095,
+      0.123,
+      0.092,
+      front ? slate : navy,
+    )
+    b.leaf(
+      x - 0.114 * side,
+      y + 0.013,
+      kx - 0.18 * side,
+      ky + 0.136,
+      kx + 0.146 * side,
+      ky + 0.054,
+      kx + 0.015 * side,
+      ky - 0.04,
+      black,
+    )
+    b.leaf(
+      kx - 0.093 * side,
+      ky + 0.111,
+      kx + 0.1 * side,
+      ky + 0.159,
+      kx - 0.06 * side,
+      ky + 0.038,
+      kx + 0.105 * side,
+      ky + 0.062,
+      front ? sea : slate,
+    )
+    b.line(kx, ky + 0.015, kx + 0.027 * side, ky - 0.08, footX, ankleY, 0.1, 0.078, 0.054, black)
+    b.line(
+      kx + 0.016 * side,
+      ky,
+      kx + 0.056 * side,
+      ky - 0.09,
+      footX + 0.026 * side,
+      ankleY,
+      0.072,
+      0.054,
+      0.03,
+      front ? navy : 0x14293b,
+    )
+    b.line(
+      kx - 0.103,
+      ky + 0.033,
+      kx + 0.003,
+      ky - 0.016,
+      kx + 0.106,
+      ky + 0.057,
+      0.01,
+      0.038,
+      0.009,
+      black,
+    )
+    for (let i = 0; i < 4; i++) {
+      const u = 0.18 + i * 0.181
+      const ax = mix(kx, footX, u) + side * 0.012,
+        ay = mix(ky, ankleY, u)
+      const w = 0.08 - 0.022 * u
+      b.line(
+        ax - w,
+        ay + 0.021,
+        ax,
+        ay - 0.021,
+        ax + w,
+        ay + 0.016,
+        0.001,
+        0.012,
+        0.003,
+        i === 0 ? 0xc88954 : slate,
+        4,
+      )
     }
+    b.line(
+      footX,
+      ankleY + 0.04,
+      footX + 0.017 * side,
+      footY + 0.085,
+      toe,
+      footY + 0.052 + drop,
+      0.067,
+      0.088,
+      0.048,
+      black,
+    )
+    b.oval(footX, footY + 0.076, 0.077, 0.068, black)
+    b.leaf(
+      footX - 0.061 * side,
+      ankleY + 0.022,
+      footX + 0.017 * side,
+      footY + 0.114,
+      footX - 0.095 * side,
+      footY + 0.006,
+      toe,
+      footY + 0.059,
+      navy,
+    )
+    b.line(
+      footX - 0.05 * side,
+      footY + 0.029,
+      footX + 0.043 * side,
+      footY + 0.017,
+      toe + 0.04 * side,
+      footY + 0.02,
+      0.003,
+      0.012,
+      0.001,
+      slate,
+      4,
+    )
+    b.line(
+      footX - 0.067,
+      ankleY + 0.027,
+      footX,
+      ankleY + 0.001,
+      footX + 0.069,
+      ankleY + 0.021,
+      0.002,
+      0.011,
+      0.002,
+      0xb87943,
+      4,
+    )
   }
-  private tailor(a:Vector3,b:Vector3,shape:Section[],rgb:number,second=rgb,kind=0){
-    const axis=this.w.subVectors(b,a)
-    const u=this.u.copy(Math.abs(axis.x)<.95*axis.length()?right:up)
-    const v=this.v.crossVectors(u,axis).normalize()
-    u.crossVectors(axis,v).normalize()
-    const sides=kind===1?20:N
-    for(let j=0;j<shape.length;j++){
-      const [t,rx,rz,offset=0]=shape[j]
-      this.r.copy(a).addScaledVector(axis,t)
-      for(let i=0;i<=sides;i++){
-        const angle=i/sides*TAU
-        const sn=Math.sin(angle),cs=Math.cos(angle)
-        const fold=1+.027*Math.sin(5*angle+j*.56)+.014*Math.sin(8*angle+j*1.14)
-        const x=rx*sn*fold,z=rz*cs*fold+offset
-        const isFace=kind===1&&cs<-.46&&t>.09&&t<.84
-        const dip=kind===2?.042*Math.sin(2*angle+j*.6)+.02*cs:0
-        const color=isFace?(t>.29&&t<.8?sand:ink):kind===3?(j<2?0x101923:j===6?0x885742:rgb):j%3===1?second:rgb
-        this.put(this.r.x+u.x*x+v.x*z,this.r.y+u.y*x+v.y*z+dip,this.r.z+u.z*x+v.z*z,color,1+.065*Math.sin(3*angle+j))
+  private arm(
+    x: number,
+    y: number,
+    side: number,
+    turn: number,
+    carve: number,
+    swing: number,
+    glide: number,
+  ) {
+    const b = this.brush
+    const outer = side * turn
+    const reach = carve * (0.36 + 0.19 * outer)
+    const elbowX = x + side * (0.095 + reach * 0.7 + 0.38 * glide)
+    const elbowY = y - 0.253 + 0.111 * carve - 0.11 * outer + 0.2 * glide + 0.046 * swing
+    const wx = x + side * (0.128 + reach * 1.17 + 0.75 * glide - 0.053 * swing)
+    const wy = elbowY - 0.245 - 0.065 * outer + 0.12 * glide + 0.028 * swing
+    b.line(x, y, elbowX, elbowY + 0.091, elbowX, elbowY, 0.102, 0.107, 0.079, black)
+    b.line(
+      x,
+      y + 0.025,
+      elbowX - 0.014 * side,
+      elbowY + 0.105,
+      elbowX + 0.016 * side,
+      elbowY + 0.043,
+      0.095,
+      0.091,
+      0.073,
+      ox,
+    )
+    b.leaf(
+      x - 0.062 * side,
+      y + 0.044,
+      elbowX + 0.148 * side,
+      elbowY + 0.257,
+      x + 0.003 * side,
+      elbowY + 0.115,
+      elbowX + 0.071 * side,
+      elbowY + 0.039,
+      chili,
+    )
+    b.line(
+      elbowX,
+      elbowY + 0.038,
+      elbowX + (wx - elbowX) * 0.53,
+      elbowY - 0.096,
+      wx,
+      wy,
+      0.066,
+      0.059,
+      0.038,
+      black,
+    )
+    b.line(
+      elbowX + 0.02 * side,
+      elbowY + 0.028,
+      elbowX + (wx - elbowX) * 0.5,
+      elbowY - 0.047,
+      wx + 0.018 * side,
+      wy,
+      0.048,
+      0.045,
+      0.02,
+      hand,
+    )
+    b.line(
+      wx,
+      wy + 0.118,
+      wx - 0.026 * side,
+      wy + 0.06,
+      wx + 0.017 * side,
+      wy - 0.018,
+      0.049,
+      0.048,
+      0.043,
+      black,
+    )
+    b.line(wx - 0.046, wy + 0.044, wx, wy + 0.025, wx + 0.048, wy + 0.044, 0.003, 0.012, 0.003, ochre, 4)
+    const palmX = wx + side * 0.041,
+      palmY = wy - 0.042
+    if (side === 1) {
+      b.halo(palmX, palmY - 0.098, 0.105, 0.032, plum)
+      b.halo(palmX, palmY - 0.098, 0.099, 0.022, ochre)
+      b.line(
+        palmX + 0.044,
+        palmY - 0.023,
+        palmX + 0.098,
+        palmY - 0.061,
+        palmX + 0.087,
+        palmY - 0.133,
+        0.002,
+        0.009,
+        0.001,
+        lemon,
+      )
+    }
+    b.line(wx, wy + 0.013, palmX, palmY + 0.028, palmX, palmY - 0.046, 0.043, 0.039, 0.023, hand)
+    for (let j = 0; j < 3; j++)
+      b.line(
+        palmX + j * 0.014 * side - 0.01,
+        palmY,
+        palmX + side * 0.011,
+        palmY - 0.04,
+        palmX + side * (0.03 + j * 0.017),
+        palmY - 0.086 + 0.008 * j,
+        0.011,
+        0.012,
+        0.004,
+        j === 0 ? plum : hand,
+        4,
+      )
+  }
+
+  private head(x: number, y: number, side: number, time: number, rush: number) {
+    const b = this.brush
+    // Warm faces, cool ink shadows and flyaway locks of different lengths.
+    b.oval(x + side * 0.025, y + 0.076, 0.129, 0.143, hand)
+    b.leaf(
+      x + side * 0.085,
+      y + 0.096,
+      x + side * 0.15,
+      y + 0.031,
+      x + side * 0.091,
+      y - 0.027,
+      x + side * 0.171,
+      y + 0.04,
+      hand,
+    )
+    b.oval(x - side * 0.018, y + 0.12, 0.167, 0.16, black, 17)
+    b.leaf(
+      x - 0.135,
+      y + 0.115,
+      x - 0.127,
+      y + 0.366,
+      x + 0.074,
+      y + 0.026,
+      x + 0.135,
+      y + 0.203,
+      0x11253a,
+    )
+    b.leaf(x + 0.027, y + 0.178, x + 0.137, y + 0.209, x + 0.247, y + 0.126, x + 0.106, y + 0.026, black)
+    for (let j = 0; j < 15; j++) {
+      const a = j / 14
+      const sy = y + 0.028 + 0.22 * a
+      const endX =
+        x - side * (0.21 + 0.068 * Math.sin(j * 3.94) + 0.13 * rush + 0.027 * Math.sin(j + time * 3))
+      const endY = sy + 0.017 + 0.062 * Math.cos(j * 0.85 + time * (2 + 0.1 * j)) + 0.061 * rush
+      const roll = 0.071 * Math.cos(j * 2.7 + 0.26 * time)
+      b.line(
+        x + side * 0.04,
+        sy,
+        x - side * 0.139,
+        sy + roll,
+        endX,
+        endY,
+        0.039,
+        0.031 - 0.01 * a,
+        0.001,
+        j % 4 === 0 ? 0x152b40 : black,
+      )
+      if (j % 3 === 0)
+        b.leaf(
+          x + side * 0.024,
+          sy + 0.015,
+          x - side * 0.158,
+          sy + 0.033 + roll,
+          x - side * 0.165,
+          sy + 0.011 + roll,
+          endX,
+          endY,
+          j % 2 ? 0x355771 : 0x74433e,
+        )
+    }
+    b.line(x - 0.08, y + 0.255, x + 0.077, y + 0.358, x + 0.159, y + 0.136, 0.002, 0.034, 0.002, black)
+    b.leaf(x - 0.05, y + 0.274, x + 0.09, y + 0.359, x + 0.079, y + 0.294, x + 0.148, y + 0.173, 0x814333)
+    b.leaf(x + 0.044, y + 0.23, x + 0.111, y + 0.24, x + 0.069, y + 0.061, x + 0.114, y - 0.027, black)
+    b.oval(x + 0.12 * side, y + 0.011, 0.013, 0.024, ochre, 6)
+  }
+  update(p: Pose, wind: V3, time: number, cam: PerspectiveCamera) {
+    const vel = speed(p),
+      sy = Math.sin(p.yaw),
+      cy = Math.cos(p.yaw)
+    const cross = (wind.x - p.vx) * cy + (wind.z - p.vz) * sy
+    const airspeed = (p.vx - wind.x) * sy - (p.vz - wind.z) * cy
+    const rush = smooth(1, 21, Math.max(0, airspeed))
+    const fast = smooth(2, 12, vel)
+    const glide = smooth(0.03, 0.46, p.airTime) * (0.54 + 0.46 * p.spread)
+    const wing = clamp(p.spread * 1.18) * smooth(0.0, 0.32, p.airTime)
+    const curve = clamp(0.79 * fast + 0.25 * Math.abs(p.turn) + 0.48 * p.landing) * (1 - glide)
+    const gait = p.gait,
+      walk = smooth(0.05, 1.25, vel) * (1 - fast) * (1 - glide)
+    const lean = clamp(p.roll, -0.91, 0.91)
+    const breath = 0.016 * Math.sin(3.2 * time) + 0.043 * walk * Math.sin(2 * gait)
+    const side = lean < -0.19 ? -1 : 1
+    const hipX = 0.179 * lean + 0.055 * Math.sin(gait) * walk
+    const hipY = 0.909 - 0.265 * curve + breath + 0.008 * glide
+    const x = hipX + 0.44 * lean + 0.09 * curve * side
+    const y = hipY + 0.55 - 0.176 * curve - 0.08 * Math.abs(lean) + 0.095 * glide
+    const b = this.brush
+    b.begin()
+    this.mesh.quaternion.copy(cam.quaternion)
+    this.mesh.position.set(p.x, p.y + 0.012, p.z)
+    up.setFromMatrixColumn(cam.matrixWorld, 1)
+    right.setFromMatrixColumn(cam.matrixWorld, 0)
+    forward.setFromMatrixColumn(cam.matrixWorld, 2)
+    const d = delta.subVectors(cam.position, this.mesh.position).dot(forward)
+    const anchorX = delta.dot(right),
+      anchorY = delta.dot(up)
+    for (let k = 0; k < 2; k++) {
+      const sign = k === 0 ? -side : side
+      const step = Math.sin(gait) * sign * walk
+      const sx = sign * (0.169 + curve * 0.373)
+      const sz = step * 0.394 - sign * (0.042 + 0.54 * curve) + 0.076 * curve
+      const tx = cy * sx - sy * sz,
+        tz = sy * sx + cy * sz
+      const ground = p.grounded ? clamp(this.world.height(p.x + tx, p.z + tz) - p.y, -0.46, 0.46) : 0
+      const lift =
+        0.184 * Math.max(0, -sign * Math.cos(gait)) * walk +
+        0.21 * (1 - glide) * smooth(0, 0.1, p.airTime)
+      delta.set(tx, ground + lift, tz)
+      const perspective = d / Math.max(0.24, d - delta.dot(forward))
+      const footX = mix(
+        anchorX + (delta.dot(right) - anchorX) * perspective,
+        sign * 0.109 - 0.48 * lean,
+        glide,
+      )
+      const footY = mix(anchorY + (delta.dot(up) - anchorY) * perspective, 0.09 + 0.041 * sign, glide)
+      this.leg(hipX + 0.094 * sign, hipY, footX, footY, sign, curve, glide, p.grounded)
+    }
+    b.line(hipX, hipY - 0.069, hipX, hipY + 0.24, x, y, 0.245, 0.164, 0.213, black)
+    b.leaf(
+      hipX - 0.206,
+      hipY - 0.145,
+      hipX - 0.19,
+      hipY + 0.046,
+      x + 0.372,
+      hipY + 0.183,
+      x + 0.21,
+      y + 0.004,
+      navy,
+    )
+    b.line(
+      hipX - 0.197,
+      hipY + 0.016,
+      hipX,
+      hipY - 0.025,
+      hipX + 0.211,
+      hipY + 0.012,
+      0.04,
+      0.055,
+      0.041,
+      plum,
+    )
+    b.line(
+      hipX - 0.206,
+      hipY + 0.043,
+      hipX,
+      hipY + 0.008,
+      hipX + 0.207,
+      hipY + 0.037,
+      0.004,
+      0.008,
+      0.003,
+      ochre,
+    )
+    for (let s = -1; s <= 1; s += 2)
+      this.arm(
+        x + 0.207 * s,
+        y - 0.035 - 0.15 * s * lean,
+        s,
+        lean,
+        curve,
+        Math.sin(gait) * s * walk,
+        glide,
+      )
+    const pull = clamp(cross * 0.066 - lean * 1.37 - 0.64 * rush, -1.62, 1.48)
+    const clock = time * (3.46 + Math.min(vel, 30) * 0.195)
+    const swell = clamp(wind.y, -4, 7) * 0.026
+    const cols = 43,
+      rows = 28
+    this.palette.fabric.value.set(wing, clock * 0.56)
+    b.start()
+    for (let j = 0; j <= rows; j++) {
+      const t = j / rows,
+        t2 = t * t
+      const arc = Math.sin(t * Math.PI)
+      const sweep = t * (0.084 + 0.092 * rush) * Math.sin(4.8 * t - clock * 0.75)
+      const width = 0.245 + t * (0.222 + 0.162 * rush) + 0.069 * arc
+      const fan = 2.096 - 0.53 * t + 0.104 * Math.sin(t * 4.8)
+      const billow = Math.sin(6.6 * t - clock * 0.97) * 0.103 * t
+      for (let i = 0; i < cols; i++) {
+        const u = (i / (cols - 1)) * 2 - 1,
+          e = Math.abs(u),
+          e2 = e * e
+        const flank = 0.033 * Math.sin(11 * u + 1) + 0.022 * Math.sin(u * 19) + 0.047 * e
+        const ripple = Math.sin(6 * u - t * 6 + clock * 0.81) * 0.046 * t
+        const drape = (1.017 - 0.574 * rush - 0.165 * curve) * t
+        const coastX = width * u + pull * (t * 0.52 + 0.48 * t2) + sweep
+        const coastY =
+          -drape -
+          0.136 * e -
+          0.21 * u * lean +
+          (billow + ripple + swell - flank) * t +
+          0.125 * rush * arc
+        const wingX = fan * u - 0.13 * lean + 0.023 * e * Math.sin(8 * t - clock)
+        const wingY =
+          -0.1 * e -
+          0.86 * t * (1 - 0.37 * e2) +
+          0.21 * e2 +
+          0.28 * Math.cos(4.1 * u + clock * 0.48) * e2 -
+          fan * u * lean * (0.57 - 0.29 * t) +
+          0.27 * (1 - smooth(0.015, 0.39, e)) * t +
+          0.09 * arc +
+          billow * 0.54 -
+          flank * t
+        const px = x + mix(coastX, wingX, wing),
+          py = y + 0.015 + mix(coastY, wingY, wing)
+        if (j === 0 && (i === 0 || i === cols - 1)) {
+          this.tips[i === 0 ? 0 : 1]
+            .set(px, py, 0)
+            .applyQuaternion(cam.quaternion)
+            .add(this.mesh.position)
+        }
+        b.dot(px, py, chili, u, t)
       }
-      if(j)this.join(sides+1)
+      b.join(cols)
     }
+    // Long split ends move on a slower phase than the body of the mantle.
+    for (let i = -1; i <= 1; i += 2) {
+      const ext = 1.1 - 0.4 * wing
+      const tx = x + pull * ext + i * (0.51 + 0.16 * rush) + 0.24 * Math.sin(clock * 0.54 + i)
+      const ty =
+        y - 1.11 + 0.54 * rush + 0.21 * curve + 0.16 * wing + 0.163 * Math.cos(clock * 0.8 + i) + swell
+      const ax = x + 0.167 * i,
+        ay = y + 0.022
+      const cx = x + 0.21 * i + pull * 0.43,
+        cy = y - 0.64 + 0.31 * rush + 0.06 * Math.sin(clock)
+      b.line(ax, ay, cx, cy, tx, ty, 0.035, 0.038, 0.002, ox, 12)
+      b.leaf(ax, ay, cx - 0.057, cy, cx + 0.015, cy + 0.031, tx, ty, i === 1 ? chili : scar, 11)
+    }
+    this.head(x + 0.068 * lean, y + 0.049, side, time, rush)
+    // Cowl and brooch sit over the wing roots.
+    b.line(x - 0.306, y - 0.123, x - 0.04, y + 0.141, x + 0.294, y - 0.088, 0.026, 0.13, 0.04, ox)
+    b.leaf(x - 0.323, y - 0.101, x - 0.09, y + 0.257, x + 0.04, y - 0.078, x + 0.286, y + 0.005, chili)
+    b.leaf(x - 0.251, y + 0.038, x - 0.028, y - 0.208, x + 0.057, y - 0.062, x + 0.252, y + 0.024, plum)
+    b.leaf(x - 0.26, y - 0.026, x - 0.08, y - 0.17, x + 0.021, y + 0.052, x + 0.191, y + 0.032, scar)
+    b.line(x - 0.21, y + 0.038, x - 0.073, y + 0.157, x + 0.216, y + 0.053, 0.002, 0.023, 0.002, flame)
+    b.halo(x + 0.193, y - 0.044, 0.038, 0.012, ochre)
+    b.leaf(x + 0.175, y - 0.061, x + 0.201, y - 0.1, x + 0.22, y - 0.118, x + 0.186, y - 0.169, ochre)
+    b.finish()
   }
-  private brass(hand:Vector3){
-    for(let j=0;j<=18;j++){
-      const a=j/18*TAU
-      for(let i=0;i<=6;i++){
-        const b=i/6*TAU,r=.085+.014*Math.cos(b)
-        this.put(hand.x+Math.cos(a)*r,hand.y+Math.sin(a)*r-.076,hand.z+.014*Math.sin(b),gold)
-      }
-      if(j)this.join(7)
-    }
+  dispose() {
+    this.brush.dispose()
   }
-  update(p:Pose,wind:V3,time:number){
-    this.vert=0;this.cursor=0
-    const vel=speed(p), sy=Math.sin(p.yaw), cy=Math.cos(p.yaw)
-    const localWind = (wind.x-p.vx)*cy+(wind.z-p.vz)*sy
-    const tailWind = (p.vx-wind.x)*sy-(p.vz-wind.z)*cy
-    const rush=smooth(0,18,Math.max(0,tailWind))
-    const fast=smooth(2,12,vel)
-    const glide=smooth(.03,.46,p.airTime)*(.54+.46*p.spread)
-    const open=clamp(p.spread*1.18)*smooth(.0,.25,p.airTime)
-    const low=clamp(.65*fast+.25*Math.abs(p.turn)+.48*p.landing)
-    const gait=p.gait,walk=smooth(.05,1.25,vel)*(1-fast)*(1-glide)
-    const breathe=.012*Math.sin(3.2*time)+.032*walk*Math.sin(2*gait)
-    const leaning=clamp(p.roll,-.84,.84)
-    const tilt=low*.72+glide*(.81-p.pitch*.56)-p.pitch*.17
-    const hip=this.point(.12*leaning,.945-.285*low+breathe+.37*glide,.065*low+.13*glide)
-    const shoulder=this.point(hip.x+.37*leaning,hip.y+.54*Math.cos(tilt)-.09*Math.abs(leaning),hip.z-.54*Math.sin(tilt))
-    const head=this.point(shoulder.x+.056*leaning,shoulder.y+.388-.12*glide,shoulder.z-.069-.19*glide)
-    this.tailor(hip,shoulder,coat,0x243241,0x2a3241)
-    this.tailor(shoulder,head,hood,red,wine,1)
-    this.tailor(shoulder,head,cowl,0xba1821,scarlet,2)
-    for(let side=-1;side<=1;side+=2){
-      const step=Math.sin(gait)*side*walk
-      const x=side*(.124+low*.225+.075*glide)
-      const z=step*.36-side*.39*low+.095*low
-      const floor=p.grounded?clamp(this.world.height(p.x+cy*x-sy*z,p.z+sy*x+cy*z)-p.y,-.46,.46):0
-      const toe=this.point(mix(x,side*.098,glide),mix(floor+.024+.147*Math.max(0,-side*Math.cos(gait))*walk+.19*(1-glide)*smooth(0,.1,p.airTime),hip.y-.30+.06*side,glide),mix(z,hip.z+.79,glide))
-      const ankle=this.point().copy(toe).addScaledVector(up,.144).addScaledVector(this.point(0,.04,-.11),glide)
-      const root=this.point().copy(hip).addScaledVector(right,side*.116)
-      const knee=this.point().lerpVectors(root,ankle,.5)
-      const bend=Math.sqrt(Math.max(.003,.438**2-.25*ankle.distanceToSquared(root)))
-      knee.z-=bend*(1-glide);knee.x+=side*bend*.31;knee.y-=bend*.61*glide
-      this.tailor(root,knee,trousers,0x203346,0x293d4d)
-      this.tailor(knee,ankle,shin,0x273446,0x3e4543)
-      this.tailor(toe,this.point().lerpVectors(ankle,knee,.43),boot,0x382836,0x222331,3)
-      const arm=this.point(shoulder.x+side*.211,shoulder.y-.055-leaning*side*.17,shoulder.z+side*low*.067)
-      const span=.11+.36*low+.26*glide
-      const elbow=this.point(arm.x+side*span*.54,arm.y-.281+.21*glide,arm.z+.047+step*.18+.16*low)
-      const wrist=this.point(arm.x+side*span,arm.y-.531+.455*glide-.069*leaning*side,arm.z+step*.38-.032+.24*glide)
-      const tip=this.point().lerpVectors(elbow,wrist,1.46)
-      this.tailor(arm,elbow,sleeve,0x353343,0x483538)
-      this.tailor(elbow,wrist,wrap,0x60443c,0x936749)
-      this.tailor(wrist,tip,hand,sand)
-      if(side===1)this.brass(tip)
-    }
-    const blow=clamp(localWind*.074-leaning*.95,-1.2,1.2)
-    // A pleated mantle sweeps into a single cambered airfoil. Wave travel
-    // starts at the collar and reaches the free hem later. Gusts skew it.
-    const cols=41,rows=28
-    const beat=time*(4+Math.min(vel,30)*.19)
-    for(let j=0;j<=rows;j++){
-      const t=j/rows
-      for(let i=0;i<cols;i++){
-        const u=(i/(cols-1))*2-1, e=Math.abs(u),e2=e*e
-        const scallop=.06*Math.sin(10*u+1)+.035*Math.sin(u*19)+.085*Math.abs(u)
-        const breadth=mix(.232+.26*t+.20*t*rush,2.1-.63*t+.17*Math.sin(t*5.2),open)
-        const span=u*breadth
-        const ruffle=(.038+.037*t)*Math.sin(14*u+.51*Math.sin(4*t-beat)+2*t)
-        const swell=Math.sin(t*8.6+u*1.9-beat)*(.065+.056*rush)*t
-        const sweep=(.23+.6*rush+.21*glide)*(1-open)+.86*open
-        const x=shoulder.x+span+blow*t*t*(.83-.64*open)+t*(.047+.056*rush)*Math.sin(6*t-beat*.75)
-        const drop=1.28*(1-rush*.79)*(1-open)*(1-glide*.62)*t
-        const camber=(.19*Math.sin(Math.PI*t)+.18*e2-.13*t-.032+.081*Math.sin(4*e-beat*.48)*e)*open
-        const y=shoulder.y+.052-drop*(1+scallop)-e*.13*(1-open)-span*leaning*(.65-.36*t)+camber+swell+ruffle*sweep + .041*t*wind.y
-        const z=shoulder.z+.148+t*(1.9*sweep+.11)*(1-scallop-.34*e2*open)+.61*e2*open+.065*(1-e)+ruffle*(1-sweep)+.08*Math.sin(4*u-beat)*t
-        let dye=i===1||i===cols-2||j===rows-1?0xff9551:j===rows||i===0||i===cols-1?0x70182b:Math.abs(u)<.23?0xd2181c:red
-        if(j===4+Math.round(9*(1-e))&&i%3!==0)dye=0xff6040
-        this.put(x,y,z,dye,.94+.061*Math.cos(15*u+t)+.055*t)
-      }
-      if(j)this.join(cols,true)
-    }
-    for(let side=-1;side<=1;side+=2){
-      for(let i=0;i<=33;i++){
-        const t=i/33
-        const q=beat*.76+t*-6.6+side*.91
-        const swing=blow*(.94+.34*rush)+.28*Math.sin(q)
-        const x=shoulder.x+side*(.073+.25*t)+t*swing
-        const y=shoulder.y+.135+t*(-1.16*(1-rush)*(1-open)+.17*Math.sin(q+side*.7)+.056*wind.y)
-        const z=shoulder.z+.233+t*(.74+1.65*rush+.32*side+.38*glide)
-        const breadth=.064*(1-.5*t)*Math.cos(1.7*t+.4*Math.sin(q))
-        this.put(x-breadth,y+.042*Math.sin(q),z,wine)
-        this.put(x+breadth,y-.042*Math.sin(q),z+.033,side===1?scarlet:0xdf1a1d)
-        if(i)this.join(2)
-      }
-    }
-    if(!this.built){
-      if(this.vert*3>this.positions.length)throw Error('Tailoring buffer overflow')
-      this.geo.setAttribute('position',new BufferAttribute(this.positions.subarray(0,this.vert*3),3).setUsage(DynamicDrawUsage))
-      this.geo.setAttribute('dye',new BufferAttribute(this.color.subarray(0,this.vert*3),3))
-      this.geo.setIndex(this.triangles)
-      this.triangles=[]
-      this.built=true
-    }
-    this.geo.attributes.position.needsUpdate=true
-    this.geo.computeVertexNormals()
-    this.mesh.position.set(p.x,p.y,p.z)
-    this.mesh.rotation.y=-p.yaw
-  }
-  dispose(){this.geo.dispose();this.mesh.material.dispose()}
 }

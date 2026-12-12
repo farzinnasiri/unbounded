@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import QRCode from 'qrcode'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -136,7 +137,13 @@ async function install() {
   const page = origin + '/install/' + id
   const code = await new Promise((resolve) => qr.generate(page, { small: true }, resolve))
   writeFileSync(output, page + '\n\n' + code + '\n', { mode: 0o600, flag: 'wx' })
-  console.log('Private install link and QR saved to', output)
+  const image = output.replace(/\.txt$/, '.png')
+  writeFileSync(
+    image,
+    await QRCode.toBuffer(page, { margin: 4, width: 600, errorCorrectionLevel: 'M' }),
+    { mode: 0o600, flag: 'wx' },
+  )
+  console.log('Private install link and QR saved to', output, image)
   const checksum = digest.digest('hex')
   await verifyInstall(page, metadata, checksum)
   console.log('Verified the iPhone install page, manifest and downloaded IPA SHA-256', checksum)

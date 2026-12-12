@@ -1,0 +1,311 @@
+import { useEffect, useMemo, useReducer } from 'react'
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import Svg, { Path } from 'react-native-svg'
+import { speed } from '../core/sim'
+import type { Game } from '../runtime/game'
+import type { Hud } from './Lab'
+import { Section, color, shared } from './labControls'
+
+const ms = (n: number | null) => (n === null ? '—' : n.toFixed(2))
+const hz = (n: number) => (n ? n.toFixed(1) + ' Hz' : '—')
+
+// One bar per submitted frame. Keep the ordinate fixed so a stall can't rescale the trace.
+function FrameGraph({ game, small = false }: { game: Game; small?: boolean }) {
+  const count = small ? 64 : 120
+  const samples = game.metrics.recent(count)
+  const paths = ['', '', '']
+  samples.forEach((value, i) => {
+    const band = value > 1000 / 30 ? 2 : value > 18 ? 1 : 0
+    paths[band] += `M${count - samples.length + i + 0.5} 50V${Math.max(0, 50 - value).toFixed(2)}`
+  })
+  return (
+    <View
+      style={styles.graph}
+      accessible
+      accessibilityLabel={`Submission intervals, last ${samples.length} frames`}
+    >
+      <Svg width="100%" height={small ? 28 : 64} viewBox={`0 0 ${count} 50`} preserveAspectRatio="none">
+        {paths.map((d, i) =>
+          d ? (
+            <Path
+              key={i}
+              d={d}
+              fill="none"
+              stroke={[color.mint, color.brass, color.coral][i]}
+              strokeWidth={0.74}
+            />
+          ) : null,
+        )}
+        <Path d={`M0 33.33H${count}`} stroke={color.ivory} strokeWidth={1} strokeDasharray="1.5 1.5" />
+      </Svg>
+    </View>
+  )
+}
+
+function pose(game: Game) {
+  const { p, world } = game.sim
+  return {
+    contact: p.grounded ? 'Grounded' : 'Airborne',
+    speed: speed(p).toFixed(1) + ' m/s',
+    altitude: p.y.toFixed(1) + ' m',
+    agl: Math.max(0, p.y - world.height(p.x, p.z)).toFixed(1) + ' m',
+  }
+}
+
+function Forces({ game, small = false }: { game: Game; small?: boolean }) {
+  const { forces, wind } = game.sim
+  const size = small ? [styles.cell, styles.small] : styles.cell
+  const format = (n: number) => (Math.abs(n) < 0.05 ? '0.0' : n.toFixed(Math.abs(n) < 1000 ? 1 : 0))
+  return (
+    <View style={styles.table}>
+      <View style={styles.line}>
+        {['m/s²', 'X', 'Y', 'Z'].map((name, i) => (
+          <Text key={name} style={[size, i === 0 && styles.first, { color: color.brass }]}>
+            {name}
+          </Text>
+        ))}
+      </View>
+      {Object.entries({ ...forces, wind }).map(([name, v]) => {
+        const air = name === 'wind'
+        return (
+          <View key={name} style={styles.line}>
+            <Text style={[size, styles.first, { color: air ? color.mint : color.muted }]}>
+              {air ? 'Wind m/s' : name[0].toUpperCase() + name.slice(1)}
+            </Text>
+            {[v.x, v.y, v.z].map((n, i) => (
+              <Text key={i} style={[size, air && { color: color.mint }]}>
+                {format(n)}
+              </Text>
+            ))}
+          </View>
+        )
+      })}
+    </View>
+  )
+}
+
+function Live({ game }: { game: Game }) {
+  const { width, height } = useWindowDimensions()
+  const wide = height < 475 && width >= 540
+  const m = game.metrics.live
+  const p = pose(game)
+  return (
+    <View pointerEvents="none" style={[styles.live, wide && styles.wide]}>
+      <View style={[styles.summary, wide && { width: 192 }]}>
+        <View style={shared.row}>
+          <Text style={[styles.small, { color: color.mint }]}>{p.contact}</Text>
+          <Text style={styles.small}>{p.speed}</Text>
+        </View>
+        <View style={shared.row}>
+          <Text style={styles.small}>Alt {p.altitude}</Text>
+          <Text style={styles.small}>AGL {p.agl}</Text>
+        </View>
+        <FrameGraph game={game} small />
+        <View style={shared.row}>
+          <Text style={styles.small}>{ms(m.interval)} ms</Text>
+          <Text style={styles.small}>Sim {hz(m.ticks)}</Text>
+        </View>
+        <View style={shared.row}>
+          <Text style={styles.small}>CPU sim / draw</Text>
+          <Text style={styles.small}>
+            {ms(m.simulation)} / {ms(m.render)} ms
+          </Text>
+        </View>
+        <View style={shared.row}>
+          <Text style={styles.small}>
+            GPU {ms(m.gpu)}
+            {m.gpu !== null ? ' ms' : ''}
+          </Text>
+          <Text style={styles.small}>Lost {m.dropped.toFixed(2)} s</Text>
+        </View>
+      </View>
+      <Forces game={game} small />
+    </View>
+  )
+}
+
+export function Telemetry({ game, hud, open }: { game: Game; hud: Hud; open: () => void }) {
+  // Poll the short trace independently from the renderer. Only the paused lab sorts percentiles.
+  const [, sample] = useReducer((n) => n + 1, 0)
+  useEffect(() => {
+    if (hud === 'hidden') return
+    let previous = Math.round(game.metrics.live.hz)
+    const timer = setInterval(() => {
+      const now = Math.round(game.metrics.live.hz)
+      if (hud === 'full' || now !== previous) sample()
+      previous = now
+    }, 250)
+    return () => clearInterval(timer)
+  }, [game, hud])
+  if (hud === 'hidden') return null
+  const fps = Math.round(game.metrics.live.hz)
+  return (
+    <View pointerEvents="box-none" style={styles.anchor}>
+      <Pressable
+        onPress={open}
+        accessibilityRole="button"
+        accessibilityLabel="Developer mode"
+        accessibilityHint="Opens the field lab and pauses play"
+        hitSlop={9}
+        style={({ pressed }) => [styles.chip, pressed && shared.dim]}
+      >
+        <View
+          style={[
+            styles.beacon,
+            { backgroundColor: fps > 54 ? color.mint : fps ? color.brass : color.ivory },
+          ]}
+        />
+        <Text style={styles.metric}>{fps || '–'} FPS</Text>
+      </Pressable>
+      {hud === 'full' && <Live game={game} />}
+    </View>
+  )
+}
+
+function Reading({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={[shared.row, styles.reading]}>
+      <Text style={shared.label}>{label}</Text>
+      <Text selectable style={shared.number}>
+        {value}
+      </Text>
+    </View>
+  )
+}
+
+export function Overview({ game }: { game: Game }) {
+  const report = useMemo(() => game.metrics.report(), [game])
+  const m = game.metrics.live,
+    p = pose(game)
+  const timings = {
+    Submit: report.submittedMs,
+    'Sim CPU': report.simulationMs,
+    'Draw CPU': report.renderCpuMs,
+    GPU: report.gpuMs,
+  }
+  return (
+    <>
+      <Section>Frame pacing</Section>
+      <View style={styles.rates}>
+        {[
+          ['Submitted', hz(m.hz)],
+          ['Simulation', hz(m.ticks)],
+          ['Dropped', m.dropped.toFixed(2) + ' s'],
+        ].map(([label, value]) => (
+          <View key={label} style={styles.rate}>
+            <Text style={shared.note}>{label}</Text>
+            <Text style={styles.rateValue}>{value}</Text>
+          </View>
+        ))}
+      </View>
+      <FrameGraph game={game} />
+      <Text style={shared.note}>
+        Last {Math.min(120, report.samples)} intervals · 16.7 ms guide · 50 ms cap
+      </Text>
+      <Text style={shared.note}>
+        FPS measures render submissions. OS display timing is unavailable. Dropped time is skipped
+        simulation time.
+      </Text>
+      <Section>{`Timings · ${report.samples} samples`}</Section>
+      <View style={styles.line}>
+        {['ms', 'p50', 'p95', 'p99', 'Max'].map((name, i) => (
+          <Text key={name} style={[styles.cell, i === 0 && styles.first, { color: color.brass }]}>
+            {name}
+          </Text>
+        ))}
+      </View>
+      {Object.entries(timings).map(([label, t]) => (
+        <View key={label} style={styles.line}>
+          <Text style={[styles.cell, styles.first, { color: color.muted }]}>{label}</Text>
+          {[t.p50, t.p95, t.p99, t.worst].map((n, i) => (
+            <Text key={i} style={styles.cell}>
+              {ms(n)}
+            </Text>
+          ))}
+        </View>
+      ))}
+      <Text style={shared.note}>
+        {report.gpuMs.p50 === null
+          ? 'GPU timing unavailable.'
+          : 'GPU times use periodic timestamp queries.'}
+      </Text>
+      <Section>Renderer</Section>
+      <Reading label="Render size" value={`${m.width} × ${m.height} px`} />
+      <Reading label="Adaptive scale" value={Math.round(game.metrics.scale * 100) + '%'} />
+      <Reading
+        label="Tracked GPU memory"
+        value={m.bytes ? (m.bytes / 1048576).toFixed(1) + ' MiB' : '—'}
+      />
+      <Reading label="Terrain chunks" value={String(m.chunks)} />
+      <Reading label="Draw calls" value={String(m.calls)} />
+      <Reading label="Triangles" value={m.triangles.toLocaleString('en-US')} />
+      <Section>Traveler</Section>
+      <Reading label={p.contact} value={p.speed} />
+      <Reading label="Altitude" value={p.altitude} />
+      <Reading label="Above ground" value={p.agl} />
+      <Section>Forces & local wind</Section>
+      <Forces game={game} />
+    </>
+  )
+}
+
+const styles = StyleSheet.create({
+  anchor: { alignItems: 'flex-end' },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 33,
+    paddingHorizontal: 13,
+    gap: 8,
+    borderRadius: 22,
+    backgroundColor: '#09293e90',
+    borderWidth: 0.8,
+    borderColor: '#f6f7ed55',
+  },
+  beacon: { width: 6, height: 6, borderRadius: 5 },
+  metric: {
+    color: '#fffef2',
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.45,
+  },
+  live: {
+    position: 'absolute',
+    right: 0,
+    top: 41,
+    width: 216,
+    padding: 10,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: '#07232ee3',
+    gap: 7,
+  },
+  wide: { flexDirection: 'row', width: 424, gap: 16 },
+  summary: { gap: 3, justifyContent: 'space-between', flexGrow: 1 },
+  graph: { backgroundColor: color.well, borderRadius: 5, overflow: 'hidden' },
+  table: { flexGrow: 1 },
+  line: { flexDirection: 'row', alignItems: 'center' },
+  cell: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 25,
+    color: color.ivory,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  small: {
+    flexShrink: 1,
+    fontSize: 10.5,
+    lineHeight: 14,
+    color: color.ivory,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  first: { flex: 1.55, textAlign: 'left' },
+  rates: { flexDirection: 'row', paddingBottom: 9 },
+  rate: { flex: 1, gap: 2 },
+  rateValue: { color: color.mint, fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  reading: { minHeight: 32 },
+})

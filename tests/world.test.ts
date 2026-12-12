@@ -1,0 +1,204 @@
+import { describe, it, expect } from 'vitest'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { defaults, signature } from '../src/core/config'
+import { random, v3, length } from '../src/core/math'
+import { World } from '../src/core/world'
+import {
+  BASE,
+  CELLS,
+  SIDE,
+  layout,
+  indices,
+  Terrain,
+  sampleTile,
+  levelsFor,
+  type Tile,
+} from '../src/render/terrain'
+
+describe('world fields', () => {
+  it('reconstructs the same elevations, normals, wetness, wind and spawn independent of sample order', () => {
+    for (const family of ['salt', 'wind'] as const) {
+      const a = new World(defaults[family]),
+        b = new World(signature(JSON.parse(JSON.stringify(a.spec))))
+      const rng = random(80391)
+      const points = Array.from({ length: 110 }, () => [rng() * 7000 - 3500, rng() * 7000 - 3500])
+      const inspect = (w: World, [x, z]: number[]) => {
+        const n = w.normal(x, z, v3()),
+          h = w.height(x, z)
+        return [w.bed(x, z), h, n, w.grip(x, z, n), w.windAt(x, h + 11, z, v3())]
+      }
+      const first = points.map((p) => inspect(a, p))
+      expect(
+        points
+          .reverse()
+          .map((p) => inspect(b, p))
+          .reverse(),
+      ).toEqual(first)
+      expect(a.launch()).toEqual(b.launch())
+      expect(a.launch().y).toBeCloseTo(a.height(a.launch().x, a.launch().z), 6)
+      const alt = new World({ ...a.spec, seed: a.spec.seed + 1 })
+      expect(points.some(([x, z]) => Math.abs(a.height(x, z) - alt.height(x, z)) > 10)).toBe(true)
+    }
+  })
+  it('keeps gravity, erosion, prevailing wind, heat and material grip coupled to their fields', () => {
+    const w = new World(defaults.wind),
+      spot = w.launch()
+    const h = (input: Partial<typeof w.spec>) => new World({ ...w.spec, ...input }).height(spot.x, spot.z)
+    expect(h({ gravity: 14 })).toBeLessThan(spot.y)
+    expect(h({ erosion: 0.95 })).not.toBeCloseTo(spot.y, 2)
+    expect(h({ bearing: 31 })).not.toBeCloseTo(spot.y, 2)
+    const night = new World({ ...w.spec, hour: 0 })
+    let up = 0,
+      down = 0
+    for (let i = -12; i <= 12; i++)
+      for (let j = -12; j <= 12; j++) {
+        const drift = w.thermal(i * 25, j * 25, 22)
+        up = Math.max(up, drift)
+        down = Math.min(down, drift)
+        expect(Math.abs(night.thermal(i * 25, j * 25, 22))).toBeLessThanOrEqual(Math.abs(drift))
+      }
+    expect(up).toBeGreaterThan(6)
+    expect(down).toBeLessThan(-1)
+    const salt = new World(defaults.salt)
+    let min = Infinity,
+      max = 0
+    for (let i = 0; i < 200; i++) {
+      const n = salt.normal(i * 8, -37, v3())
+      expect(length(n)).toBeCloseTo(1, 7)
+      const grip = salt.grip(i * 8, -37, n)
+      min = Math.min(min, grip)
+      max = Math.max(max, grip)
+    }
+    expect(max).toBeGreaterThan(2 * min)
+  })
+  it('has a continuous wind field at thermal grid boundaries and includes still air', () => {
+    const w = new World(defaults.wind)
+    const still = new World({ ...w.spec, wind: 0, convection: 0 })
+    for (let i = -5; i <= 5; i++) {
+      const x = i * 0.56 * w.spec.wavelength + 38 * 0.022 * w.spec.wind * w.air.x
+      const u = w.windAt(x - 0.00001, 38, 53, v3()),
+        v = w.windAt(x + 0.00001, 38, 53, v3())
+      expect(Math.hypot(u.x - v.x, u.y - v.y, u.z - v.z)).toBeLessThan(0.001)
+      expect(still.windAt(x, 35, 18, v3())).toEqual(v3())
+    }
+  })
+  it('rejects invalid signatures without trusting extra fields', () => {
+    for (const bad of [
+      { seed: 1.55 },
+      { seed: -1 },
+      { seed: 2 ** 32 },
+      { lift: NaN },
+      { drag: undefined },
+      { version: 3 },
+      { family: 'moon' },
+      { gravity: 0 },
+      { hour: 25 },
+    ]) {
+      expect(() => signature({ ...defaults.wind, ...bad })).toThrow()
+    }
+    expect(signature({ ...defaults.salt, debug: true })).toEqual(defaults.salt)
+    expect(signature({ ...defaults.wind, seed: 0 }).seed).toBe(0)
+  })
+})
+
+const w = new World(defaults.wind)
+function sample(t: Tile) {
+  const pos = new Float32Array(SIDE * SIDE * 3),
+    field = new Float32Array(SIDE * SIDE * 4),
+    parent = new Float32Array(SIDE * SIDE * 4)
+  sampleTile(w, t, pos, field, parent, new Float64Array((SIDE + 4) ** 2))
+  return { pos, field, parent }
+}
+describe('terrain lattice', () => {
+  it('renders samples from collision, with identical data across neighboring tiles', () => {
+    const t = { x: -3, z: 2, level: 0, key: '', border: 0 }
+    const a = sample(t),
+      b = sample({ ...t, x: -2 })
+    for (let j = 0; j < SIDE * SIDE; j++) {
+      const x = a.pos[j * 3],
+        z = a.pos[j * 3 + 2]
+      expect(a.pos[j * 3 + 1]).toBe(Math.fround(w.height(x, z)))
+      expect(a.field[j * 4 + 2]).toBe(Math.fround(w.bed(x, z)))
+    }
+    for (let j = 0; j < SIDE; j++) {
+      const end = j * SIDE + CELLS,
+        start = j * SIDE
+      expect(a.pos.slice(end * 3, end * 3 + 3)).toEqual(b.pos.slice(start * 3, start * 3 + 3))
+      expect(a.field.slice(end * 4, end * 4 + 4)).toEqual(b.field.slice(start * 4, start * 4 + 4))
+    }
+  })
+  it('maps every morphed vertex to the matching coarse triangle including diagonal midpoints', () => {
+    const t = { x: -2, z: 0, level: 0, key: '', border: 1 }
+    const a = sample(t),
+      b = sample({ ...t, x: -1, level: 1 })
+    for (let j = 0; j < SIDE; j++)
+      for (let i = 0; i < SIDE; i++) {
+        const v = i + j * SIDE
+        const m = Math.floor(i / 2) + Math.ceil(j / 2) * SIDE,
+          n = Math.ceil(i / 2) + Math.floor(j / 2) * SIDE
+        expect(a.parent[v * 4]).toBeCloseTo((b.pos[m * 3 + 1] + b.pos[n * 3 + 1]) / 2, 4)
+        expect(a.parent[v * 4 + 2]).toBeCloseTo((b.field[m * 4] + b.field[n * 4]) / 2, 4)
+        expect(a.parent[v * 4 + 3]).toBeCloseTo((b.field[m * 4 + 1] + b.field[n * 4 + 1]) / 2, 4)
+      }
+  })
+  it('has no holes, flipped winding or odd-index vertices on a stitched boundary', () => {
+    for (let border = 0; border < 16; border++) {
+      const a = indices(border)
+      let total = 0,
+        bad = 0
+      for (let j = 0; j < a.length; j += 3) {
+        const x = a[j] % SIDE,
+          z = Math.floor(a[j] / SIDE)
+        const twiceArea =
+          (Math.floor(a[j + 1] / SIDE) - z) * ((a[j + 2] % SIDE) - x) -
+          ((a[j + 1] % SIDE) - x) * (Math.floor(a[j + 2] / SIDE) - z)
+        if (twiceArea < 0) bad++
+        total += twiceArea
+      }
+      for (const index of a) {
+        const x = index % SIDE,
+          z = Math.floor(index / SIDE)
+        if (((x === 0 && border & 1) || (x === CELLS && border & 2)) && z % 2) bad++
+        if (((z === 0 && border & 4) || (z === CELLS && border & 8)) && x % 2) bad++
+      }
+      expect(bad).toBe(0)
+      expect(total).toBe(CELLS * CELLS * 2)
+    }
+  })
+  it('covers the same outer footprint with non-overlapping nested rings on either side of zero', () => {
+    const rng = random(12)
+    for (let i = 0; i < 18; i++) {
+      const tiles = layout((rng() - 0.5) * 800, (rng() - 0.5) * 800, 4)
+      const slots = new Set<string>()
+      for (const t of tiles) {
+        const w = 2 ** t.level
+        for (let z = 0; z < w; z++)
+          for (let x = 0; x < w; x++) {
+            const key = t.x * w + x + '/' + (t.z * w + z)
+            if (slots.has(key)) throw Error('Overlapping rings')
+            slots.add(key)
+          }
+      }
+      expect(slots.size).toBe(64 * 64)
+    }
+  })
+  it('reuses a bounded pool through crossings, revisits, warps and changes in draw distance', () => {
+    const material = new MeshBasicNodeMaterial()
+    const pool = new Terrain(w, material)
+    const expected = 64 + (levelsFor(1250) - 1) * 48
+    for (const x of [0, 0.1, BASE * CELLS - 0.001, BASE * CELLS, 200, -50, -260, 30000, -9000, 0]) {
+      pool.update(x, 52, 1250)
+      expect(pool.allocated).toBe(expected)
+      expect(pool.count).toBe(expected)
+      pool.update(x, 52, 1250)
+      expect(pool.lastGenerated).toBe(0)
+    }
+    pool.update(0, 52, 440)
+    expect(pool.count).toBeLessThan(expected)
+    pool.update(-6, 13, 1250)
+    expect(pool.allocated).toBe(expected)
+    pool.dispose()
+    material.dispose()
+    expect(pool.allocated).toBe(0)
+  })
+})

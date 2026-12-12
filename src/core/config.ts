@@ -2,50 +2,114 @@ export type Family = 'salt' | 'wind'
 export const titles = { salt: 'Salt Print', wind: 'Wind Loom' } as const
 // SI units. Wind bearing is the direction air moves toward, clockwise from -Z.
 export const ranges = {
-  gravity: [1, 26], friction: [0, 0.9], density: [0, 5], wind: [0, 32], bearing: [0, 360],
-  convection: [0, 24], lift: [0, 2], drag: [0, 2],
-  wavelength: [100, 640], relief: [0, 235], warp: [0, 1.6], erosion: [0, 1], basin: [-0.9,0.8],
-  hardness: [0, 1], haze: [0.1, 2.5], hour: [0, 24],
+  gravity: [1, 26],
+  friction: [0, 0.9],
+  density: [0, 5],
+  wind: [0, 32],
+  bearing: [0, 360],
+  convection: [0, 24],
+  lift: [0, 2],
+  drag: [0, 2],
+  wavelength: [100, 640],
+  relief: [0, 235],
+  warp: [0, 1.6],
+  erosion: [0, 1],
+  basin: [-0.9, 0.8],
+  hardness: [0, 1],
+  haze: [0.1, 2.5],
+  hour: [0, 24],
 } as const
 export type Law = keyof typeof ranges
 export type Signature = { version: 1; family: Family; seed: number } & Record<Law, number>
 export const defaults: Record<Family, Signature> = {
   salt: {
-    version: 1, family: 'salt', seed: 421,
-    gravity: 10.2, friction: 0.018, density: 0.38, wind: 3.2, bearing: 245, convection: 1,
-    lift: 0.32, drag: 0.27, wavelength: 259, relief: 73, warp: 0.81,
-    erosion: 0.44, basin: -0.07, hardness: 0.12, haze: 0.76, hour: 10,
+    version: 1,
+    family: 'salt',
+    seed: 421,
+    gravity: 10.2,
+    friction: 0.018,
+    density: 0.38,
+    wind: 3.2,
+    bearing: 245,
+    convection: 1,
+    lift: 0.32,
+    drag: 0.27,
+    wavelength: 259,
+    relief: 73,
+    warp: 0.81,
+    erosion: 0.44,
+    basin: -0.07,
+    hardness: 0.12,
+    haze: 0.76,
+    hour: 10,
   },
   wind: {
-    version: 1, family: 'wind', seed: 1957,
-    gravity: 8.35, friction: 0.19, density: 2.7, wind: 8, bearing: 212, convection: 14.5,
-    lift: 1.05, drag: 0.74, wavelength: 349, relief: 133, warp: 1.08,
-    erosion: 0.29, basin: -0.39, hardness: 0.79, haze: 1.12, hour: 16.25,
+    version: 1,
+    family: 'wind',
+    seed: 1957,
+    gravity: 8.35,
+    friction: 0.19,
+    density: 2.7,
+    wind: 8,
+    bearing: 212,
+    convection: 14.5,
+    lift: 1.05,
+    drag: 0.74,
+    wavelength: 349,
+    relief: 133,
+    warp: 1.08,
+    erosion: 0.29,
+    basin: -0.39,
+    hardness: 0.79,
+    haze: 1.12,
+    hour: 16.25,
   },
 }
-export function signature(value:unknown): Signature {
-  if(!value || typeof value !== 'object') throw new Error('Expected a world object')
+export function signature(value: unknown): Signature {
+  if (!value || typeof value !== 'object') throw new Error('Expected a world object')
   const s = value as Signature
-  if(s.version !== 1 || (s.family !== 'salt' && s.family !== 'wind')) throw new Error('Unknown world or version')
-  if(!Number.isInteger(s.seed) || s.seed<0 || s.seed>0xffffffff) throw new Error('Seed must be an unsigned 32-bit integer')
-  const result = {...defaults[s.family],seed:s.seed}
-  for(const name of Object.keys(ranges) as Law[]){
-    const [min,max]=ranges[name]
-    if(!Number.isFinite(s[name]) || s[name]<min || s[name]>max) throw new Error(name+' must be between '+min+' and '+max)
-    result[name]=s[name]
+  if (s.version !== 1 || (s.family !== 'salt' && s.family !== 'wind'))
+    throw new Error('Unknown world or version')
+  if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff)
+    throw new Error('Seed must be an unsigned 32-bit integer')
+  const result = { ...defaults[s.family], seed: s.seed }
+  for (const name of Object.keys(ranges) as Law[]) {
+    const [min, max] = ranges[name]
+    if (!Number.isFinite(s[name]) || s[name] < min || s[name] > max)
+      throw new Error(name + ' must be between ' + min + ' and ' + max)
+    result[name] = s[name]
   }
   return result
 }
-export type Quality = 'eco'|'balanced'|'ultra'
+export type Quality = 'eco' | 'balanced' | 'ultra'
 export type Options = {
-  sensitivity: number; follow: number; fov: number; bank: number; distance: number
-  quality: Quality; resolution: number; adaptive: boolean; reducedMotion: boolean
+  sensitivity: number
+  follow: number
+  fov: number
+  bank: number
+  distance: number
+  quality: Quality
+  resolution: number
+  adaptive: boolean
+  reducedMotion: boolean
 }
 export const preferences: Options = {
-  sensitivity: 1, follow: 1, fov: 63, bank: 1, distance: 1250,
-  quality: 'ultra', resolution: 1, adaptive: true, reducedMotion: false,
+  sensitivity: 1,
+  follow: 1,
+  fov: 63,
+  bank: 1,
+  distance: 1250,
+  quality: 'ultra',
+  resolution: 1,
+  adaptive: true,
+  reducedMotion: false,
 }
 export const debugFlags = {
-  collision:false, normals:false, wind:false, motion:false, chunks:false, lod:false,
+  collision: false,
+  normals: false,
+  wind: false,
+  motion: false,
+  chunks: false,
+  lod: false,
 }
 export type DebugFlags = typeof debugFlags

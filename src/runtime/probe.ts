@@ -1,56 +1,127 @@
-import { Vector3 } from 'three/webgpu'
-import { DT, type Input } from '../core/sim'
+import { fromByteArray } from 'base64-js'
+import { encode } from 'fast-png'
+import { RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
+import { DT, speed, type Input } from '../core/sim'
 import { v3, type V3 } from '../core/math'
-import { signature, type Signature } from '../core/config'
+import { signature, type Signature, type DebugFlags } from '../core/config'
 import type { Viewpoint } from '../render/camera'
 import type { Game } from './game'
 
-export type Segment={ticks:number;input?:Partial<Input>}
-export function attachProbe(game:Game){
-  const state=()=>({
-    tick:game.sim.tick,world:{...game.land.world.spec},pose:{...game.sim.p},input:{...game.controls.input},
-    distance:game.sim.distance,wind:{...game.sim.wind},normal:{...game.sim.n},
-    forces:JSON.parse(JSON.stringify(game.sim.forces)),suspended:game.suspended,
-    view: {eye:game.land.camera.lens.position.toArray(),target:game.land.camera.target.toArray()},
+export type Segment = { ticks: number; input?: Partial<Input> }
+export function attachProbe(game: Game) {
+  const state = () => ({
+    tick: game.sim.tick,
+    world: { ...game.land.world.spec },
+    pose: { ...game.sim.p },
+    input: { ...game.controls.input },
+    distance: game.sim.distance,
+    speed: speed(game.sim.p),
+    options: { ...game.options },
+    flags: { ...game.flags },
+    agl: game.sim.p.y - game.land.world.height(game.sim.p.x, game.sim.p.z),
+    recoveries: game.sim.recoveries,
+    wind: { ...game.sim.wind },
+    normal: { ...game.sim.n },
+    forces: JSON.parse(JSON.stringify(game.sim.forces)),
+    suspended: game.suspended,
+    view: { eye: game.land.camera.lens.position.toArray(), target: game.land.camera.target.toArray() },
   })
-  const advance=(ticks:number,inputs?:Partial<Input>)=>{
-    if(!Number.isInteger(ticks)||ticks<0||ticks>216000)throw Error('Invalid tick count')
+  const advance = (ticks: number, inputs?: Partial<Input>) => {
+    if (!Number.isInteger(ticks) || ticks < 0 || ticks > 216000) throw Error('Invalid tick count')
     game.play(false)
-    const s=game.sim
-    const input={drive:0,steer:0,tune:game.controls.input.tune,brake:false,...inputs}
-    game.controls.input.tune=input.tune
-    for(let i=0;i<ticks;i++){
-      s.step(input,game.options.sensitivity)
-      if(i%2===1)game.land.camera.update(s.world,s.p,game.options,DT*2,game.land.camera.lens.aspect)
+    const s = game.sim
+    const input = { drive: 0, steer: 0, tune: game.controls.input.tune, brake: false, ...inputs }
+    game.controls.input.tune = input.tune
+    for (let i = 0; i < ticks; i++) {
+      s.step(input, game.options.sensitivity)
+      if (s.tick % 2 === 0)
+        game.land.camera.update(s.world, s.p, game.options, DT * 2, game.land.camera.lens.aspect)
     }
+    game.controls.changed()
     game.refresh()
     return state()
   }
-  const api={
-    state,advance,
-    pause:()=>game.play(false),resume:()=>game.play(true),
-    reset:()=>game.restart(),
-    load:async(value:Signature)=>game.load(signature(value)),
-    seed:async(seed:number)=>game.load(signature({...game.land.world.spec,seed})),
-    replay:(steps:Segment[])=>{game.play(false);game.restart();for(const part of steps)advance(part.ticks,part.input);return state()},
-    camera:(v:Viewpoint|null)=>{game.land.camera.reset();game.land.camera.manual=v;game.refresh()},
-    project:(p:V3)=>{
-      const q=new Vector3().copy(p).project(game.land.camera.lens)
-      return {x:.5+q.x*.5,y:.5-q.y*.5,visible:Math.abs(q.x)<=1&&Math.abs(q.y)<=1&&q.z>=0&&q.z<=1}
-    },
-    inspect:(x:number,z:number,y=game.land.world.height(x,z)+1)=>{
-      const w=game.land.world,n=w.normal(x,z,v3())
-      return {bed:w.bed(x,z),height:w.height(x,z),normal:n,wind:w.windAt(x,y,z,v3()),friction:w.grip(x,z,n)}
-    },
-    metrics:()=>game.metrics.report(),startMetrics:()=>game.metrics.reset(),
-    capture:()=>{
+  const api = {
+    state,
+    advance,
+    flags: (flags: Partial<DebugFlags>) => {
+      for (const key of Object.keys(game.flags) as (keyof DebugFlags)[]) {
+        if (typeof flags[key] === 'boolean') game.flags[key] = flags[key]
+      }
       game.refresh()
-      const el=game.context.canvas
-      if('toDataURL' in el)return el.toDataURL('image/png')
-      return {tick:game.sim.tick,view:state().view}
-    }
+    },
+    place: (at: V3 & { yaw: number }, velocity = v3()) => {
+      game.play(false)
+      game.sim.place(at, velocity)
+      game.land.camera.reset()
+      game.refresh()
+      return state()
+    },
+    pause: () => game.play(false),
+    resume: () => game.play(true),
+    reset: () => game.restart(),
+    load: async (value: Signature) => game.load(signature(value)),
+    seed: async (seed: number) => game.load(signature({ ...game.land.world.spec, seed })),
+    replay: (steps: Segment[]) => {
+      game.play(false)
+      game.restart()
+      for (const part of steps) advance(part.ticks, part.input)
+      return state()
+    },
+    camera: (v: Viewpoint | null) => {
+      game.land.camera.reset()
+      game.land.camera.manual = v
+      game.refresh()
+    },
+    project: (p: V3) => {
+      const q = new Vector3().copy(p).project(game.land.camera.lens)
+      return {
+        x: 0.5 + q.x * 0.5,
+        y: 0.5 - q.y * 0.5,
+        visible: Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1 && q.z >= 0 && q.z <= 1,
+      }
+    },
+    inspect: (x: number, z: number, y = game.land.world.height(x, z) + 1) => {
+      const w = game.land.world,
+        n = w.normal(x, z, v3())
+      return {
+        bed: w.bed(x, z),
+        height: w.height(x, z),
+        normal: n,
+        wind: w.windAt(x, y, z, v3()),
+        friction: w.grip(x, z, n),
+      }
+    },
+    metrics: () => game.metrics.report(),
+    startMetrics: () => game.metrics.beginSample(),
+    capture: async (readback = false) => {
+      game.refresh()
+      const el = game.context.canvas
+      if (!readback && 'toDataURL' in el) return el.toDataURL('image/png')
+      // Both backends can read back a one-off target, including Hermes
+      // where there is no HTMLCanvasElement. The live surface remains intact.
+      const r = game.renderer,
+        { width, height } = game.metrics.live
+      const target = new RenderTarget(width, height)
+      target.texture.colorSpace = SRGBColorSpace
+      const old = r.getRenderTarget()
+      try {
+        r.setRenderTarget(target)
+        r.render(game.land.scene, game.land.camera.lens)
+        r.setRenderTarget(old)
+        const data = await r.readRenderTargetPixelsAsync(target, 0, 0, width, height)
+        if (!(data instanceof Uint8Array) || data.length !== width * height * 4)
+          throw Error('Unexpected framebuffer format')
+        return 'data:image/png;base64,' + fromByteArray(encode({ width, height, channels: 4, data }))
+      } finally {
+        r.setRenderTarget(old)
+        target.dispose()
+      }
+    },
   }
-  const g=globalThis as typeof globalThis & {__unbounded?:typeof api}
-  g.__unbounded=api
-  return ()=>{if(g.__unbounded===api)delete g.__unbounded}
+  const g = globalThis as typeof globalThis & { __unbounded?: typeof api }
+  g.__unbounded = api
+  return () => {
+    if (g.__unbounded === api) delete g.__unbounded
+  }
 }

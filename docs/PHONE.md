@@ -22,7 +22,7 @@ Dev and Internal install side by side and keep separate saves. Both Android buil
 
 For a disconnected test, run `make build-ios-internal` and install the app using its own QR. Close Metro, enable Airplane Mode, launch Unbounded Internal, play, quit and relaunch. Check that the world and progress survive.
 
-Use `make builds` to find GitHub run IDs. If a cloud build succeeded and the local step was interrupted, use `make build-ios-dev BUILD=<run-id>` or `make build-ios-internal BUILD=<run-id>` at the matching commit within one day. The private link and terminal QR are saved in `~/.config/unbounded/install-<run-id>.txt`. Anyone with the link can download the IPA, which contains the provisioning profile. Keep the file and QR private.
+Use `make builds` to find GitHub run IDs. If a cloud build succeeded and the local step was interrupted, use `make build-ios-dev BUILD=<run-id>` or `make build-ios-internal BUILD=<run-id>` at the matching commit within one day. The private link and terminal QR are saved in `~/.config/unbounded/install-<run-id>.txt` with a scannable PNG beside it. Anyone with the link can download the IPA, which contains the provisioning profile. Keep the file and QR private.
 
 ## How builds work
 

@@ -1,0 +1,246 @@
+import { describe, it, expect } from 'vitest'
+import { type Signature, defaults } from '../src/core/config'
+import { dot, length, unit, v3, set, type V3 } from '../src/core/math'
+import { World, type Environment } from '../src/core/world'
+import {
+  Simulation,
+  Clock,
+  neutral,
+  DT,
+  HZ,
+  speed,
+  aerodynamics,
+  interpolate,
+  type Input,
+} from '../src/core/sim'
+import { HISTORY } from '../src/core/trace'
+
+const origin = { x: 0, y: 0, z: 0, yaw: 0 }
+function field(
+  opts: Partial<Signature> = {},
+  height = (x: number, z: number) => 0 * (x + z),
+  wind = v3(),
+): Environment {
+  const spec = { ...defaults.salt, friction: 0, density: 0, wind: 0, ...opts }
+  return {
+    spec,
+    height,
+    grip: () => spec.friction,
+    normal: (x, z, out) =>
+      unit(
+        set(
+          out,
+          height(x - 0.001, z) - height(x + 0.001, z),
+          0.002,
+          height(x, z - 0.001) - height(x, z + 0.001),
+        ),
+      ),
+    windAt: (_x, _y, _z, out) => set(out, wind.x, wind.y, wind.z),
+  }
+}
+function run(s: Simulation, seconds: number, patch: Partial<Input> = {}) {
+  const input = { ...neutral(s.p.tune), ...patch }
+  for (let i = 0; i < Math.round(seconds * HZ); i++) s.step(input)
+  return s.p
+}
+const energy = (s: Simulation) => 0.5 * speed(s.p) ** 2 + s.p.y * s.world.spec.gravity
+
+describe('fixed-step integrator', () => {
+  it('replays an identical clocked sequence at 24, 30, 60, 90, 120 and 144 Hz', () => {
+    const world = new World(defaults.salt)
+    const start = world.launch()
+    const sample = (fps: number) => {
+      const s = new Simulation(world, start)
+      const clock = new Clock()
+      const i = neutral(0.64)
+      const tick = () => {
+        i.steer = Math.sin(s.tick * 0.006) * 0.86
+        i.drive = s.tick < 798 ? 1 : 0
+        s.step(i)
+      }
+      for (let j = 0; j < fps * 15; j++) clock.advance(1 / fps, tick)
+      expect(s.tick).toEqual(1800)
+      return [s.p, s.distance, s.trace.ago(22)]
+    }
+    const ref = sample(60)
+    for (const hz of [24, 30, 90, 120, 144]) expect(sample(hz)).toEqual(ref)
+  })
+  it('caps catch-up during a long interruption and reports lost time', () => {
+    const c = new Clock()
+    expect(c.advance(1.7, () => {})).toBe(12)
+    expect(c.dropped).toBeCloseTo(1.6)
+    expect(c.alpha).toBeCloseTo(0)
+  })
+  it('interpolates yaw across the short arc', () => {
+    const s = new Simulation(field(), origin)
+    s.previous.yaw = 3.12
+    s.p.yaw = -3.12
+    expect(interpolate(s.previous, s.p, 0.5, s.frame).yaw).toBeCloseTo(Math.PI)
+  })
+  it('uses the exact ballistic trajectory in vacuum for different gravity', () => {
+    for (const gravity of [3.7, 9.81, 22]) {
+      const s = new Simulation(field({ gravity }), origin)
+      s.place({ ...origin, y: 110 }, v3(2, 7, -4))
+      const p = run(s, 2)
+      expect(p.y).toBeCloseTo(110 + 7 * 2 - gravity * 2, 8)
+      expect(p.vy).toBeCloseTo(7 - 2 * gravity, 8)
+      expect(p.x).toBeCloseTo(4, 8)
+    }
+  })
+  it('restores a safe pose without propagating NaN or impossible velocity', () => {
+    const s = new Simulation(field(), origin)
+    s.p.z = NaN
+    run(s, 0.1)
+    expect(s.p.z).toBe(0)
+    s.p.vx = 99999
+    run(s, 0.1)
+    expect(s.recoveries).toEqual(2)
+    expect(speed(s.p)).toBe(0)
+  })
+})
+describe('edge and contact', () => {
+  it('holds still without input and responds to a light push in both regimes', () => {
+    for (const family of ['salt', 'wind'] as const) {
+      const world = new World(defaults[family])
+      const sim = new Simulation(world, world.launch())
+      run(sim, 4)
+      expect(sim.distance).toBeLessThan(0.02)
+      const floor = new Simulation(
+        field({ friction: world.spec.friction, gravity: world.spec.gravity }),
+        origin,
+      )
+      run(floor, 3, { drive: 0.2 })
+      expect(speed(floor.p)).toBeGreaterThan(0.45)
+      expect(speed(floor.p)).toBeLessThan(2.2)
+    }
+  })
+  it('coasts under low friction, brakes, then stays stopped', () => {
+    const s = new Simulation(field({ friction: 0.014 }), origin)
+    s.place(origin, v3(0, 0, -18))
+    run(s, 6)
+    expect(speed(s.p)).toBeGreaterThan(16)
+    run(s, 2, { brake: true })
+    expect(speed(s.p)).toBe(0)
+    const z = s.p.z
+    run(s, 2)
+    expect(s.p.z).toBe(z)
+  })
+  it('steers velocity with the edge while charging a small friction cost', () => {
+    const turn = (tune: number) => {
+      const s = new Simulation(field(), origin, tune)
+      s.place(origin, v3(0, 0, -21))
+      run(s, 0.84, { steer: 0.87 })
+      return s
+    }
+    const skid = turn(0),
+      edge = turn(1)
+    expect(speed(skid.p)).toBeCloseTo(21, 8)
+    expect(speed(edge.p)).toBeLessThanOrEqual(21)
+    expect(edge.p.vx).toBeGreaterThan(skid.p.vx + 5)
+    expect(speed(edge.p)).toBeGreaterThan(20.3)
+  })
+  it('turns potential energy into speed downhill, then climbs a bank', () => {
+    const bowl = (x: number, z: number) => 0.01 * z * z + x * 0
+    const s = new Simulation(field({ gravity: 9.81 }, bowl), origin)
+    s.place({ x: 0, z: 25, y: 6.25, yaw: 0 }, v3(0, -1, -2))
+    const e = energy(s)
+    let fastest = 0
+    for (let i = 0; i < 5 * HZ; i++) {
+      s.step(neutral(0))
+      fastest = Math.max(fastest, speed(s.p))
+      expect(energy(s)).toBeLessThanOrEqual(e + 1e-6)
+    }
+    expect(fastest).toBeGreaterThan(11)
+    expect(s.p.z).toBeLessThan(-10)
+    expect(s.p.y).toBeGreaterThan(1)
+  })
+  it('launches at a real convex lip and returns without adding energy', () => {
+    const h = (_x: number, z: number) => 14 * Math.exp((-z * z) / 450)
+    const s = new Simulation(field({ gravity: 9.81 }, h), origin)
+    s.place({ ...origin, y: 14 }, v3(0, 0, -19))
+    const e = energy(s)
+    let gap = 0
+    for (let i = 0; i < 6 * HZ; i++) {
+      s.step(neutral(0))
+      const d = s.p.y - h(s.p.x, s.p.z)
+      gap = Math.max(gap, d)
+      expect(d).toBeGreaterThanOrEqual(-1e-6)
+      expect(energy(s)).toBeLessThanOrEqual(e + 1e-6)
+    }
+    expect(gap).toBeGreaterThan(1)
+    expect(s.p.grounded).toBe(true)
+  })
+  it('reaches and lands a jump in the synthesized salt seed', () => {
+    const w = new World(defaults.salt),
+      s = new Simulation(w, w.launch(), 0.38)
+    const input = { ...neutral(0.38), drive: 1 }
+    let gap = 0,
+      landed = false
+    for (let i = 0; i < 21 * HZ; i++) {
+      s.step(input)
+      gap = Math.max(gap, s.p.y - w.height(s.p.x, s.p.z))
+      if (gap > 1 && s.p.grounded) landed = true
+    }
+    expect(landed).toBe(true)
+    expect(s.trace.count).toBe(HISTORY)
+    expect(s.trace.ago(0).tick).toBe(s.tick)
+    s.restart()
+    expect(s.trace.count).toBe(0)
+  })
+})
+describe('aerodynamic response', () => {
+  it('lift responds to relative airflow and bank, conserves energy without drag', () => {
+    const w = field({ ...defaults.wind, drag: 0 }),
+      s = new Simulation(w, origin)
+    s.p.spread = 1
+    function compute(wind: V3) {
+      const v = v3(0, 0, -14),
+        lift = v3(),
+        drag = v3()
+      aerodynamics(w, s.p, wind, v, 0, lift, drag)
+      return { v, lift, drag }
+    }
+    const calm = compute(v3())
+    expect(length(calm.v)).toBeCloseTo(14, 10)
+    expect(dot(calm.drag, calm.drag)).toBe(0)
+    expect(compute(v3(0, 0, 9)).lift.y).toBeGreaterThan(calm.lift.y)
+    expect(length(compute(v3(0, 0, -14)).lift)).toBe(0)
+    s.p.roll = 0.63
+    expect(compute(v3()).lift.x).toBeGreaterThan(0)
+  })
+  it('trades height for speed while diving and climbs in rising air', () => {
+    function flight(input: number, up: number) {
+      const w = field({ ...defaults.wind }, undefined, v3(0, up, 0))
+      const s = new Simulation(w, origin, 0.85)
+      s.place({ ...origin, y: 155 }, v3(0, 0, -15))
+      s.p.spread = 0.85
+      s.p.airTime = 3
+      run(s, 4, { drive: input })
+      return s
+    }
+    const calm = flight(0, 0),
+      dive = flight(1, 0),
+      thermal = flight(0, 6)
+    expect(dive.p.y).toBeLessThan(calm.p.y - 10)
+    expect(speed(dive.p)).toBeGreaterThan(speed(calm.p) + 4)
+    expect(thermal.p.y).toBeGreaterThan(158)
+    expect(calm.p.y).toBeLessThan(155)
+  })
+  it('does not manufacture energy during an unpowered still-air glide', () => {
+    const w = field({ ...defaults.wind, drag: 0 })
+    const s = new Simulation(w, origin, 0.89)
+    s.place({ ...origin, y: 180 }, v3(0, 0, -18))
+    const start = energy(s)
+    for (let i = 0; i < 12 / DT; i++) s.step({ ...neutral(0.89), steer: 0.5 * Math.sin(i / 120) })
+    expect(Math.abs(energy(s) - start) / start).toBeLessThan(1e-10)
+  })
+  it('catches air on a synthesized Wind Loom ridge without a jump impulse', () => {
+    const world = new World(defaults.wind),
+      s = new Simulation(world, world.launch(), 0.79)
+    const p = run(s, 4, { drive: 1 })
+    expect(p.y - world.height(p.x, p.z)).toBeGreaterThan(15)
+    expect(p.spread).toBeGreaterThan(0.68)
+    expect(length(s.forces.drive)).toBe(0)
+    expect(s.wind).toEqual(world.windAt(s.previous.x, s.previous.y + 0.9, s.previous.z, v3()))
+  })
+})

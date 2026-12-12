@@ -13,7 +13,8 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'dark',
   backgroundColor: '#0a2531',
   ios: {
-    bundleIdentifier: id, supportsTablet: false,
+    bundleIdentifier: id,
+    supportsTablet: false,
     infoPlist: { ITSAppUsesNonExemptEncryption: false, CADisableMinimumFrameDurationOnPhone: true },
   },
   android: { package: id },

@@ -1,0 +1,104 @@
+import { type Family, type Signature, type Options, preferences, defaults, signature } from './config'
+import type { Simulation } from './sim'
+import { clamp } from './math'
+
+export type Spot = {
+  x: number
+  z: number
+  yaw: number
+  altitude: number
+  tune: number
+  vx: number
+  vy: number
+  vz: number
+}
+export type Page = { world: Signature; last?: Spot; mark?: Spot }
+export type Journal = {
+  current: Family
+  pages: Record<Family, Page>
+  options: Options
+  hud: 'hidden' | 'fps' | 'full'
+}
+export const storageKey = 'unbounded:traverse:1'
+export function currentSpot(sim: Simulation): Spot {
+  const { p, world } = sim
+  const { x, z, y, yaw, tune, vx, vy, vz } = p
+  return { x, z, yaw, tune, altitude: Math.max(0, y - world.height(x, z)), vx, vy, vz }
+}
+
+export function restoreSpot(sim: Simulation, s: Spot) {
+  const y = sim.world.height(s.x, s.z) + s.altitude
+  sim.place({ x: s.x, y, z: s.z, yaw: s.yaw }, { x: s.vx, y: s.vy, z: s.vz })
+  sim.p.tune = sim.previous.tune = s.tune
+  // Resume a glide at the saved trim rather than furling the wing for
+  // the first second, which would turn every restore into a dive.
+  if (s.altitude > 0.3) {
+    sim.p.spread = sim.previous.spread =
+      s.tune * clamp((sim.world.spec.density * sim.world.spec.lift - 0.18) / 1.28)
+    sim.p.airTime = sim.previous.airTime = 0.5
+  } else if (!s.altitude) sim.p.grounded = sim.previous.grounded = true
+}
+
+function checkedSpot(s?: Spot) {
+  if (!s) return
+  const { x, z, yaw, tune, altitude, vx, vy, vz } = s
+  if (
+    ![x, z, yaw, tune, altitude, vx, vy, vz].every(Number.isFinite) ||
+    tune < 0 ||
+    tune > 1 ||
+    altitude < 0 ||
+    altitude > 1e5 ||
+    Math.hypot(vx, vy, vz) > 300 ||
+    Math.max(Math.abs(x), Math.abs(z)) > 1e8
+  )
+    return
+  return { x, z, yaw, tune, altitude, vx, vy, vz }
+}
+export function readJournal(json: string | null): Journal {
+  const book: Journal = {
+    current: 'salt',
+    hud: 'fps',
+    pages: { salt: { world: defaults.salt }, wind: { world: defaults.wind } },
+    options: { ...preferences },
+  }
+  if (!json) return book
+  try {
+    const j = JSON.parse(json) as Journal
+    if (j.current === 'wind') book.current = 'wind'
+    if (j.hud === 'hidden' || j.hud === 'full') book.hud = j.hud
+    const o = j.options
+    if (o) {
+      const acceptable = {
+        sensitivity: [0.35, 2],
+        fov: [45, 85],
+        follow: [0.68, 1.6],
+        bank: [0, 2],
+        distance: [400, 2000],
+        resolution: [0.45, 1.35],
+      }
+      for (const key of Object.keys(acceptable) as (keyof typeof acceptable)[]) {
+        if (Number.isFinite(o[key]))
+          book.options[key] = clamp(o[key], acceptable[key][0], acceptable[key][1])
+      }
+      if (o.quality === 'eco' || o.quality === 'balanced') book.options.quality = o.quality
+      if (typeof o.adaptive === 'boolean') book.options.adaptive = o.adaptive
+      if (typeof o.reducedMotion === 'boolean') book.options.reducedMotion = o.reducedMotion
+    }
+    for (const f of ['salt', 'wind'] as const) {
+      const page = j.pages?.[f]
+      if (page?.world?.family !== f) continue
+      try {
+        book.pages[f] = {
+          world: signature(page.world),
+          last: checkedSpot(page.last),
+          mark: checkedSpot(page.mark),
+        }
+      } catch {
+        /* Ignore only the damaged world. */
+      }
+    }
+  } catch {
+    /* A stale or truncated save must never block launch. */
+  }
+  return book
+}

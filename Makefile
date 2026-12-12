@@ -3,7 +3,7 @@ SHELL := /bin/bash
 PORT ?= 8081
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench qa build-web deploy \
+	check test typecheck doctor bench qa qa-ui profile build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -44,8 +44,14 @@ test: ## Run unit tests
 doctor: ## Check Expo SDK and dependencies
 	pnpm run doctor
 
-qa: ## Run browser checks
-	pnpm run qa
+qa: ## Run browser replays against a running Metro server
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa
+
+qa-ui: ## Exercise multitouch, settings, overlays and saves with Chrome
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa ui
+
+profile: ## Sample interactive GPU / CPU timings against Metro
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa timing
 
 bench: ## Run performance measurements
 	pnpm run bench
