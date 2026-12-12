@@ -6,6 +6,7 @@ import { Simulation, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
 import { v3 } from '../src/core/math'
 import { Metrics } from '../src/runtime/metrics'
+import { RenderTimer, spanMs } from '../src/render/timer'
 
 describe('portrait steering', () => {
   it('keeps finger identities when crossing sides and releases cleanly', () => {
@@ -144,6 +145,36 @@ describe('telemetry', () => {
     expect(m.report().session.averageHz).toBe(0)
     expect(m.report().gpuMs.samples).toBe(0)
     expect(m.report().gpuMs.p95).toBeNull()
+  })
+  it('times overlapping GPU passes once and retains gaps, even beyond safe integer precision', () => {
+    const clock = 2n ** 57n
+    const render = (...times: number[]) =>
+      spanMs(BigUint64Array.from(times.map((n) => clock + BigInt(n))))
+    // Scene and output overlapped by 7.584 ms in the sampled Metal frame.
+    expect(render(0, 1470937, 1528686, 9300692, 1722849, 10377842)).toBeCloseTo(10.377842, 6)
+    expect(render(10, 20, 50, 60)).toBeCloseTo(0.00005, 7)
+    expect(render(2, 12, 1, 7)).toBeCloseTo(0.000011, 8)
+    expect(render(10, 4)).toBeUndefined()
+    expect(render(1, 2, 3)).toBeUndefined()
+    expect(spanMs(new BigUint64Array(6))).toBeUndefined()
+  })
+  it('ignores late GPU results across a clear and reports missing measurements as unavailable', () => {
+    const m = new Metrics()
+    expect(RenderTimer.create({ features: new Set() } as unknown as GPUDevice, {})).toBeUndefined()
+    const old = m.epoch
+    m.beginSample()
+    m.recordGpu(25, old)
+    m.append(17, 2, 0.1, 2, true)
+    expect(m.report().gpuMs.samples).toBe(0)
+    m.recordGpu(9, m.epoch)
+    m.recordGpu(undefined, old)
+    expect(m.live.gpu).toBe(9)
+    m.append(17, 2, 0.1, 2, true)
+    m.recordGpu(undefined, m.epoch)
+    expect(m.live.gpu).toBeNull()
+    m.append(17, 2, 0.1, 2, true)
+    expect(m.report().gpuMs).toMatchObject({ samples: 1, p95: 9 })
+    expect(m.report().gpuScope).toBe('render-pass-span')
   })
   it('splits drawing stages without inferring screen presentation', () => {
     const m = new Metrics()

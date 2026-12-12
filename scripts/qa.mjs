@@ -728,8 +728,21 @@ try {
       }
       if (mode === 'check') {
         await api('resume')
+        if (!desktop) {
+          const stick = pads(viewport.width, viewport.height)
+          await page.touchscreen.tap(stick.x, stick.y)
+          await page.waitForFunction(
+            () => globalThis.__unbounded.state().feedback.state === 'running',
+            null,
+            { timeout: 5000 },
+          )
+          assert.ok((await api('state')).feedback.cues.move >= 1)
+        }
         await page.keyboard.down('w')
         await page.waitForFunction(() => globalThis.__unbounded.state().distance > 1)
+        await page.waitForFunction(() => globalThis.__unbounded.state().feedback.peak > 0.001, null, {
+          timeout: 5000,
+        })
         await page.keyboard.up('w')
         await api('pause')
         await api('reset')

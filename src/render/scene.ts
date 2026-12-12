@@ -165,19 +165,10 @@ export class Landscape {
     }
     await renderer.compileAsync(this.scene, this.camera.lens)
   }
-  draw(
-    renderer: WebGPURenderer,
-    o: Options,
-    frame: number,
-    force = false,
-    sample?: { trackTimestamp: boolean },
-  ) {
+  draw(renderer: WebGPURenderer, o: Options, frame: number, force = false) {
     renderer.info.reset()
     this.passes.tiles = this.terrain.atlas.flush(renderer)
     this.passes.terrainEnd = performance.now()
-    // Only the render passes belong to this sample. The compute pass
-    // above has separate dispatches whenever the tile set changes.
-    if (sample) sample.trackTimestamp = true
     if (
       this.world.spec.family === 'salt' &&
       (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)

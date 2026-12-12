@@ -13,14 +13,11 @@ import { RideRecorder } from '../core/recording'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
 import { Landscape } from '../render/scene'
+import { RenderTimer } from '../render/timer'
 import { Feedback } from './feedback'
 import { Metrics } from './metrics'
 import { Trial } from './trial'
 
-type Queries = {
-  trackTimestamp: boolean
-  resolveTimestampsAsync: (type: string) => Promise<number | undefined>
-}
 const now = () => performance.now()
 const browser = Platform.OS === 'web'
 
@@ -47,7 +44,7 @@ export class Game {
   private handle: number | null = null
   private lost = false
   private timing = false
-  private gpuQueries?: Queries
+  private gpuQueries?: RenderTimer
   private background = false
   private loading = false
   private paused = false
@@ -83,7 +80,7 @@ export class Game {
       antialias: false,
       alpha: false,
       outputBufferType: UnsignedByteType,
-      trackTimestamp: timestamps,
+      trackTimestamp: false,
     }))
     r.info.autoReset = false
     r.onDeviceLost = () => this.fail('The graphics device was interrupted. Reopen this world.')
@@ -94,11 +91,7 @@ export class Game {
     this.feedback.prepare()
     await r.init()
     if (this.disposed) return
-    const backend = r.backend as unknown as Queries
-    if (backend.trackTimestamp) {
-      this.gpuQueries = backend
-      backend.trackTimestamp = false
-    }
+    if (timestamps) this.gpuQueries = RenderTimer.create(device, r.backend)
     await this.load(spec, spot)
   }
   async load(spec: Signature, spot?: Spot) {
@@ -168,11 +161,14 @@ export class Game {
     const m = this.metrics.live,
       r = this.renderer
     this.frame++
-    // Three returns the most recent frame from a readback. Avoid
-    // writing timestamps for fourteen frames we would never inspect.
-    const q = this.frame % 15 === 0 && !this.timing ? this.gpuQueries : undefined
+    const q = !force && this.frame % 15 === 0 && !this.timing ? this.gpuQueries : undefined
     const encoding = now()
-    this.land.draw(r, this.options, this.frame, force, q)
+    q?.begin()
+    try {
+      this.land.draw(r, this.options, this.frame, force)
+    } finally {
+      q?.end()
+    }
     const encoded = now()
     this.metrics.encode = encoded - encoding
     const passes = this.land.passes
@@ -193,15 +189,9 @@ export class Game {
       this.timing = true
       const metrics = this.metrics
       const epoch = metrics.epoch
-      const reading = q.resolveTimestampsAsync('render')
-      q.trackTimestamp = false
-      reading
-        .then((value) => {
-          if (metrics.epoch === epoch && value != null && value > 0) metrics.recordGpu(value)
-        })
-        .catch(() => {
-          m.gpu = null
-        })
+      q.read()
+        .then((value) => metrics.recordGpu(value, epoch))
+        .catch(() => metrics.recordGpu(undefined, epoch))
         .finally(() => {
           this.timing = false
         })
@@ -354,6 +344,7 @@ export class Game {
     this.disposed = true
     this.stop()
     this.land?.dispose()
+    this.gpuQueries?.dispose()
     this.feedback.dispose()
     this.renderer?.dispose()
     this.context.unconfigure?.()

@@ -336,7 +336,7 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
       <Text style={shared.note}>
         {report.gpuMs.p50 === null
           ? 'GPU timing unavailable.'
-          : 'GPU times sample render passes. Terrain compute is separate.'}
+          : 'GPU spans the first to last render pass. Terrain compute is separate.'}
       </Text>
       <Section>Audio & touch</Section>
       <Reading

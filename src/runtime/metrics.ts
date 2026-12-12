@@ -86,8 +86,12 @@ export class Metrics {
   callback() {
     this.callbackCount++
   }
-  recordGpu(ms: number) {
-    if (!Number.isFinite(ms) || ms <= 0) return
+  recordGpu(ms: number | undefined, epoch = this.epoch) {
+    if (epoch !== this.epoch) return
+    if (ms === undefined || !Number.isFinite(ms) || ms <= 0) {
+      this.live.gpu = null
+      return
+    }
     this.live.gpu = ms
     this.pendingGpu = ms
     this.gpuAverage = this.gpuReadings ? this.gpuAverage * 0.66 + ms * 0.34 : ms
@@ -190,6 +194,7 @@ export class Metrics {
       simulationMs: summary(1),
       renderCpuMs: summary(2),
       gpuMs: summary(3),
+      gpuScope: 'render-pass-span' as const,
       prepareCpuMs: summary(4),
       encodeCpuMs: summary(5),
       presentCallMs: summary(6),
