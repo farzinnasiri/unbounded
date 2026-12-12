@@ -39,6 +39,10 @@ sleep 9
 xcrun simctl io "$udid" screenshot "$out/launch.png"
 sleep 12
 xcrun simctl io "$udid" screenshot "$out/settled.png"
+# Fail if the first launch already quit. Release its GPU and audio resources
+# while Xcode builds and bootstraps the test runner on this virtual Mac.
+# The gesture suite performs a second, cold launch on the same install.
+xcrun simctl terminate "$udid" "$bundle"
 bash scripts/ios-ui/test.sh "$udid"
 # XCUITest already asserted app liveness. It may terminate the app
 # automatically after the suite has finished.

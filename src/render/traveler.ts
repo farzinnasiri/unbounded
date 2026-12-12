@@ -622,6 +622,9 @@ export class Traveler {
     const anchorX = delta.dot(right),
       anchorY = delta.dot(up)
     b.eye.value.set(anchorX, anchorY, d)
+    // On a steep bank bring the trailing foot in, so both boots
+    // can reach the ground without dragging one knee up to the chest.
+    const narrow = smooth(0.968, 0.546, normal.y) * (1 - flight)
     for (let k = 0; k < 2; k++) {
       const sign = k === 0 ? -1 : 1
       // In support the sole retreats at ground speed. During the swing
@@ -630,8 +633,9 @@ export class Traveler {
       const swing = clamp(2 * (stride - 0.25))
       const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
       const step = STRIDE_LENGTH * plant * walk
-      const sx = sign * (0.127 + 0.168 * curve) + 0.012 * rest - bias * 0.28
-      const sz = step - sign * (0.024 + 0.085 * rest + 0.364 * curve) + 0.042 * curve
+      const sx = sign * (0.127 + (0.168 - 0.047 * narrow) * curve) + 0.012 * rest - bias * 0.28
+      const sz =
+        (step - sign * (0.024 + 0.085 * rest + 0.364 * curve) + 0.042 * curve) * (1 - 0.886 * narrow)
       let tx = cy * sx - sy * sz,
         tz = sy * sx + cy * sz
       let ground = 0

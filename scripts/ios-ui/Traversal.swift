@@ -7,7 +7,7 @@ final class Traversal: XCTestCase {
     func testTraversal() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.oooflabs.unbounded.internal")
-        app.activate()
+        app.launch()
 
         func element(_ label: String) -> XCUIElement {
             app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch

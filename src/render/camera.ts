@@ -102,8 +102,16 @@ export class ChaseCamera {
       const ease = 1 - 0.89 * smooth(0.05, 0.81, ascent) * smooth(2, 14, p.vy)
       brace = Math.acos(clamp(ny)) * 0.82 * smooth(0.77, 0.24, ny) * smooth(5, 0, p.clearance) * ease
     }
-    const delta = Math.max(brace, Math.atan2(high + extra, back)) - this.rise
-    this.lift = Math.max(delta, Math.min(1.54 - this.rise, follow(this.lift, delta, 5.2)))
+    // A ridge normal can reverse across one step. Ease the anticipatory
+    // tilt independently from the hard sight-line constraint. Only actual
+    // occlusion may lift the lens immediately.
+    const delta = Math.max(0, brace - this.rise)
+    const limitTilt = this.fresh || dt < 0 ? Math.PI : dt * 1.36
+    this.lift = clamp(follow(this.lift, delta, 6), this.lift - limitTilt, this.lift + limitTilt)
+    this.lift = Math.max(
+      Math.atan2(high + extra, back) - this.rise,
+      Math.min(1.54 - this.rise, this.lift),
+    )
     const elevation = this.rise + this.lift
     const cos = Math.cos(elevation),
       sin = Math.sin(elevation)
