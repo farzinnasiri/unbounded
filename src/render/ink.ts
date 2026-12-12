@@ -7,7 +7,7 @@ import {
   Vector3,
   Vector4,
 } from 'three/webgpu'
-import { attribute, positionGeometry, varying, uniform } from 'three/tsl'
+import { attribute, positionGeometry, positionWorld, varying, uniform } from 'three/tsl'
 import { type Pigments, shader, noiseCode } from './materials'
 
 // An illustration in a moving plane. Coordinates are metres, measured
@@ -15,7 +15,7 @@ import { type Pigments, shader, noiseCode } from './materials'
 // The worn edges and colour separations stay attached to each print.
 const inkCode =
   `
-fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f) -> vec3f {
+fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32) -> vec3f {
   let paper=pos.xy;
   let grain=rand2(floor(paper*367.));
   let tooth=value2(72.*paper);
@@ -55,7 +55,8 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f) -> vec3f {
   let nap=.034*(tooth-.5)+.095*(grain-.5);
   let dry=step(.982,grain)*smoothstep(.46,.79,tooth);
   let c=cap+nap+dry*vec3f(.27,.20,.153);
-  return toLinear(c*mix(vec3f(.71,.74,.91),vec3f(1.),climate.y));
+  let illuminated=c*mix(vec3f(.71,.74,.91),vec3f(1.),climate.y);
+  return toLinear(mix(illuminated,illuminated*vec3f(.73,.69,.94)+vec3f(.009,.021,.057),eclipse));
 }
 ` + noiseCode
 
@@ -112,6 +113,7 @@ fn footing(p:vec3f,eye:vec3f,feet:vec4f,cut:vec2f) -> vec3f {
       attribute('cut', 'vec2'),
       palette.climate,
       palette.fabric,
+      varying(palette.atlas.sunlight.at(positionWorld).x),
     )
     g.setAttribute('position', new BufferAttribute(this.pos, 3))
     g.setAttribute('dye', new BufferAttribute(this.dyes, 3))

@@ -57,7 +57,7 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec
 }
 `
 const veil = `
-fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
+fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32) -> vec4f {
   let u=f.x;
   let v=f.y;
   let time=climate.w;
@@ -89,7 +89,8 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
   var alpha=(.029+core*.51+glint*.65+second*.143+fine*.091+beam*.16+.043*ripples)*(.85+.26*pulse);
   alpha*=.50+.60*smoothstep(.11,.82,.5+.5*cos(seed*2.7));
   alpha*=band.z*fringe;
-  return vec4f(c*(.36+.73*climate.y),clamp(alpha,0.,.78));
+  let glancing=mix(c,c*vec3f(.51,.76,.98),shade);
+  return vec4f(glancing*(.36+.73*climate.y),clamp(alpha*(1.-.18*shade),0.,.78));
 }
 `
 
@@ -278,7 +279,14 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
         palette.focus,
       ),
     )
-    this.fabric.colorNode = shader<'vec4'>(veil, varying(flow), varying(progress), palette.climate, band)
+    this.fabric.colorNode = shader<'vec4'>(
+      veil,
+      varying(flow),
+      varying(progress),
+      palette.climate,
+      band,
+      varying(palette.atlas.sunlight.at(positionWorld).x),
+    )
   }
   update(x: number, z: number, cam: PerspectiveCamera, immediate = false) {
     const sx = Math.floor(x / side),

@@ -1,8 +1,8 @@
 import { performance } from 'node:perf_hooks'
 import { defaults, type Family } from '../src/core/config'
 import { World } from '../src/core/world'
-import { Simulation, HZ, speed, neutral } from '../src/core/sim'
-import { random } from '../src/core/math'
+import { Simulation, HZ, speed } from '../src/core/sim'
+import { makeRider } from './roam'
 
 const families: Family[] = ['salt', 'wind']
 const seconds = Number(process.env.BENCH_SECONDS ?? 1200)
@@ -10,8 +10,7 @@ const round = (v: number) => Math.round(v * 100) / 100
 for (const family of families) {
   const world = new World(defaults[family])
   const sim = new Simulation(world, world.launch(), family === 'wind' ? 0.8 : 0.4)
-  const input = neutral()
-  const rng = random(world.spec.seed)
+  const next = makeRider(world.spec)
   let grounded = 0,
     takeoffs = 0,
     top = 0,
@@ -24,21 +23,9 @@ for (const family of families) {
   const samples = []
   for (let second = 0; second < seconds; second++) {
     const start = performance.now()
-    const phase = second % 45
-    input.steer = second < 5 ? 0 : Math.sin(second * 0.33) * 0.41 + 0.38 * (rng() - 0.5)
-    input.tune = family === 'wind' ? 0.64 + 0.36 * rng() : 0.1 + 0.73 * rng()
     for (let i = 0; i < HZ; i++) {
       const before = sim.p.grounded
-      input.drive = before
-        ? phase < 28 || speed(sim.p) < 6
-          ? 1
-          : 0
-        : phase < 9
-          ? 0.77
-          : phase > 31
-            ? -0.31
-            : 0.02
-      sim.step(input)
+      sim.step(next(sim))
       const p = sim.p,
         v = speed(p)
       if (!Number.isFinite(v) || p.y < world.height(p.x, p.z) - 0.00001)

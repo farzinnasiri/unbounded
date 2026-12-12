@@ -34,7 +34,7 @@ fn tuft(local:vec3f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  return center.xyz+drift+(basis[0].xyz*x+basis[1].xyz*y)*crop;
 }`
 const light = `
-fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f,sun:vec3f,grain:vec4f,focus:vec2f)->vec4f {
+fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f,sun:vec3f,grain:vec4f,focus:vec2f,shade:f32)->vec4f {
  let q=local*1.4;
  let crown=q+vec2f(.16*asin(q.x*.68),0.);
  let lean=.14*sin(3.*life.y);
@@ -63,7 +63,7 @@ fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  c=mix(c,vec3f(.41,.736,.753),.68*smoothstep(121.,440.,d));
  let luma=mix(vec3f(.072,.086,.2),vec3f(1.),t.y);
  let alpha=smoothstep(-.16,.09,body)*(.56+.44*v)*life.z;
- return vec4f(c*luma,alpha*near*window);
+ return vec4f(c*luma*mix(vec3f(1.),vec3f(.35,.68,.88),shade),alpha*near*window);
 }
 `
 const side = 137,
@@ -124,6 +124,7 @@ export class Clouds {
       palette.sun,
       texture(palette.print, uv),
       palette.focus,
+      varying(palette.atlas.sunlight.at(center.xyz).x),
     )
     this.mesh = new Mesh(geo, m)
     this.mesh.frustumCulled = false

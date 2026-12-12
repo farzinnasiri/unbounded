@@ -1,6 +1,7 @@
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
 import { takeFilm } from './take.mjs'
+import { planRide } from './roam.ts'
 import { recordSound } from './record-sound.mjs'
 import { chromium, webkit } from 'playwright-core'
 import { createHash } from 'node:crypto'
@@ -91,10 +92,14 @@ const timing = async (name) => {
   })
   const wind = name === 'wind'
   if (wind) await api('atmosphere', !process.env.QA_NO_AIR, !process.env.QA_NO_CLOUDS)
-  const route = Array.from({ length: Math.ceil(seconds * 2) }, (_, i) => ({
-    ticks: Math.min(60, Math.round(seconds * 120) - i * 60),
-    input: rideInput(name, i),
-  }))
+  const launch = await api('state')
+  const longRide = process.env.QA_ROAM ? planRide(launch.world, seconds, launch.pose.tune) : null
+  const route =
+    longRide?.route ??
+    Array.from({ length: Math.ceil(seconds * 2) }, (_, i) => ({
+      ticks: Math.min(60, Math.round(seconds * 120) - i * 60),
+      input: rideInput(name, i),
+    }))
   const first = await api('rehearse', [{ ticks: 168, input: { drive: 1, tune: wind ? 0.83 : 0.44 } }])
   await page.waitForFunction(() => globalThis.__unbounded.state().tick >= 12)
   await page.keyboard.press('ArrowUp')
@@ -160,7 +165,21 @@ const timing = async (name) => {
     'GPU',
   )
   assert.equal(state.recoveries, 0)
-  await json(name + '-perf', { viewport, dpr, seconds, wallMs, opts, route, metrics, state, windows })
+  const planned = longRide?.summary
+  if (planned)
+    console.log('Planned route', planned, 'recorded distance', state.distance, 'ticks', state.tick)
+  await json(name + '-perf', {
+    viewport,
+    dpr,
+    seconds,
+    wallMs,
+    opts,
+    route,
+    planned,
+    metrics,
+    state,
+    windows,
+  })
 }
 // The unmodified page, real display loop and actual DOM touch dispatch.
 // This recording intentionally includes loading, the HUD and the switch.
@@ -306,6 +325,13 @@ async function stress(family) {
       const info = await api('inspect', x, z)
       await api('place', { x, y: info.height + 2, z, yaw: original.yaw })
       const field = await api('compareTerrain')
+      const sunlight = await api('compareSunlight')
+      assert.ok(
+        sunlight.count >= 400 &&
+          sunlight.max < (far ? 1.1 : 0.66) &&
+          sunlight.residual < (far ? 0.88 : 0.12),
+        JSON.stringify({ family, i, x, z, sunlight }),
+      )
       const latest = (await api('metrics')).latest
       assert.ok(field.count > 5000)
       assert.ok(
@@ -313,7 +339,7 @@ async function stress(family) {
         JSON.stringify({ family, i, x, z, field }),
       )
       assert.ok(latest.chunks <= 352 && latest.chunks >= 304)
-      records.push({ i, seed: spec.seed, x, z, options, field, latest })
+      records.push({ i, seed: spec.seed, x, z, options, field, sunlight, latest })
     }
     await api('reset')
     if (i === 0 || i === inputs.length - 1) {

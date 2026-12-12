@@ -25,6 +25,7 @@ import {
   varying,
   vec2,
   vec3,
+  vec4,
   wgslFn,
 } from 'three/tsl'
 import type { World } from '../core/world'
@@ -124,7 +125,7 @@ fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
 const rockCode =
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,frame:vec4f,impact:vec4f,
-   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f) -> vec3f {
+   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
@@ -134,7 +135,11 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let day=climate.y;
   let direct=dot(n,sun);
   let f=clamp(dot(d,sun),0.,1.);
-  let wet=1.-smoothstep(-.25,.04,a.z);
+  let shadow=shade.x;
+  let hollow=shade.y;
+  let clearSun=1.-shadow;
+  let wet=damp.x;
+  let rough=damp.y;
   let sky=1.-clamp(dot(n,-d),0.,1.);
   let close=1.-smoothstep(20.,155.,dist);
   // Two upright plates retain a readable grain on steep faces where
@@ -184,7 +189,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   basin+=.15*pigment+.074*wash+.081*chip+.059*dry;
   // Below the datum more of the sky comes through. The tide line and
   // all the wandering white fringes are contours of actual bed elevation.
-  let brineZ=a.z+.68*pigment+wash*.123;
+  let brineZ=damp.z;
   let shoal=1.-smoothstep(.08,1.08,brineZ);
   let chemistry=smoothstep(.13,4.6,-brineZ);
   let ribbon=abs(fract((brineZ+.34)*.83)-.5);
@@ -193,10 +198,12 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let brine=mix(vec3f(.404,.906,.966),vec3f(.0,.66,.868),chemistry);
   let mirror=pow(max(reflected,vec3f(0.)),vec3f(.4545));
   let glint=smoothstep(.134,.194,brush+chip*.36+dry*.22);
-  let gleam=glint*close*.14*(.35+.65*chemistry);
-  let shine=pow(clamp(dot(reflect(d,n),sun),0.,1.),164.)*day;
-  let film=mix(brine,mirror,wet*clamp(.48+.29*sky*sky+.13*brush,0.,.9));
-  let glass=film+vec3f(.08,.063,.071)*brush+gleam+shine*(.4+glint*.76);
+  let gleam=glint*close*.124*(.42+.58*chemistry)*(1.-rough*.62)*clearSun;
+  let slopeLight=clamp(dot(reflect(d,n),sun)+.024*damp.w,0.,1.);
+  let shine=pow(slopeLight,mix(195.,36.,rough))*day*clearSun*(1.-rough*.73);
+  let fresnel=clamp(.51+.36*sky*sky+.062*brush,.0,.91);
+  let film=mix(brine,mirror,wet*fresnel*(1.-.56*rough));
+  let glass=film+vec3f(.08,.063,.071)*brush+gleam+shine*(.40+glint*.76);
   basin=mix(basin,glass,shoal*(1.-coat*.76));
   basin+=vec3f(.7,.44,.28)*foam*(1.-smoothstep(.051,.4,p.y))*(1.-wall);
   // Dried rafts break into short veined scales in the shallows. Give the
@@ -204,7 +211,8 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let local=1.-smoothstep(8.,39.,dist);
   let islands=smoothstep(.115,.206,chip*.46+wash-dry*.145);
   let rim=1.-smoothstep(.0,.038+fwidth(wash),abs(wash+chip*.19-.167));
-  let crust=local*(.196*islands+.19*rim*smoothstep(-.12,.06,chip))*(1.-coat);
+  let scaleRim=.104+.40*rough;
+  let crust=local*(scaleRim*islands+.19*rim*smoothstep(-.12,.06,chip))*(1.-coat);
   basin=mix(basin,mix(vec3f(.167,.667,.765),vec3f(.994,1.,1.),shoal),crust);
   // The travelling impulse stays at the touchdown point, even when
   // momentum carries the traveler out of the frame. Break the second
@@ -240,6 +248,14 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   var c=mix(basin,loomRock,loom);
   let overcast=smoothstep(.56,.62,clouds.r+.16*(clouds.g-.5));
   c*=mix(1.,.81,overcast*(.35+.65*loom));
+  // A cool sky still lights the faces in the lee of a ridge. Deep
+  // brine reflects the actual shaded scenery, so tint its base less.
+  let enclosure=hollow*(.10+.11*loom);
+  let castWeight=shadow*(1.-.66*wet*(1.-loom));
+  let cool=mix(vec3f(.42,.695,.90),vec3f(.235,.54,.754),loom);
+  let bounce=mix(vec3f(.018,.056,.084),vec3f(.002,.067,.117),loom);
+  c=mix(c,c*cool+bounce,castWeight);
+  c*=1.-enclosure*vec3f(1.,.79,.58);
   // Back-project the sun ray onto a simplified figure. Contact shadows
   // follow the two sole probes. A bank tilts the wing in the light and
   // a spread mantle casts a much broader shadow than a folded one.
@@ -281,7 +297,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     }
     let attenuation=smoothstep(-.08,.16,sun.y)*smoothstep(-1.93,-1.47,gap)*
       (1.-smoothstep(15.,34.,gap))/(1.+max(0.,gap)*.152);
-    let penumbra=max(max(flesh,legs),cloth)*attenuation;
+    let penumbra=max(max(flesh,legs),cloth)*attenuation*(.12+.88*clearSun);
     c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.45*penumbra,0.,.82);
   }
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
@@ -289,7 +305,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let fogColor=mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom);
   let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
   let fog=1.-exp(-dist*climate.z*(1.+loom*mist*1.6));
-  let sundust=pow(f,6.)*day;
+  let sundust=pow(f,6.)*day*(1.-.64*shadow);
   let haze=mix(fogColor,horizon,clamp(.45*fog+sundust*.55,0.,1.));
   c=mix(c,haze*mix(vec3f(.24,.31,.52),vec3f(1.),day),fog);
   let far=smoothstep(vapor.z*.59,vapor.z*.947,dist);
@@ -328,7 +344,7 @@ export class Pigments {
   constructor(
     readonly world: World,
     mirror: Texture,
-    private readonly atlas: HeightAtlas,
+    readonly atlas: HeightAtlas,
   ) {
     const sky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false })
     const sight = positionWorld.sub(cameraPosition)
@@ -361,27 +377,57 @@ export class Pigments {
     m.positionNode = surface.position
     const data = varying(surface.field)
     if (reflection) m.maskNode = positionWorld.y.greaterThan(0.025)
+    const uv = positionWorld.xz.add(positionWorld.y.mul(vec2(0.38, 0.57)))
+    const broad = texture(this.print, uv.mul(0.0028))
+    const grain = texture(this.print, uv.mul(0.085).add(broad.xy.mul(0.14)))
+    const streaks = texture(this.print, uv.mul(vec2(0.03, 0.36)).add(grain.xy.mul(0.052)))
+    // The pore pattern changes the waterline, colour and reflected lobe
+    // together. A deep pool stays glassy even under a rough salt print.
+    const damp =
+      this.world.spec.family === 'salt'
+        ? shader<'vec4'>(
+            `
+fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
+  let pore=grain.x-.5+.47*(grain.y-.5)-.14*(grain.z-.5);
+  let edge=bed+.71*(patina.x-.5)+.46*pore;
+  let wet=(1.-smoothstep(-.49,.12,edge))*(1.-smoothstep(.004,.083,p.y));
+  let scale=smoothstep(.12,.22,pore);
+  let exposure=smoothstep(-3.,.04,edge);
+  let ripple=(streak.x-.5)*.81+(streak.y-.5)*.29+.23*(grain.z-.5);
+  let rough=clamp(.035+.21*abs(ripple)+.14*scale+.58*exposure*scale+.56*(1.-wet),.04,1.);
+  return vec4f(wet,rough,edge,ripple);
+}`,
+            data.z,
+            positionWorld,
+            broad,
+            grain,
+            streaks,
+          )
+        : vec4(0)
     const water = mirror
       ? texture(
           mirror,
           vec2(screenUV.x, screenUV.y.oneMinus()).add(
             shader<'vec2'>(
-              `fn ripple(p:vec3f,t:vec4f) -> vec2f {
+              `fn ripple(p:vec3f,t:vec4f,film:vec4f,wind:vec3f) -> vec2f {
+        let air=length(wind.xz);
+        let along=wind.xz/max(.01,air);
+        let uv=vec2f(dot(p.xz,along),dot(p.xz,vec2f(-along.y,along.x)));
         let atten=1.-smoothstep(.027,.32,length(fwidth(p.xz)));
-        let coarse=sin(p.x*3.2+p.z*2.7-t.w*.73);
-        let fine=sin(p.z*29.+p.x*4.+t.w*.76)+.42*cos(17.*p.z-11.*p.x);
-        return vec2f(.00044*coarse,.0016*coarse+.0021*fine*atten)*(.14+.86*atten);
+        let coarse=sin(uv.x*3.2+uv.y*1.7-t.w*.23*air);
+        let fine=sin(uv.x*29.+uv.y*4.-t.w*.36*air)+.42*cos(17.*uv.x-11.*uv.y);
+        let wave=vec2f(.00044*coarse,.0013*coarse+.0021*fine*atten)*min(1.48,air*.31);
+        let scratch=vec2f(.004,.011)*film.w*film.y;
+        return (wave+scratch)*(.14+.86*atten)*film.x;
       }`,
               positionWorld,
               this.climate,
+              damp,
+              this.wind,
             ),
           ),
         ).rgb
       : vec3(0.1, 0.6, 0.91)
-    const uv = positionWorld.xz.add(positionWorld.y.mul(vec2(0.38, 0.57)))
-    const broad = texture(this.print, uv.mul(0.0028))
-    const grain = texture(this.print, uv.mul(0.085).add(broad.xy.mul(0.14)))
-    const streaks = texture(this.print, uv.mul(vec2(0.03, 0.36)).add(grain.xy.mul(0.052)))
     const shade = texture(
       this.print,
       positionWorld.xz.sub(this.vapor.xy.mul(this.climate.w)).mul(0.00165),
@@ -414,12 +460,15 @@ export class Pigments {
       this.soles[1],
       texture(this.print, positionWorld.zy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
       texture(this.print, positionWorld.xy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
+      this.atlas.sunlight.at(positionWorld),
+      damp,
     )
     return m
   }
   update(x: number, z: number, seconds: number, distance: number, flags: DebugFlags) {
     const w = this.world,
       s = w.spec
+    this.atlas.sunlight.update(x, z)
     this.focus.value.set(x, z)
     this.climate.value.set(s.family === 'wind' ? 1 : 0, w.daylight, s.haze * 0.00187, seconds)
     this.vapor.value.set(this.wind.value.x, this.wind.value.z, distance)

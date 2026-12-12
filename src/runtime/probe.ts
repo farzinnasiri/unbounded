@@ -2,13 +2,70 @@ import { fromByteArray } from 'base64-js'
 import { soundtrack } from './soundtrack'
 import { readReplay, type RecordedReport } from './replay'
 import { encode } from 'fast-png'
-import { RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
+import { DataUtils, RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
 import { DT, speed, type Input } from '../core/sim'
 import { readJournal } from '../core/journal'
 import { v3, type V3 } from '../core/math'
 import { signature, type Signature, type DebugFlags } from '../core/config'
 import type { Viewpoint } from '../render/camera'
 import type { Game } from './game'
+
+// Compare the half-float light plate with an independent walk along
+// columns of the CPU world. Only a deliberate developer read touches it.
+async function compareSunlight(game: Game) {
+  const { world, terrain } = game.land
+  const { field, spacing, origin, size } = terrain.atlas.sunlight
+  const backend = game.renderer.backend as unknown as {
+    copyTextureToBuffer(
+      t: typeof field,
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      layer: number,
+    ): Promise<Uint16Array>
+  }
+  const data = await backend.copyTextureToBuffer(field, 0, 0, size, size, 0)
+  if (!(data instanceof Uint16Array) || data.length !== size * size * 4)
+    throw Error('Unexpected sunlight format')
+  const { sun } = world
+  const horiz = Math.hypot(sun.x, sun.z)
+  const fall = spacing * Math.max(0.05, sun.y / horiz)
+  // A 320 m ridge only has 25 cm precision in rgba16float. Track
+  // deviations outside the nearest two representable heights independently
+  // of absolute shading error, including GPU conversions that truncate.
+  const unit = (v: number) => 2 ** (Math.max(-14, Math.floor(Math.log2(Math.abs(v)))) - 10)
+  let residual = 0,
+    max = 0,
+    error = 0,
+    count = 0,
+    shadow = 0
+  for (let i = 11; i < size - 7; i += 19) {
+    let highest = -2048
+    for (let j = 2 * size - 1; j >= 0; j--) {
+      const u = ((origin.x + i) * spacing) / horiz,
+        v = ((origin.y + j) * spacing) / horiz
+      const h = world.height(sun.z * u + sun.x * v, -sun.x * u + sun.z * v)
+      if (j < size && j % 7 === 0) {
+        const off = (j * size + i) * 4
+        const height = DataUtils.fromHalfFloat(data[off + 2])
+        const limit = DataUtils.fromHalfFloat(data[off])
+        const gap = Math.max(Math.abs(limit - highest), Math.abs(h - height))
+        residual = Math.max(
+          residual,
+          Math.abs(limit - highest) - unit(highest),
+          Math.abs(height - h) - unit(h),
+        )
+        max = Math.max(max, gap)
+        error += gap
+        if (limit > height + 1) shadow++
+        count++
+      }
+      highest = Math.max(highest, h) - fall
+    }
+  }
+  return { count, shadow, mean: error / count, max, residual }
+}
 
 export type Segment = { ticks: number; input?: Partial<Input> }
 export function attachProbe(game: Game) {
@@ -166,6 +223,11 @@ export function attachProbe(game: Game) {
       game.refresh()
     },
     compareTerrain: () => game.land.terrain.compare(game.renderer),
+    compareSunlight: () => compareSunlight(game),
+    shadows: (enabled = true) => {
+      game.land.terrain.atlas.sunlight.enable(enabled)
+      game.refresh()
+    },
     metrics: () => game.metrics.report(),
     startMetrics: () => game.beginSample(),
     capture: async (readback = false) => {

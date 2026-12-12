@@ -16,6 +16,7 @@ import {
   wgslFn,
 } from 'three/tsl'
 import type { World } from '../core/world'
+import { Sunlight } from './sunlight'
 
 // One slot per patch. Both sides of a boundary use the same integer
 // lattice. Two samples of overlap are enough for the coarse central difference.
@@ -108,6 +109,7 @@ export class HeightAtlas {
   private readonly data = new StorageBufferAttribute(new Float32Array(CAPACITY * STRIDE), 1)
   private readonly jobs = new StorageBufferAttribute(new Float32Array(CAPACITY * 4), 4)
   private readonly heights = storage(this.data, 'float', this.data.count).toReadOnly()
+  readonly sunlight: Sunlight
   private readonly kernel
   private pending = 0
   constructor(w: World) {
@@ -121,12 +123,15 @@ export class HeightAtlas {
     const remaining = uniform(w.remnants)
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode)
+    const bed = (coords: Node<'vec2'>) =>
+      deposit(coords, seed, laws, strata, scale, remaining, ...waves) as Node<'float'>
+    this.sunlight = new Sunlight(w, bed)
     this.kernel = Fn(() => {
       const tile = work.element(instanceIndex.div(uint(STRIDE))).toVar()
       const id = instanceIndex.mod(uint(STRIDE))
       const uv = vec2(float(id.mod(uint(HALO))), float(id.div(uint(HALO)))).sub(2)
       const coords = tile.xy.add(uv.mul(tile.z))
-      const y = deposit(coords, seed, laws, strata, scale, remaining, ...waves) as Node<'float'>
+      const y = bed(coords)
       dest.element(uint(tile.w).add(id)).assign(y)
     })()
       .computeKernel([64])
@@ -141,6 +146,7 @@ export class HeightAtlas {
     a[j + 3] = slot * STRIDE
   }
   flush(r: WebGPURenderer) {
+    this.sunlight.flush(r)
     const tiles = this.pending
     if (!tiles) return 0
     this.jobs.needsUpdate = true
@@ -181,6 +187,7 @@ export class HeightAtlas {
     return new Float32Array(await r.getArrayBufferAsync(this.data))
   }
   dispose() {
+    this.sunlight.dispose()
     this.kernel.dispose()
     this.jobs.dispose()
     this.data.dispose()
