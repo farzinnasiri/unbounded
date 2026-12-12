@@ -1,12 +1,26 @@
 import {
   BufferAttribute,
-  BufferGeometry,
+  Box3,
   DoubleSide,
-  Group,
+  Frustum,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
+  StorageBufferAttribute,
+  type PerspectiveCamera,
 } from 'three/webgpu'
-import { attribute, cameraPosition, positionWorld, positionGeometry, varying } from 'three/tsl'
+import {
+  attribute,
+  cameraPosition,
+  positionWorld,
+  positionGeometry,
+  varying,
+  int,
+  storage,
+  vec4,
+} from 'three/tsl'
 import type { World } from '../core/world'
 import { cell, clamp, random, v3, TAU } from '../core/math'
 import { shader, type Pigments } from './materials'
@@ -18,14 +32,10 @@ const stations = 37,
   streams = 4,
   side = 96,
   half = 3
-const stride = stations * ribs
-const index: number[] = []
-for (let j = 0; j < streams; j++)
-  for (let i = 1; i < stations; i++)
-    for (let k = 1; k < ribs; k++) {
-      const a = j * stride + i * ribs + k
-      index.push(a, a - 1, a - ribs, a - ribs, a - 1, a - 1 - ribs)
-    }
+const n = 2 * half + 1,
+  capacity = n * n * streams
+const stride = stations * 12 // centre, tangent across the sheet and curvature, each packed as vec4
+const wind = v3()
 // Low-frequency terms are resolved at each station. Fine strokes still
 // use screen derivatives at native resolution, including within a fold.
 const envelope = `
@@ -82,44 +92,55 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f) -> vec4f {
 }
 `
 
+// A single template for all the ribbons. Each row points at three vec4s
+// in the centreline buffer. The width samples the quadratic cross section.
+function ribbonTemplate() {
+  const g = new InstancedBufferGeometry()
+  const rows = new Float32Array(stations * ribs * 3)
+  const indices: number[] = []
+  for (let i = 0; i < stations; i++)
+    for (let k = 0; k < ribs; k++) {
+      const a = i * ribs + k
+      rows[a * 3] = (2 * k) / (ribs - 1) - 1
+      rows[a * 3 + 1] = i * 3
+      rows[a * 3 + 2] = i / (stations - 1)
+      if (i && k) indices.push(a, a - 1, a - ribs, a - ribs, a - 1, a - 1 - ribs)
+    }
+  g.setAttribute('position', new BufferAttribute(rows, 3))
+  g.setIndex(indices)
+  return g
+}
+
+class Stream {
+  readonly bounds = new Box3()
+  x = 0
+  z = 0
+  phase = 0
+  depth = 0
+  constructor(readonly slot: number) {}
+}
+
 class AirCell {
-  readonly geo = new BufferGeometry()
-  readonly points = new Float32Array(stride * streams * 3)
-  readonly center = new Float32Array(stride * streams * 3)
-  readonly flow = new Float32Array(stride * streams * 4)
-  readonly travel = new Float32Array(stride * streams * 4)
-  readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>
+  readonly lines: Stream[]
   pending = streams
   private rng = random(0)
   x = Infinity
   z = Infinity
-  constructor(material: MeshBasicNodeMaterial) {
-    this.geo.setAttribute('position', new BufferAttribute(this.points, 3))
-    this.geo.setAttribute('spine', new BufferAttribute(this.center, 3))
-    this.geo.setAttribute('flow', new BufferAttribute(this.flow, 4))
-    this.geo.setAttribute('progress', new BufferAttribute(this.travel, 4))
-    this.geo.setIndex(index)
-    this.mesh = new Mesh(this.geo, material)
-    this.mesh.layers.set(1)
-    this.mesh.renderOrder = 1
+  constructor(readonly key: number) {
+    this.lines = Array.from({ length: streams }, (_, i) => new Stream(key * streams + i))
   }
   reset(world: World, i: number, j: number) {
     this.pending = streams
-    this.mesh.visible = false
     this.x = i
     this.z = j
     this.rng = random(cell(world.spec.seed + 73, i, j))
   }
-  weave(world: World) {
+  weave(world: World, data: Float32Array) {
     const { x: i, z: j, rng } = this
-    const wind = v3(),
-      path = this.points,
-      flow = this.flow,
-      t = this.travel
-    const r = (stations - 1) / 2
     const s = streams - this.pending
-    const originX = (i + rng()) * side,
-      originZ = (j + rng()) * side
+    const line = this.lines[s]
+    const originX = (line.x = (i + rng()) * side),
+      originZ = (line.z = (j + rng()) * side)
     const floor = world.height(originX, originZ)
     const altitude =
       s === 0
@@ -129,9 +150,11 @@ class AirCell {
           : s === 2
             ? world.heightScale * (0.42 + 0.59 * rng()) + 10
             : world.heightScale * (1.12 + 0.85 * rng()) + 16
-    const phase = rng() * TAU
+    const phase = (line.phase = rng() * TAU)
     const width = 9 + rng() * 16
     const step = 5.7 + 2.6 * rng()
+    const { min, max } = line.bounds.makeEmpty()
+    const r = (stations - 1) / 2
     for (let dir = -1; dir <= 1; dir += 2) {
       let x = originX,
         y = altitude,
@@ -150,27 +173,35 @@ class AirCell {
         const sx = Math.sin(ang) * sway,
           sy = Math.cos(ang) * sway
         const pitch = clamp(wind.y / (strength || 1), -0.87, 0.87)
-        for (let k = 0; k < ribs; k++) {
-          const id = s * stride + station * ribs + k
-          const u = (2 * k) / (ribs - 1) - 1
-          const bow = (u * u - 0.25) * sway * 0.46
-          const across = sx * u + bow * Math.cos(ang)
-          const rise = sy * u - bow * Math.sin(ang)
-          path[id * 3] = x - tz * across - tx * pitch * rise
-          path[id * 3 + 1] = y + rise
-          path[id * 3 + 2] = z + tx * across - tz * pitch * rise
-          this.center[id * 3] = x
-          this.center[id * 3 + 1] = y
-          this.center[id * 3 + 2] = z
-          flow[id * 4] = u
-          flow[id * 4 + 1] = a
-          flow[id * 4 + 2] = wind.y
-          flow[id * 4 + 3] = strength
-          t[id * 4] = secs
-          t[id * 4 + 1] = phase
-          t[id * 4 + 2] = originX
-          t[id * 4 + 3] = originZ
-        }
+        const ax = -tz * sx - tx * pitch * sy,
+          az = tx * sx - tz * pitch * sy
+        const bx = 0.46 * (-tz * sy + tx * pitch * sx),
+          by = -0.46 * sx,
+          bz = 0.46 * (tx * sy + tz * pitch * sx)
+        const address = line.slot * stride + station * 12
+        data[address] = x
+        data[address + 1] = y
+        data[address + 2] = z
+        data[address + 3] = secs
+        data[address + 4] = ax
+        data[address + 5] = sy
+        data[address + 6] = az
+        data[address + 7] = wind.y
+        data[address + 8] = bx
+        data[address + 9] = by
+        data[address + 10] = bz
+        data[address + 11] = strength
+        // Every point lies on C + A u + B (u² - 1/4), |u| <= 1.
+        // Include C too because both end fades collapse toward it.
+        const rx = Math.abs(ax) + 0.75 * Math.abs(bx),
+          ry = Math.abs(sy) + 0.75 * Math.abs(by),
+          rz = Math.abs(az) + 0.75 * Math.abs(bz)
+        min.x = Math.min(min.x, x - rx)
+        max.x = Math.max(max.x, x + rx)
+        min.y = Math.min(min.y, y - ry)
+        max.y = Math.max(max.y, y + ry)
+        min.z = Math.min(min.z, z - rz)
+        max.z = Math.max(max.z, z + rz)
         const dt = (dir * step) / Math.max(1.5, strength)
         x += dt * wind.x
         y += dt * wind.y
@@ -178,47 +209,61 @@ class AirCell {
         secs += dt
       }
     }
-    if (--this.pending > 0) return
-    this.mesh.visible = true
-    for (const attr of Object.values(this.geo.attributes)) attr.needsUpdate = true
-    this.geo.computeBoundingSphere()
+    this.pending--
   }
 }
-
+function farFirst(a: Stream, b: Stream) {
+  return b.depth - a.depth || a.slot - b.slot
+}
 export class Air {
-  readonly root = new Group()
-  private readonly cells: AirCell[] = []
+  private readonly cells = Array.from({ length: n * n }, (_, key) => new AirCell(key))
+  private readonly queue: AirCell[] = []
+  private readonly visible: Stream[] = []
+  private readonly frustum = new Frustum()
+  private readonly view = new Matrix4()
+  private readonly records = new StorageBufferAttribute(new Float32Array(stride * capacity), 4)
+  private readonly meta = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
   private readonly fabric = new MeshBasicNodeMaterial({
     side: DoubleSide,
     transparent: true,
     depthWrite: false,
     forceSinglePass: true,
   })
-  private readonly queue: AirCell[] = []
+  readonly root = new Mesh(ribbonTemplate(), this.fabric)
   private sx = Infinity
   private sz = Infinity
   constructor(
     readonly world: World,
     palette: Pigments,
   ) {
-    // Collapse nearly invisible stream ends before rasterization. A
-    // translucent sheet crossing the eye can otherwise shade the screen
-    // many times, even where the fragment fade is already zero.
+    this.root.geometry.setAttribute('stream', this.meta)
+    this.root.layers.set(1)
+    this.root.renderOrder = 1
+    this.root.frustumCulled = false
+    const stream = attribute('stream', 'vec4')
+    const data = storage(this.records, 'vec4', this.records.count).toReadOnly()
+    const address = int(stream.x.add(positionGeometry.y))
+    const spine = data.element(address)
+    const across = data.element(address.add(int(1)))
+    const bow = data.element(address.add(int(2)))
+    const flow = vec4(positionGeometry.x, positionGeometry.z, across.w, bow.w)
+    const progress = vec4(spine.w, stream.yzw)
     this.fabric.positionNode = shader<'vec3'>(
       `
-fn narrow(p:vec3f,spine:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
+fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
  let d=distance(eye,spine);
  let strength=smoothstep(.0,.13,f.y)*(1.-smoothstep(.85,1.,f.y));
  let near=smoothstep(7.,32.,d);
  let far=1.-smoothstep(180.,283.,d);
  let window=1.-smoothstep(213.,255.,distance(life.zw,focus));
- return mix(spine,p,near*far*window*strength);
+ return spine+(across*f.x+bow*(f.x*f.x-.25))*(near*far*window*strength);
 }`,
-      positionGeometry,
-      attribute('spine', 'vec3'),
+      spine.xyz,
+      across.xyz,
+      bow.xyz,
       cameraPosition,
-      attribute('flow', 'vec4'),
-      attribute('progress', 'vec4'),
+      flow,
+      progress,
       palette.focus,
     )
     const band = varying(
@@ -226,21 +271,15 @@ fn narrow(p:vec3f,spine:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
         envelope,
         positionWorld,
         cameraPosition,
-        attribute('flow', 'vec4'),
-        attribute('progress', 'vec4'),
+        flow,
+        progress,
         palette.climate,
         palette.focus,
       ),
     )
-    this.fabric.colorNode = shader<'vec4'>(
-      veil,
-      attribute('flow', 'vec4'),
-      attribute('progress', 'vec4'),
-      palette.climate,
-      band,
-    )
+    this.fabric.colorNode = shader<'vec4'>(veil, varying(flow), varying(progress), palette.climate, band)
   }
-  update(x: number, z: number, immediate = false) {
+  update(x: number, z: number, cam: PerspectiveCamera, immediate = false) {
     const sx = Math.floor(x / side),
       sz = Math.floor(z / side)
     if (sx !== this.sx || sz !== this.sz) {
@@ -248,15 +287,10 @@ fn narrow(p:vec3f,spine:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
       this.queue.length = 0
       this.sx = sx
       this.sz = sz
-      const n = 2 * half + 1
       for (let j = sz - half; j <= sz + half; j++)
         for (let i = sx - half; i <= sx + half; i++) {
           const key = (((i % n) + n) % n) + n * (((j % n) + n) % n)
-          let c = this.cells[key]
-          if (!c) {
-            c = this.cells[key] = new AirCell(this.fabric)
-            this.root.add(c.mesh)
-          }
+          const c = this.cells[key]
           if (c.x !== i || c.z !== j) c.reset(this.world, i, j)
           if (c.pending) this.queue.push(c)
         }
@@ -267,14 +301,53 @@ fn narrow(p:vec3f,spine:vec3f,eye:vec3f,f:vec4f,life:vec4f,focus:vec2f)->vec3f{
     // display update. Warps and paused test views are resolved at once.
     while (this.queue.length) {
       const c = this.queue[this.queue.length - 1]
-      c.weave(this.world)
-      if (!c.pending) this.queue.pop()
+      c.weave(this.world, this.records.array as Float32Array)
+      if (!c.pending) {
+        this.queue.pop()
+        // A hidden debug layer may miss uploads. Keep even a full
+        // trip across a disabled layer bounded and correct on return.
+        if (immediate || this.records.updateRanges.length >= this.cells.length) {
+          this.records.clearUpdateRanges()
+          this.records.addUpdateRange(0, this.records.array.length)
+        } else this.records.addUpdateRange(c.key * streams * stride, streams * stride)
+        this.records.needsUpdate = true
+      }
       if (!immediate) break
     }
+    this.cull(x, z, cam)
+  }
+  private cull(x: number, z: number, cam: PerspectiveCamera) {
+    this.frustum.setFromProjectionMatrix(
+      this.view.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+      cam.coordinateSystem,
+    )
+    const m = cam.matrixWorldInverse.elements
+    const sorted = this.visible
+    sorted.length = 0
+    for (const c of this.cells) {
+      if (c.pending) continue
+      for (const line of c.lines) {
+        const dx = line.x - x,
+          dz = line.z - z
+        if (dx * dx + dz * dz >= 255 * 255 || !this.frustum.intersectsBox(line.bounds)) continue
+        const { min, max } = line.bounds
+        line.depth = -m[2] * (min.x + max.x) - m[6] * (min.y + max.y) - m[10] * (min.z + max.z)
+        sorted.push(line)
+      }
+    }
+    // Only the list of visible station offsets is reordered. The 3D
+    // centreline samples stay in their slots through every camera turn.
+    sorted.sort(farFirst)
+    for (let i = 0; i < sorted.length; i++) {
+      const s = sorted[i]
+      this.meta.setXYZW(i, s.slot * stations * 3, s.phase, s.x, s.z)
+    }
+    this.root.geometry.instanceCount = sorted.length
+    if (sorted.length) this.meta.needsUpdate = true
   }
   dispose() {
-    for (const c of this.cells) c?.geo.dispose()
-    this.root.clear()
+    this.root.geometry.dispose()
+    this.records.dispose()
     this.fabric.dispose()
   }
 }

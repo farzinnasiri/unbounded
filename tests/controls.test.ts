@@ -95,6 +95,19 @@ describe('telemetry', () => {
     expect(m.report().gpuMs.samples).toBe(0)
     expect(m.report().gpuMs.p95).toBeNull()
   })
+  it('splits drawing stages without inferring screen presentation', () => {
+    const m = new Metrics()
+    m.prepare = 0.75
+    m.encode = 1.5
+    m.append(17, 2, 0.2, 2.4, false)
+    expect(m.report().presentCallMs.samples).toBe(0)
+    m.present = 3.25
+    m.append(18, 2, 0.1, 5.7, false)
+    expect(m.report().prepareCpuMs.p50).toBe(0.75)
+    expect(m.report().encodeCpuMs.p95).toBe(1.5)
+    expect(m.report().presentCallMs).toMatchObject({ samples: 1, p50: 3.25 })
+    expect(m.report().displayPresentMs).toBeNull()
+  })
   it('distinguishes callbacks, submissions, ticks and a GPU backlog', () => {
     const m = new Metrics()
     for (let i = 0; i < 180; i++) {

@@ -96,7 +96,7 @@ export class Landscape {
     this.camera.update(this.world, p, o, dt, aspect)
     const cam = this.camera.lens
     const focus = this.camera.manual ? cam.position : p
-    this.air?.update(focus.x, focus.z, dt <= 0)
+    this.air?.update(focus.x, focus.z, cam, dt <= 0)
     this.clouds?.update(focus.x, focus.z, o.quality)
     this.terrain.update(focus.x, focus.z, o.distance)
     this.terrain.cull(cam)

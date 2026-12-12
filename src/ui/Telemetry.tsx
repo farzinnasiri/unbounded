@@ -241,6 +241,9 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
     Submit: report.submittedMs,
     'Sim CPU': report.simulationMs,
     'Draw CPU': report.renderCpuMs,
+    Prepare: report.prepareCpuMs,
+    Encode: report.encodeCpuMs,
+    ...(report.presentCallMs.samples ? { Present: report.presentCallMs } : {}),
     GPU: report.gpuMs,
   }
   return (

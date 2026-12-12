@@ -153,8 +153,15 @@ export class Game {
     const m = this.metrics.live,
       r = this.renderer
     const q = r.backend as unknown as Queries
+    const encoding = now()
     this.land.draw(r, this.options, ++this.frame, force)
-    if (!browser) this.context.present()
+    const encoded = now()
+    this.metrics.encode = encoded - encoding
+    if (!browser) {
+      this.context.present()
+      // This call can block. It does not expose display scan-out.
+      this.metrics.present = now() - encoded
+    }
     m.calls = r.info.render.drawCalls
     m.triangles = r.info.render.triangles
     m.chunks = this.land.terrain.count
@@ -242,6 +249,7 @@ export class Game {
       const s = this.sim
       const pose = interpolate(s.previous, s.p, this.clock.alpha, s.frame)
       this.prepare(pose, (s.tick + this.clock.alpha - 1) * DT, Math.min(0.1, delta * 0.001))
+      this.metrics.prepare = now() - middle
       this.draw()
       if (delta > 0)
         this.metrics.append(delta, ticks, middle - start, now() - middle, this.options.adaptive)

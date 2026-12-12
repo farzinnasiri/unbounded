@@ -32,9 +32,15 @@ export const blankTiming: Timing = {
   dropped: 0,
 }
 
+const channels = 7
+const capacity = 1800
+
 export class Metrics {
+  prepare = 0
+  encode = 0
+  present: number | null = null
   readonly live = { ...blankTiming }
-  private readonly samples = new Float32Array(1800 * 4)
+  private readonly samples = new Float32Array(capacity * channels)
   private cursor = 0
   private count = 0
   private elapsed = 0
@@ -76,14 +82,17 @@ export class Metrics {
     l.interval = delta
     l.simulation = sim
     l.render = render
-    const j = this.cursor * 4
+    const j = this.cursor * channels
     this.samples[j] = delta
     this.samples[j + 1] = sim
     this.samples[j + 2] = render
     this.samples[j + 3] = this.pendingGpu
+    this.samples[j + 4] = this.prepare
+    this.samples[j + 5] = this.encode
+    this.samples[j + 6] = this.present ?? -1
     this.pendingGpu = -1
-    this.count = Math.min(this.count + 1, this.samples.length / 4)
-    this.cursor = (this.cursor + 1) % (this.samples.length / 4)
+    this.count = Math.min(this.count + 1, capacity)
+    this.cursor = (this.cursor + 1) % capacity
     this.elapsed += delta
     this.gpuAge += delta
     this.frames++
@@ -109,11 +118,11 @@ export class Metrics {
     if (!adaptive) this.scale = 1
   }
   recent(count = 96, channel = 0) {
-    const n = this.samples.length / 4,
+    const n = capacity,
       len = Math.min(count, this.count)
     return Array.from(
       { length: len },
-      (_, i) => this.samples[((n + this.cursor - len + i) % n) * 4 + channel],
+      (_, i) => this.samples[((n + this.cursor - len + i) % n) * channels + channel],
     )
   }
   report() {
@@ -131,6 +140,9 @@ export class Metrics {
       simulationMs: summary(1),
       renderCpuMs: summary(2),
       gpuMs: summary(3),
+      prepareCpuMs: summary(4),
+      encodeCpuMs: summary(5),
+      presentCallMs: summary(6),
       displayPresentMs: null,
     }
   }
