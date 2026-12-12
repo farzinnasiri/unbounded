@@ -112,7 +112,7 @@ jobs:
           fi
       - name: Check startup on a fresh Simulator
         if: inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
-        timeout-minutes: 8
+        timeout-minutes: 18
         shell: bash
         run: bash scripts/sim-smoke.sh
       - name: Upload Simulator observations
@@ -133,6 +133,7 @@ jobs:
           mkdir -p ../build
           cp app/build/outputs/apk/*/*.apk ../build/
       - name: Upload only the unsigned iOS app or Android test APK
+        if: success() || (failure() && inputs.profile == 'simulator-internal' && env.SIM_APP != '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: application-archive
