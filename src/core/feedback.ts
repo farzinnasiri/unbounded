@@ -105,12 +105,12 @@ export class ContactCues {
       s.n.y > 0.74 &&
       step !== this.stride &&
       sp > 0.28 &&
-      sp < 5 &&
+      (sp < 5 || p.run > 0.36) &&
       tick - this.landed > HZ * 0.15
     )
       play(
         layer === 'Powder' ? 'crush' : layer === 'Ice' ? 'chime' : 'step',
-        (0.27 + 0.5 * smooth(0.28, 2, sp)) * (1 - smooth(3, 5, sp)),
+        (0.27 + 0.5 * smooth(0.28, 2, sp)) * Math.max(1 - smooth(3, 5, sp), p.run * 0.83),
         tick,
       )
     this.stride = step

@@ -30,8 +30,7 @@ const cut = Array.from({ length: bands + 1 }, (_, i) => {
     wing: smooth(0.38, 1, a),
     x: Math.sin(u * 1.17),
     dist: Math.cos(u * 1.17),
-    // The span is pinned at the hands. Each pattern has its own edge.
-    onHand: smooth(0.176, 0.011, Math.abs(a - 0.401)),
+    // Distinct silhouettes on the trailing edge.
     ibisWing: 0.523 - 0.332 * a2 + 0.053 * Math.sin(6.91 * u - 0.8),
     siroccoWing: 0.593 + 0.169 * Math.sin(3.92 * Math.PI * a + 0.14) - 0.416 * a2 + 0.17 * blade,
     kiteWing: 0.432 + 0.245 * Math.sin(Math.PI * a) - 0.211 * a2,
@@ -57,8 +56,18 @@ export class Mantle {
       active = r.rush,
       speed = r.fast
     const billow = 0.14 * r.gust + 0.16 * active + 0.185 * Math.abs(r.wind)
+    const act = r.action
+    const swim = act.swim
+    const ibis = 1 - kite - runner
+    const hang =
+      (act.fall * (0.53 - 0.43 * wing) -
+        act.recovery * 0.37 -
+        act.push * 0.21 +
+        act.tuck * 0.035 -
+        p.surge * 0.055) *
+      (1 - swim)
     const hold = clamp(wing * 1.28)
-    const fasten = smooth(0.39, 0.92, wing)
+    const fasten = smooth(0.25, 0.79, wing) * (1 - swim) * (1 - act.dive)
     const release = smooth(0.064, 0.46, wing)
     const bank = r.lean * (0.35 + 0.66 * wing)
     const sn = Math.sin(bank),
@@ -67,10 +76,16 @@ export class Mantle {
     // Release the loose corner on the downwind side. Most of the
     // momentum stays behind the traveler when the edge changes.
     const draw =
-      -0.164 - 0.127 * runner + 0.11 * kite + (0.32 + 0.17 * speed) * breeze + 0.152 * Math.sin(0.63 * t0)
+      -0.035 -
+      0.215 * runner -
+      0.063 * ibis +
+      (0.37 + 0.17 * speed) * breeze +
+      0.114 * Math.sin(0.63 * t0) +
+      0.064 * act.run * Math.sin(p.gait - 1.04) -
+      0.196 * p.carveLoad
     const train = (0.14 + 0.58 * active + 0.153 * r.gust) * (1 - 0.68 * r.wall)
     const feedback = 0.058 * Math.sin(t0 * 1.16) + 0.112 * Math.sin(t0 * 0.63 + 1.12)
-    const foil = mix(1.9, r.span * 0.958, wing)
+    const foil = mix(1.44, r.span, wing)
     const line = neck.y
     const a = 1 - 0.86 * active
     for (let i = 0; i <= bands; i++) {
@@ -119,7 +134,10 @@ export class Mantle {
           0.08 * h * Math.abs(draw) +
           0.082 * edge * drag +
           0.051 * toe * t -
-          0.119 * blade * t2 * runner
+          0.119 * blade * t2 * runner +
+          hang * drag -
+          0.075 * runner * t +
+          0.09 * t * act.run * Math.sin(p.gait - 3.2 * t)
         const dz =
           0.076 +
           0.089 * dist +
@@ -141,10 +159,10 @@ export class Mantle {
           style === 'ibis' ? pattern.ibisWing : style === 'kite' ? pattern.kiteWing : pattern.siroccoWing
         const wy =
           -0.075 +
-          rise * (0.167 + feedback * 0.4 + 0.177 * kite - 0.14 * runner) +
+          rise * (0.215 + feedback * 0.4 + 0.022 * kite - 0.16 * runner) +
           0.08 * p.flare -
           0.09 * toe * (1 - t) -
-          t * hem +
+          t * hem * (1.14 + 0.27 * runner + 0.15 * ibis) * (1 - 0.78 * act.dive) +
           0.052 * h +
           waveY * (0.37 + 0.54 * p.flare) +
           0.101 * tip * crest * t * (0.65 + 0.54 * runner + 0.28 * kite) +
@@ -158,27 +176,110 @@ export class Mantle {
           0.32 * tip * t +
           0.21 * h +
           0.074 * wave * t +
-          0.18 * p.flare * t
+          0.18 * p.flare * t +
+          0.42 * act.dive * t
+        // Each person carries the same fabric differently. Ibis
+        // gathers it on the left forearm. Sirocco slings a diagonal
+        // from the shoulder to the opposite hip. Kite wears it whole.
+        const gather = smooth(0.05, 0.83, t)
+        const elbow = r.limbs[0].elbow3
+        const reachLeft = (1 - 0.65 * speed) * (1 - 0.54 * r.wall)
+        const drape = ibis * gather * reachLeft
+        const slash = runner * (1 - 0.54 * act.tuck)
+        const hemX =
+          dx * (1 - 0.219 * ibis - 0.146 * runner) -
+          ibis * (0.14 * fall + 0.079 * t) +
+          drape * 0.49 * (elbow.x - neck.x + 0.28) +
+          slash * (0.117 - 0.195 * fall - 0.027 * t)
+        const hemY =
+          dy * (1 - 0.133 * runner - 0.219 * runner * speed) +
+          (ibis * 0.148 + 0.126 * slash) * u * t +
+          kite * (0.192 * u - 0.046) * t2
         const unfold = wing * mix(release, 1, smooth(0.02, 0.74, t))
-        const xx = mix(dx, wx, unfold),
-          yy = mix(dy, wy, unfold)
+        const xx = mix(hemX, wx, unfold),
+          yy = mix(hemY, wy, unfold)
         let tx = neck.x + xx * cs + yy * sn * 0.32
         let ty = Math.max(
           0.132 + 0.038 * kite - Math.min(1, p.clearance),
           line + yy * (0.85 + 0.15 * cs) - xx * sn * (1 - 0.48 * drag * (1 - hold)),
         )
         let tz = neck.z + mix(dz, wz, unfold) + (1 - wing) * a * (neck.z - r.pelvis.z) * -t
-        const hand = r.limbs[+(u > 0)].hand3
-        // Keep a small grip in all three axes. Shift neighbouring panels
-        // together so a swimming hand draws the cloth through the water.
-        const pinch = cut[i].onHand * fasten * (1 - t2) * (1 - t)
-        const axis = u > 0 ? 1 : -1
-        tx += (hand.x - neck.x - axis * 0.401 * foil * cs) * pinch
-        ty += (hand.y - 0.013 - ty) * pinch * (1 - t)
-        tz += (hand.z - neck.z - 0.141) * pinch
+        // The loose mantle wraps past the sleeve, especially the
+        // hooded poncho. Avoid a disconnected bib in profile.
+        tz -=
+          (1 - wing) *
+          (1 - swim) *
+          smooth(0.5, 1, e) *
+          (0.064 + 0.211 * kite) *
+          (1 - 0.77 * active) *
+          fall
+        // The wet train is a narrow trailing fin. It follows the
+        // spine down on entry and streams below the feet on a breach.
+        if (swim > 0) {
+          const s = 1.02 * drag + 0.69 * t
+          tx = mix(
+            tx,
+            neck.x + u * (0.245 + 0.19 * h + 0.13 * act.sweep) + 0.27 * breeze * drag + 0.083 * t * wave,
+            swim,
+          )
+          ty = mix(
+            ty,
+            neck.y +
+              0.057 +
+              0.19 * h +
+              s * (r.pelvis.y - neck.y) +
+              (0.21 * wave - 0.083 * e + 0.069 * crest) * t2 +
+              0.061 * dist,
+            swim,
+          )
+          tz = mix(tz, neck.z + 0.078 + s * (r.pelvis.z - neck.z) + (0.41 + 0.24 * blade) * t, swim)
+        }
+        const center = 1 - smooth(0.05, 0.82, e)
+        const air = (1 - swim) * r.glide
+        ty += air * center * (0.105 + 0.147 * t)
+        tz += air * center * (0.18 + 0.175 * t)
+        if (act.dive > 0) {
+          // Collapse into a tapered pennant parallel to the slipstream.
+          // Its camber stays on the dorsal side of the chest through
+          // a head-first dive, even past horizontal.
+          const down = (r.pelvis.y - neck.y) / 0.584
+          const aft = (r.pelvis.z - neck.z) / 0.584
+          const shape = 0.73 + 0.33 * runner + 0.145 * kite + 0.11 * u
+          const length = (shape + 0.16 * blade + 0.15 * toe - 0.107 * e) * t
+          const swell = (0.129 + 0.177 * h + 0.045 * wave * t + 0.076 * drag) * (1 - 0.54 * a2)
+          const width = 0.224 + (0.21 + 0.216 * ibis + 0.114 * kite) * h + 0.091 * t
+          tx = mix(tx, neck.x + u * width * cs - 0.11 * blade * t + 0.091 * breeze * drag, act.dive)
+          ty = mix(ty, neck.y + down * length + aft * swell - sn * u * width, act.dive)
+          tz = mix(tz, neck.z + aft * length - down * swell + 0.093 * t, act.dive)
+        }
+        // Sew the leading edge to the back of the arms. The loaded
+        // curve passes from the shoulder to the elbow, finally the hand.
+        // Leave the bare arms above the cloth, and the hooded one's
+        // fingers clear of the short hem. Farther out the tips fly free.
+        if (fasten > 0) {
+          const limb = r.limbs[+(u > 0)]
+          const lateral = e * foil
+          const a = limb.shoulder3
+          const b = limb.elbow3
+          const c = limb.hand3
+          const wrist = clamp((lateral - 0.202) / (0.688 + 0.086 * kite))
+          const inner = clamp(lateral / 0.202)
+          const draw = Math.min(1, 2 * wrist)
+          const extend = Math.max(0, 2 * wrist - 1)
+          const pin = fasten * (1 - smooth(0.93, 1.53, lateral)) * (1 - smooth(0, 0.62, t))
+          const rootY = mix(neck.y + 0.011, a.y, inner)
+          const rootZ = mix(neck.z, a.z, inner)
+          const centre = mix(mix(rootY, b.y, draw), c.y, extend)
+          const aft = mix(mix(rootZ, b.z, draw), c.z, extend)
+          const crown = mix(0.052, 0.055 - 0.078 * runner + 0.022 * ibis, inner)
+          const pointX = mix(mix(mix(neck.x, a.x, inner), b.x, draw), c.x, extend)
+          const edge = 1 - smooth(0.78, 1.08, lateral)
+          tx = mix(tx, pointX, edge * pin * 0.88)
+          ty = mix(ty, centre + crown + (0.033 + 0.036 * runner) * extend - 0.92 * t, pin)
+          tz = mix(tz, aft + 0.102 + 0.148 * center + 0.96 * t, pin)
+        }
+        ty = Math.max(0.105 - Math.min(1.2, p.clearance), ty)
         const o = r.project(this.point, tx, ty, tz)
-        // Wide screens and the orthogonal gaze use the same physical
-        // span. Only a narrow portrait frustum can shorten the outer hem.
         b.dot(o.x, o.y, 0, u, t, o.z)
         if ((i === 0 || i === bands) && j === 1) r.worldPoint(this.tips[i ? 1 : 0], p, tx, ty, tz)
       }
@@ -187,61 +288,56 @@ export class Mantle {
   }
 
   ribbon(b: Ink, r: Rig, style: Attire, second: boolean) {
+    b.layer(r.brow)
     const top = style === 'ibis',
       kite = style === 'kite'
-    const anchor = top ? r.pin : r.neck
-    const q = r.phase + (second ? 1.27 : 0)
-    const drift = second ? 1 : -1
-    const rise = top ? 0.027 : 0.04
-    const phase = r.rush + 0.32 * r.gust
-    const air = r.glide
-    const softness = 0.24 + r.gust * 0.17 + 0.31 * r.rush
-    const dx =
-      r.side * 0.67 * phase +
-      0.545 * r.wind +
-      drift * ((top ? 1.152 : 0.973) + 0.183 * Math.sin(q * 0.41))
-    const extreme = Math.max(0.34, Math.min(1.11, r.visible * 0.94 - Math.abs(r.eye.x)))
-    const reach = clamp(
-      dx * (1 + 0.23 * r.rush) * (0.65 + 0.39 * r.gust + 0.22 * r.rush),
-      -extreme,
-      extreme,
-    )
-    const startX = anchor.x + (top ? 0 : kite ? 0.067 * drift : 0.188 * r.view)
-    const startY = anchor.y + (top ? 0 : kite ? -0.184 : -0.014)
-    const stop = top ? 0.37 : kite ? 1.49 : 1.04
+    const q = r.phase + (second ? 1.57 : 0)
+    const dir = second ? 1 : -1
+    const base = top ? r.head : r.chest
+    const swim = r.action.swim
+    const stream = clamp(0.67 * r.rush + 0.21 * r.gust + 0.39 * r.glide)
+    const side = (0.32 + 0.35 * stream) * r.wind + dir * (top ? 0.72 : kite ? 0.31 : 0.52)
+    const reach = 0.34 + stream * (kite ? 1.57 : 1.08)
+    const wave = 0.059 + 0.069 * stream
+    const drop = (top ? 0.63 : kite ? 1.25 : 0.91) * (1 - 0.85 * stream)
+    const follow = Math.sin(q * 0.44) * 0.229
+    // Both edges grow from a pin in the traveler's frame. Changing the
+    // viewing side never flips a pennant or swaps the two tails.
     b.start()
-    for (let j = 0; j <= 25; j++) {
-      const t = j / 25,
-        u = 1 - t,
-        arc = Math.sin(3.14159 * t)
-      const w = Math.sin(q * 0.68 - 6.1 * t),
-        fold = Math.cos(q * 0.91 - 7.9 * t)
-      const lift =
-        (0.142 + 0.187 * r.rush + 0.024 * air) * arc +
-        (0.057 + 0.061 * t) * Math.sin(9 * t - q * 0.84) * arc
-      const x = startX + t * reach + drift * (0.12 * w * softness + 0.129 * arc) * t
-      const y =
-        startY +
-        lift * (kite ? 0.26 : 1) -
-        stop * t * (1 - 0.57 * phase + 0.22 * air) +
-        t * softness * (0.172 * fold + 0.263 * w) +
-        rise * arc -
-        (second ? 0.07 : 0) * t
-      const width =
-        (0.011 + 0.041 * arc) *
-        (kite ? 1.03 : top ? 0.837 : 0.82) *
-        (0.25 + 0.75 * Math.abs(fold)) *
-        smooth(1, 0.82, t)
-      const tilt = (0.07 + 0.88 * u) * fold * width
-      b.dot(x - width * 0.83 - 0.5 * tilt, y - tilt - width * 0.59, back, 0, -1, anchor.z + 0.32 * t)
-      b.dot(
-        x + width * 0.73 + 0.55 * tilt,
-        y + tilt + width * 0.58,
-        kite ? 0xff5424 : front,
-        0,
-        -1,
-        anchor.z + 0.32 * t,
+    for (let j = 0; j <= 32; j++) {
+      const t = j / 32
+      const curl = Math.sin(6.7 * t - 0.69 * q)
+      const wavelet = Math.cos(9.3 * t - 0.86 * q)
+      const arc = Math.sin(Math.PI * t)
+      const dx =
+        (top ? 0 : kite ? dir * 0.037 : 0.129) + t * (side + follow + 0.133 * curl) + arc * dir * 0.17
+      const dy =
+        (top ? 0.19 : kite ? -0.116 : 0.009) +
+        (top ? 0.26 : kite ? -0.14 : 0.22) * arc * (0.56 + stream) -
+        drop * t +
+        t * (wave * (curl * 0.54 + wavelet) + 0.123 * r.action.fall) +
+        0.12 * t * Math.sin(q * 0.35 - 4.2 * t)
+      const dz = (top ? 0 : 0.19) + reach * t + 0.16 * arc * curl - 0.42 * r.action.dive * t
+      const o = r.project(
+        this.point,
+        base.x + dx,
+        base.y + dy + t * (0.83 * r.action.dive + swim * (r.pelvis.y - r.chest.y) * 1.96),
+        base.z + dz,
       )
+      // The hat crown is a painted ellipse on the head. Match its
+      // exact pin in projection and ease into the free length.
+      const pin = top ? 1 - smooth(0, 0.28, t) : 0
+      const x = mix(o.x, r.pin.x, pin * (1 - 3.4 * t))
+      const y = mix(o.y, r.pin.y, pin * (1 - 3.4 * t))
+      const width =
+        (0.014 + 0.034 * arc + 0.014 * t) *
+        (kite ? 1.09 : top ? 0.92 : 0.76) *
+        (0.28 + 0.72 * Math.abs(wavelet)) *
+        smooth(1, 0.88, t)
+      const tilt = width * (0.42 * wavelet + 0.64 * (1 - stream)) * dir
+      const depth = mix(o.z, r.pin.z + 0.012, pin)
+      b.dot(x - tilt - 0.24 * width, y - width, back, 0, -1, depth)
+      b.dot(x + tilt + 0.24 * width, y + width, kite ? 0xff5424 : front, 0, -1, depth)
       b.join()
     }
   }

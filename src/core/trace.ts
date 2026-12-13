@@ -125,7 +125,7 @@ export class Trace {
       p.airborneBlend *
       clamp(p.spread * 1.18) *
       smooth(5, 19, s.speed) *
-      (0.12 + 0.58 * clamp(p.load * 0.58) + 0.3 * clamp(Math.abs(p.lateral)))
+      (0.6 * smooth(1.31, 2.45, p.load) + 0.4 * smooth(0.36, 1.04, Math.abs(p.lateral)))
     this.marks.write(p, s, this.count > 1 ? this.ago(1) : undefined)
     if (s.foot > 0 && s.wet > 0.004)
       for (let k = 0; k < 5; k++) {

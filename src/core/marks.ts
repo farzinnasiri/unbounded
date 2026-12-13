@@ -33,7 +33,7 @@ export class Marks {
       return
     }
     const dry = 1 - s.wet
-    const walking = s.speed < 4.1
+    const walking = s.speed < 4.1 || p.run > 0.31
     const cut = smooth(2.4, 6.1, s.speed)
     const impact = s.shock
     const life = 0.42 * s.wet + 16 * s.powder + 7 * s.ice + 1.23 * s.melt + 2.35 * s.rock

@@ -1,0 +1,70 @@
+import type { Attire } from '../core/config'
+import { clamp, smooth } from '../core/math'
+import type { Pose } from '../core/sim'
+
+// Overlapping beats. A force can change immediately while the body
+// finishes the previous gesture. No animation clock or frame history:
+// a one-frame replay and a moving camera see exactly the same performance.
+export class Gesture {
+  push = 0
+  tuck = 0
+  reach = 0
+  fall = 0
+  dive = 0
+  swim = 0
+  pull = 0
+  sweep = 0
+  kick = 0
+  recovery = 0
+  run = 0
+  skim = 0
+  windup = 0
+  sweepBack = 0
+  sink = 0
+  drop = 0
+  update(p: Pose, style: Attire, free: number, glide: number, slope: number, closing: number) {
+    const kite = +(style === 'kite')
+    const runner = +(style === 'sirocco')
+    const land = smooth(0, 0.34, p.clearance / Math.max(2, closing))
+    const flying = glide * (1 - p.immersion)
+    const open = flying * smooth(0.06, 0.68, p.spread)
+    const loose = free * (1 - open) * (1 - p.immersion)
+    const time = p.airTime
+    this.push = smooth(0.24, 0.41, p.kick) * smooth(0, 0.062, time)
+    this.tuck =
+      loose *
+      (1 - glide) *
+      smooth(0.026, 0.191 - 0.056 * runner - 0.027 * kite, time) *
+      (1 - smooth(0.49, 1.17 + 0.15 * kite, time) * 0.65) *
+      land
+    this.reach = loose * (1 - land) * smooth(0.21, 0.45, time)
+    this.fall = free * (1 - p.immersion) * smooth(1, -8, p.vy)
+    this.dive =
+      flying *
+      smooth(0.08, 0.75, p.trim) *
+      smooth(0.14, 0.72, -0.33 * slope - 0.54 * p.pitch + 0.56 * p.trim) *
+      (1 - p.flare) *
+      land
+    // Opposing hip and shoulder diagonals. The cut of each costume
+    // follows the pose, so the turn has to read from either side.
+    const edge = p.carveLoad
+    const ibis = 1 - runner - kite
+    this.windup =
+      (0.112 * runner - 0.036 * ibis) * edge +
+      (0.18 * runner - 0.097 * kite) * this.dive -
+      0.109 * kite * p.roll * glide
+    this.sweepBack = this.dive * (0.047 * runner - 0.34 * kite - 0.065 * ibis)
+    this.sink = (0.126 * runner + 0.042 * kite - 0.028 * ibis) * Math.abs(edge)
+    this.drop = (0.31 * runner - 0.188 * ibis) * Math.abs(edge)
+    this.run = p.run * (1 - p.airborneBlend)
+    this.recovery = p.landing * (1 + 0.19 * runner - 0.2 * kite)
+    // A swift outsweep to the hips, recovery under the torso, then a
+    // long glide. The whip of the feet trails the hands by one beat.
+    this.swim = p.immersion * glide
+    const t = (p.flutter * (0.157 + 0.009 * runner)) % 1
+    this.pull = smooth(0.03, 0.34, t) * smooth(0.71, 0.38, t)
+    this.sweep = smooth(0, 0.18, t) * smooth(0.41, 0.19, t)
+    this.kick = smooth(0.22, 0.49, t) * smooth(0.68, 0.51, t)
+    this.skim = clamp(4 * p.immersion * (1 - p.immersion)) * smooth(3, 10, Math.hypot(p.vx, p.vz))
+  }
+}

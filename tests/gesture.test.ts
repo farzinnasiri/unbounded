@@ -1,0 +1,117 @@
+import { expect, it } from 'vitest'
+import { type Attire, defaults, preferences } from '../src/core/config'
+import { Simulation, neutral, DT } from '../src/core/sim'
+import { World } from '../src/core/world'
+import { Rig } from '../src/render/rig'
+import { ChaseCamera } from '../src/render/camera'
+
+const flat = { relief: 0, undercut: 0, wind: 0, convection: 0, basin: -0.8 }
+const at = { x: 0, y: 0, z: 0, yaw: 0 }
+function stage(world: World, y: number, along: number, descent = 0) {
+  const sim = new Simulation(world, { ...at, y }, 0.84)
+  sim.place({ ...at, y }, { x: 0, y: -descent, z: -along })
+  const camera = new ChaseCamera()
+  const rig = new Rig()
+  function draw(style: Attire) {
+    camera.update(world, sim.p, preferences, 1 / 60, 402 / 874)
+    rig.pose(world, sim.p, sim.wind, sim.n, sim.tick * DT, camera.lens, style)
+  }
+  return { sim, camera, rig, draw }
+}
+
+it('reads takeoff, tuck, reach, compression and recovery in a running jump', () => {
+  const { sim, rig, camera, draw } = stage(new World({ ...defaults.salt, ...flat, density: 0 }), 0, 14)
+  const head = rig.head.clone()
+  const height = () => {
+    draw('sirocco')
+    const h = rig.head
+    return rig.worldPoint(head, sim.p, h.x, h.y, h.z).project(camera.lens).y / 2
+  }
+  const start = height()
+  let move = 0,
+    push = 0,
+    tuck = 0,
+    reach = 0,
+    lowest = 5,
+    lead = 0
+  for (let i = 0; i < 240; i += 2) {
+    for (let k = 0; k < 2; k++) sim.step({ ...neutral(), jump: true })
+    move = Math.max(move, height() - start)
+    push = Math.max(push, rig.action.push)
+    if (i < 65) {
+      tuck = Math.max(tuck, rig.action.tuck)
+      lead = Math.max(lead, rig.limbs[1].ankle3.y - rig.limbs[0].ankle3.y)
+    }
+    if (i > 116) reach = Math.max(reach, rig.action.reach)
+    if (sim.p.grounded) lowest = Math.min(lowest, rig.pelvis.y)
+  }
+  expect(push).toBeGreaterThan(0.9)
+  expect(move).toBeGreaterThan(0.055)
+  expect(move).toBeLessThan(0.21)
+  expect(tuck).toBeGreaterThan(0.9)
+  expect(lead).toBeGreaterThan(0.43)
+  expect(reach).toBeGreaterThan(0.38)
+  expect(lowest).toBeLessThan(0.82)
+  expect(rig.pelvis.y - lowest).toBeGreaterThan(0.085)
+})
+
+it('changes the actual line of action in a dive without moving the pilot on orbit', () => {
+  const { sim, rig, draw, camera } = stage(new World({ ...defaults.wind, ...flat }), 214, 17, 14)
+  for (let i = 0; i < 440; i++) sim.step({ ...neutral(0.75), drive: 1 })
+  const p = sim.p
+  for (const style of ['ibis', 'sirocco', 'kite'] as const) {
+    draw(style)
+    expect(rig.action.dive).toBeGreaterThan(0.8)
+    expect(rig.head.y).toBeLessThan(rig.pelvis.y - 0.09)
+    const [a, b] = rig.limbs
+    const rightLead = b.ankle3.y - a.ankle3.y
+    if (style === 'ibis') {
+      expect(a.ankle3.x).toBeGreaterThan(b.ankle3.x)
+      expect(Math.abs(rightLead)).toBeLessThan(0.07)
+    }
+    if (style === 'sirocco') {
+      expect(rightLead).toBeLessThan(-0.15)
+      expect(a.hand3.z).toBeLessThan(rig.head.z - 0.1)
+    }
+    if (style === 'kite') expect(rightLead).toBeGreaterThan(0.34)
+    const head = rig.head.clone(),
+      hand = a.hand3.clone(),
+      foot = b.ankle3.clone()
+    const { x, y, z } = p
+    for (let i = 0; i < 16; i++) {
+      camera.manual = {
+        eye: { x: x + 7 * Math.sin(i), y: y + 3 * Math.sin(i * 3), z: z + 7 * Math.cos(i) },
+        target: { x, y: y + 1, z },
+      }
+      draw(style)
+      expect(
+        head.distanceTo(rig.head) + hand.distanceTo(a.hand3) + foot.distanceTo(b.ankle3),
+      ).toBeLessThan(1e-8)
+    }
+    camera.manual = null
+  }
+})
+
+it('draws a swift pull and an extended glide underwater with a furled mantle', () => {
+  const { sim, rig, draw } = stage(new World({ ...defaults.wind, ...flat, tide: 65 }), 27, 7)
+  const forward = { ...neutral(0.5), drive: 1 }
+  let longest = 0,
+    recovery = 0,
+    width = 0,
+    strokes = 0,
+    last = 0
+  for (let i = 0; i < 450; i++) {
+    sim.step(forward)
+    draw('kite')
+    const { action: a, limbs: l } = rig
+    width = Math.max(width, rig.fold)
+    longest = Math.max(longest, rig.chest.z - l[1].hand3.z)
+    recovery = Math.max(recovery, l[1].hand3.z - rig.chest.z)
+    if (last < 0.7 && a.pull >= 0.7) strokes++
+    last = a.pull
+  }
+  expect(longest).toBeGreaterThan(0.5)
+  expect(recovery).toBeGreaterThan(0.39)
+  expect(width).toBeLessThan(0.45)
+  expect(strokes).toBeGreaterThanOrEqual(2)
+})

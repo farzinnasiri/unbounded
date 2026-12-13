@@ -46,8 +46,9 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     sy = sin(p.yaw)
   const speed = hypot(p.vx, p.vy, p.vz)
   const ground = 1 - p.airborneBlend
-  const curve = smooth(2.2, 12, speed) * ground
-  const walking = smooth(0.08, 1.3, speed) * (1 - curve) * ground * smooth(0.52, 0.76, n.y)
+  const run = p.run * ground
+  const curve = smooth(2.2, 12, speed) * ground * (1 - run)
+  const walking = smooth(0.08, 1.3, speed) * (1 - curve) * (1 - run) * ground * smooth(0.52, 0.76, n.y)
   const weight = p.carveLoad * ground
   const blade = curve * p.skate
   const transfer = blade * sin(p.stride)
@@ -61,6 +62,14 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const stride = (p.gait / (2 * Math.PI) + k * 0.5) % 1
     const swing = clamp(2 * (stride - 0.25))
     const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
+    // During a run the heel plants for a shorter portion of the
+    // cycle. A high folded recovery swings forward into the next step.
+    const phase = stride > 0.5 ? stride - 1 : stride
+    const fly = smooth(0, 1, (Math.abs(phase) - 0.134) / 0.366)
+    const reach = 0.134 * smooth(0, 1, (0.5 - Math.abs(phase)) / 0.366)
+    const runStep =
+      (STRIDE_LENGTH + 1.57 * p.run) *
+      (Math.abs(phase) <= 0.134 ? phase : Math.sign(phase) * (reach + 0.041 * sin(Math.PI * fly)))
     const out = Math.max(0, -sign * weight)
     const free = smooth(-0.18, 0.92, -sign * recovery)
     const sweep = blade * free
@@ -71,7 +80,8 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
       0.024 * curve +
       0.015 * transfer
     const depth =
-      (STRIDE_LENGTH * plant * walking -
+      (STRIDE_LENGTH * plant * walking +
+        runStep * run -
         sign * stagger * (1 - 0.93 * blade) +
         0.042 * curve -
         0.203 * sign * transfer +
@@ -99,6 +109,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     }
     f.lift =
       0.209 * blade * smooth(0.11, 0.92, -sign * sin(p.stride - 0.95)) +
+      run * fly * (0.255 + 0.159 * sin(stride * 2 * Math.PI)) +
       walking * (0.148 + 0.033 * sin(2 * Math.PI * swing)) * sin(Math.PI * swing)
     f.x = p.x + dx
     f.z = p.z + dz

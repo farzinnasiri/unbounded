@@ -39,6 +39,7 @@ export type Pose = {
   pitch: number
   spread: number
   gait: number
+  run: number
   skate: number
   stride: number
   flutter: number
@@ -82,6 +83,7 @@ function pose(spawn: Launch, tune: number): Pose {
     pitch: 0,
     spread: 0,
     gait: 0,
+    run: 0,
     skate: 0,
     stride: 0,
     flutter: 0,
@@ -118,6 +120,7 @@ const poseKeys = [
   'pitch',
   'spread',
   'gait',
+  'run',
   'skate',
   'stride',
   'flutter',
@@ -687,7 +690,20 @@ export class Simulation {
     const drag = tanh(0.055 * breeze - 0.53 * p.roll - 0.3 * p.lateral)
     p.cloth = approach(p.cloth, drag, 5.2, DT)
     const stride = length(v) * DT
-    if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
+    // A boot can push through dry rock or powder. The stride lengthens
+    // before the runner drops into a two-foot slide. Phase is distance
+    // based in contact, shared by heel stamps, sound and the illustration.
+    const running =
+      support && !braking
+        ? (this.surface.stone + this.surface.powder * 0.79) *
+          (1 - wet) *
+          smooth(0.03, 0.41, drive) *
+          smooth(2.15, 4.7, sp) *
+          smooth(12, 8, sp) *
+          smooth(0.55, 0.86, n.y)
+        : 0
+    p.run = approach(p.run, running, running > p.run ? 16 : 12, DT)
+    if (support) p.gait += Math.min(0.19, stride * ((2 * Math.PI) / (STRIDE_LENGTH + 1.57 * p.run)))
     this.distance += hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
     this.trace.write(w, p, this.wind, this.tick, this.distance, n, this.surface)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {

@@ -26,6 +26,7 @@ export class ChaseCamera {
   private sidelong = 0
   private readonly archCamera = new ArchCamera()
   private dive = 0
+  private jumpLag = 0
   private readonly ground = { x: 0, y: 1, z: 0 }
   private fresh = true
   manual: Viewpoint | null = null
@@ -152,6 +153,11 @@ export class ChaseCamera {
     const back = reach * Math.cos(rise)
     // Keep every sample on the segment from the shoulders to the eye
     // clear. Rise immediately on contact, settle gradually behind a ridge.
+    // Let a jump move through the frame by lowering the aim point.
+    // Collision still traces from the shoulders. Lowering its anchor
+    // would let the far lip of a narrow arch block the real sightline.
+    const float = (1 - flight) * smooth(0, 0.15, p.airTime) * smooth(0.1, 1.92, p.clearance)
+    this.jumpLag = follow(this.jumpLag, reduced ? 0 : 0.77 * float, 14)
     const anchor = p.y + 1.02 - (reduced ? 0 : 0.185 * p.landing)
     let extra = 0,
       forecast = 0
@@ -243,7 +249,7 @@ export class ChaseCamera {
     const anticipate = (1 - looking) * p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight)
     this.target.set(
       p.x + fx * lead - fz * anticipate,
-      anchor + mix(aim, reach * 0.148 * cos, cliff),
+      anchor + mix(aim - 1.24 * this.jumpLag, (reach * 0.148 - this.jumpLag) * cos, cliff),
       p.z + fz * lead + fx * anticipate,
     )
     c.up.set(0, 1, 0)

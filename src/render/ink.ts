@@ -14,18 +14,32 @@ import { type Pigments, shader, noiseCode } from './materials'
 // seam follows the warp and the solar mark stays on the moving cloth.
 const inkCode =
   `
-fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32,point:vec3f,media:vec2f,optic:vec4f)->vec3f {
- let u=cut.x;
+fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32,point:vec3f,media:vec2f,optic:vec4f,sunDir:vec3f)->vec3f {
+ let front=step(2.,cut.x);
+ let u=cut.x-4.*front;
  let t=cut.y;
- let wing=air.x;
+ let wing=air.x*(1.-front);
  let breeze=air.y;
- let sheet=mix(pos.xy,cut,step(0.,t));
- let fleck=rand2(floor(sheet*377.));
- let tooth=value2(72.*sheet);
- let grain=.072*(fleck-.5)+.047*(tooth-.5);
- let toothy=.017*(tooth-.5)+.008*(fleck-.5);
- let drag=value2(vec2f(16.*sheet.x,62.*sheet.y-27.*sheet.x));
- let light=.023*(value2(8.*sheet)-.5);
+ let sheet=mix(pos.xy,vec2f(u,t),step(0.,t));
+ // Surface tangents come from the displaced world positions. Reverse
+ // the winding on the lining so the same panel keeps its sunlight
+ // while the camera crosses the edge. All derivatives precede branches.
+ let px=dpdx(point);
+ let py=dpdy(point);
+ let ux=dpdx(sheet);
+ let uy=dpdy(sheet);
+ let slope=cross(px,py);
+ let facing=select(-1.,1.,ux.x*uy.y-ux.y*uy.x<0.)*(1.-2.*front);
+ let normal=facing*slope*inverseSqrt(max(1.e-16,dot(slope,slope)));
+ let wash=clamp(dot(normal,sunDir),-1.,1.);
+ let textile=abs(ux)+abs(uy);
+ let pixel=min(.1,max(textile.x,textile.y));
+ let tooth=mix(.5,value2(48.*sheet),1.-smoothstep(.008,.028,pixel));
+ let grain=.022*(tooth-.5);
+ let toothy=.018*(tooth-.5);
+ let fibre=vec2f(13.*sheet.x,39.*sheet.y-21.*sheet.x);
+ let drag=mix(.5,value2(fibre),1.-smoothstep(.009,.041,pixel));
+ let light=.024*(value2(7.*sheet)-.5);
  var pigment=dye;
  if(t>=0.) {
    // Three cuts of sail, lit like stacked washes of opaque pigment.
@@ -37,18 +51,18 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let flare=sin(3.*t+1.6*u+breeze*.81);
    let bias=(.7*t+.13*flare)*(.4+.6*t);
    let weave=u+bias+.051*sin(4.5*t+1.7*u+breeze*.73);
-   let ridge=sin(4.17*weave+.18*breeze)+.47*sin(7.*u-2.31*t+.47*breeze);
+   let ridge=.71*sin(4.17*weave+.18*breeze)+.38*sin(7.*u-2.31*t+.47*breeze)+.48*wash;
    let shade=smoothstep(-.76,-.60,ridge+.66*t+.08*drag);
    let sun=smoothstep(.71,.81,ridge-.39*t+.044*drag);
-   let wine=vec3f(.43,.055,.134);
-   let ruby=vec3f(.686,.085,.139);
-   let vermilion=vec3f(.893,.183,.111);
+   let wine=vec3f(.342,.047,.149);
+   let ruby=vec3f(.641,.065,.139);
+   let vermilion=vec3f(.885,.171,.102);
    let saffron=vec3f(1.,.352,.135);
    var cloth=mix(ruby,vermilion,shade);
    cloth=mix(cloth,mix(vec3f(.994,.267,.119),saffron,kite),sun);
-   let slash=.62*u+.53*t+.04*flare;
+   let slash=.72*u+.69*t+.018*flare;
    let crease=(1.-smoothstep(.064,.091,abs(slash+.11)))*smoothstep(.17,.61,t);
-   cloth=mix(cloth,wine,crease*.52);
+   cloth=mix(cloth,wine,crease*.42);
    let inner=abs(u)-.513*t+.055*flareArc+.068*t*ridge;
    cloth=mix(cloth,vec3f(.512,.049,.107),.32*(1.-smoothstep(.015,.046,abs(inner-.065)+toothy))*wing);
    cloth=mix(cloth,vec3f(.961,.298,.137),.49*(1.-smoothstep(.006,.026,abs(inner-.157)+toothy)));
@@ -77,26 +91,40 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let underwing=wing*clamp(.065*drop+.37*vane*ibis+.24*vane*rider,0.,.59);
    cloth=mix(cloth,vec3f(.286,.082,.159),underwing);
    cloth=mix(cloth,vec3f(.472,.058,.151),.31*(1.-smoothstep(.0,.25,t)));
+   let lining=smoothstep(.45,.81,abs(u)) * smoothstep(.16,.29,t-.16*ridge-.38*(1.-abs(u)));
+   cloth=mix(cloth,vec3f(.293,.102,.218)+.091*shade+.042*drag,lining*wing*rider*.88);
    let gold=mix(vec3f(1.,.81,.402),vec3f(1.,.691,.269),rider);
    let seam=1.-smoothstep(.001,.009,abs(t-.46+.41*u-.025*flare)+toothy*.38);
    let heel=1.-smoothstep(.0,.009,abs(lip-.033)+toothy);
    // Eclipse and trailing beads on Sirocco, a tilted crescent on Ibis.
-   let centre=vec2f(mix(-.11,.087,rider)*(1.-wing),.302+.054*rider);
-   let r=vec2f(mix(.351,.078,wing),mix(.139,.21,wing)+.034*rider);
-   let moon=(vec2f(u-.159*(t-.217),t-(.109-.065*wing)*u)-centre)/r;
+   let centre=vec2f(mix(-.099,.129,rider)*(1.-wing)+.132*rider*wing,.386-.026*wing+.033*rider);
+   let r=vec2f(mix(.361,.086,wing),mix(.112,.148,wing)+.009*rider);
+   let moon=(vec2f(u-.074*(t-.217),t-(.116-.105*wing)*u)-centre)/r;
    let arc=length(moon);
    let rim=length(moon+vec2f(.063+.067*ibis,.057+.23*ibis));
-   let moonInk=(1.-smoothstep(.966,1.04,arc+toothy*2.7))*smoothstep(.775,.863,rim+toothy*1.7);
+   let aaRadius=max(.038,min(.207, .61*length(textile/r)));
+   let moonInk=(1.-smoothstep(1.-aaRadius,1.+aaRadius,arc+toothy*2.7))*smoothstep(.776-aaRadius,.776+aaRadius,rim+toothy*1.7);
    let bead= min(length(moon-vec2f(-.64,1.21))-.177,
        min(length(moon-vec2f(-.99,1.57))-.118,length(moon-vec2f(-1.29,1.893))-.076));
    let paint=max(moonInk,rider*(1.-smoothstep(-.03,.024,bead+toothy)));
-   let stamp=mix(paint,max(seam,heel*.69),kite);
+   let stamp=mix(paint*(1.-front),max(seam,heel*.69),kite)*(1.-front*smoothstep(.15,.55,air.x));
+   // Shadow hatching is printed along the weave. Suppress the small
+   // breaks as soon as the projected marks approach a pixel.
+   let hatch=1.-smoothstep(.26,.64,sin(49.*u+92.*t+.76*drag));
+   let grainEdge=(1.-smoothstep(.014,.036,pixel))*(1.-smoothstep(.04,.31,abs(ridge+.284+toothy)));
+   let glint=smoothstep(.035,.23,wash+.18*ridge);
+   cloth=mix(cloth*vec3f(.83,.74,.94),cloth+vec3f(.042,.046,.023),.21+.79*glint);
+   cloth=mix(cloth,wine,.26*hatch*grainEdge);
+   // A narrow key line separates the loose hem from light and dark
+   // backgrounds alike. Its width is measured in screen pixels.
+   let stroke=min((1.-abs(u))/max(.0001,textile.x),lip/max(.0001,textile.y));
+   let edge=1.-smoothstep(.48,1.57,stroke+toothy*6.);
+   cloth=mix(cloth,mix(vec3f(.226,.055,.117),vec3f(1.,.615,.266),smoothstep(.52,.88,wash)),edge*.87);
    cloth=mix(cloth,mix(gold,vec3f(1.,.916,.741),kite)*(.89+.092*shade+.054*drag),
      stamp*(.94+.052*tooth-.28*step(.865,drag)));
-   pigment=cloth+vec3f(.071,.058,.045)*(drag-.5);
+   pigment=cloth+vec3f(.065,.043,.033)*(drag-.5);
  }
- let dry=step(.987,fleck)*smoothstep(.42,.79,tooth);
- let c=max(vec3f(.015),pigment+grain+light+dry*vec3f(.22,.172,.143));
+ let c=max(vec3f(.015),pigment+grain+light);
  let submerged=step(.01,media.x)*smoothstep(-.02,.16,media.x-point.y);
  let caustic=.5+.5*sin(point.z*2.7+point.x*4.3+1.37*climate.w+.88*tooth);
  let bounce=vec3f(.072,.139,.169)+optic.z*vec3f(.037,.045,-.061)+optic.w*vec3f(.021,-.039,.042);
@@ -120,6 +148,8 @@ export class Ink {
   private redraw = true
   private lastSize = 0
   private depth = 0
+  private inset = 0
+  private stroke = 0
   private near = 0
   private far = 0
   private gradientX = 0
@@ -132,7 +162,7 @@ export class Ink {
     const m = new MeshBasicNodeMaterial({
       side: DoubleSide,
       transparent: true,
-      depthWrite: false,
+      depthWrite: true,
       depthTest: true,
       forceSinglePass: true,
     })
@@ -158,6 +188,7 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
       positionWorld,
       palette.media,
       palette.optics,
+      palette.sun,
     )
     g.setAttribute('position', new BufferAttribute(this.pos, 3))
     g.setAttribute('dye', new BufferAttribute(this.dyes, 3))
@@ -177,7 +208,9 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
     this.v = this.first = 0
   }
   // A line between two projected joints carries a linear depth ramp.
-  layer(a: Vector3, b?: Vector3) {
+  layer(a: Vector3, b?: Vector3, inset = 0) {
+    this.inset = inset
+    this.stroke = 0
     const x = (b?.x ?? a.x) - a.x,
       y = (b?.y ?? a.y) - a.y
     const scale = ((b?.z ?? a.z) - a.z) / Math.max(0.0005, x * x + y * y)
@@ -191,6 +224,9 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
   }
   start() {
     this.first = this.v
+    // Nested strokes on a joint retain their paint order even with
+    // depth writes enabled for overlaps between limb and fabric.
+    this.stroke += 0.00135
   }
   dot(
     x: number,
@@ -203,7 +239,7 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
     const j = this.v++
     this.pos[j * 3] = x
     this.pos[j * 3 + 1] = y
-    this.pos[j * 3 + 2] = z
+    this.pos[j * 3 + 2] = z + (t < 0 ? this.inset + this.stroke : 0)
     if (!this.redraw) return
     this.dyes[j * 3] = (color >> 16) / 255
     this.dyes[j * 3 + 1] = ((color >> 8) & 255) / 255
@@ -314,6 +350,23 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
       this.dot(x + r * c, y + r * s, color)
       this.dot(x + (r - w) * c, y + (r - w) * s, color)
       this.join()
+    }
+  }
+  strokeIndex() {
+    return this.v
+  }
+  // Apply the head angle to the drawn features, including the edge of
+  // a hat. The neck and shoulder line stay on their physical joints.
+  turn(first: number, anchor: Vector3, radians: number) {
+    const cs = Math.cos(radians),
+      sn = Math.sin(radians)
+    const x = anchor.x,
+      y = anchor.y
+    for (let j = first * 3; j < this.v * 3; j += 3) {
+      const dx = this.pos[j] - x,
+        dy = this.pos[j + 1] - y
+      this.pos[j] = x + dx * cs - dy * sn
+      this.pos[j + 1] = y + dy * cs + dx * sn
     }
   }
   finish() {
