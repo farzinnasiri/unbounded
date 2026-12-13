@@ -49,7 +49,7 @@ export function synthesize(code: number): Signature {
     clamp(0.18 + 0.58 * hardness + 0.29 * (1 - precipitation) - 0.54 * geothermal),
   )
   const s: Signature = {
-    version: 3,
+    version: 4,
     seed: code,
     atlas: code,
     family: density * lift > 1 ? 'wind' : 'salt',
@@ -68,6 +68,12 @@ export function synthesize(code: number): Signature {
     wavelength,
     relief,
     uplift: 0.31 + 0.65 * stress + 0.31 * geothermal,
+    undercut:
+      smooth(
+        0.16,
+        0.71,
+        erosion * (0.49 + 0.53 * hardness) + 0.016 * wind + 0.14 * salinity - 0.21 * geothermal,
+      ) * 0.82,
     warp: 0.245 + 0.874 * sample(),
     erosion,
     basin,

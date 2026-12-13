@@ -69,6 +69,7 @@ export class Marks {
         if (
           !prev ||
           !previous?.foot ||
+          previous.roof !== s.roof ||
           prev.lift > 0.03 ||
           foot.lift > 0.03 ||
           s.foot < 0.02 ||
@@ -116,7 +117,9 @@ export class Marks {
       a[j + 3] = bz
       m[j] = s.tick
       m[j + 1] = walking ? 0.082 : half
-      m[j + 2] = walking ? opacity : opacity * dry * (0.48 + 0.52 * cut)
+      // The sign selects the receiver. A scratch on the crown must
+      // not transfer to the lower bed at the same map coordinates.
+      m[j + 2] = (s.roof ? -1 : 1) * (walking ? opacity : opacity * dry * (0.48 + 0.52 * cut))
       m[j + 3] = life
       this.last[i] = walking ? -1 : j
       this.cursor = (this.cursor + 1) % MARKS

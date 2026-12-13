@@ -7,7 +7,10 @@ import { clamp, smooth, type V3 } from './math'
 // The near ring is split along (+x, -z), including at negative addresses.
 export const PITCH = 0.15625
 export const STRIDE_LENGTH = 1.56
-export function skin(w: Environment, x: number, z: number) {
+export function skin(w: Environment, x: number, z: number, fromY?: number) {
+  const section = fromY === undefined ? undefined : w.arches?.column(x, z)
+  if (section && fromY! >= section.center && fromY! >= section.top - 1 && section.top > w.height(x, z))
+    return section.top
   const x0 = Math.floor(x / PITCH) * PITCH,
     z0 = Math.floor(z / PITCH) * PITCH
   const u = (x - x0) / PITCH,
@@ -71,7 +74,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const y = p.y - p.clearance
     let h = y
     if (ground > 0.001) {
-      h = skin(w, p.x + dx, p.z + dz)
+      h = skin(w, p.x + dx, p.z + dz, p.y)
       // A sharp lip may be taller than a shin. Retract this foot
       // along the support plane instead of stretching it up the wall.
       const reach = 0.21 - 0.135 * curve + 0.017 * fold
@@ -79,7 +82,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
         const retreat = reach / Math.abs(h - y)
         dx *= retreat
         dz *= retreat
-        h = skin(w, p.x + dx, p.z + dz)
+        h = skin(w, p.x + dx, p.z + dz, p.y)
       }
     }
     f.lift =

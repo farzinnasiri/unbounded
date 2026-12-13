@@ -15,7 +15,7 @@ const here = { x: 0, y: 0, z: 0, yaw: 0 }
 // Isolate the material response on the same level plane. The full
 // rolling surface is covered by the browser's "surfaces" replay.
 function level(patch = {}, bed = -4, velocity = 20) {
-  const w = new World({ ...salt, wind: 0, density: 0, convection: 0, ...patch })
+  const w = new World({ ...salt, wind: 0, density: 0, convection: 0, undercut: 0, ...patch })
   w.bed = () => bed
   const p = { ...here, y: Math.max(0, bed) }
   const s = new Simulation(w, p)
@@ -26,9 +26,10 @@ describe('phase and mechanical response', () => {
   it('migrates older shared world addresses without silently repairing invalid current laws', () => {
     const old: Record<string, unknown> = { ...salt, version: 1 }
     for (const key of ['temperature', 'precipitation', 'salinity', 'geothermal']) delete old[key]
-    expect(signature(old)).toEqual({ ...salt, uplift: 0 })
+    expect(signature(old)).toEqual({ ...salt, uplift: 0, undercut: 0 })
+    expect(signature({ ...salt, version: 3, undercut: undefined })).toEqual({ ...salt, undercut: 0 })
     const v2 = { ...salt, version: 2, uplift: undefined }
-    expect(signature(v2)).toEqual({ ...salt, uplift: 0 })
+    expect(signature(v2)).toEqual({ ...salt, uplift: 0, undercut: 0 })
     expect(() => signature({ ...salt, temperature: 99 })).toThrow('temperature')
     expect(() => signature({ ...salt, precipitation: undefined })).toThrow()
     expect(() => signature({ ...salt, salinity: 1.021 })).toThrow()

@@ -66,7 +66,9 @@ export function restoreSpot(sim: Simulation, s: Spot) {
   sim.p.tune = sim.previous.tune = s.tune
   // Resume a glide at the saved trim rather than furling the wing for
   // the first second, which would turn every restore into a dive.
-  if (s.altitude > 0.3) {
+  // A high mark can be on a stone roof. Altitude is relative to
+  // the bed, whereas clearance is relative to this support surface.
+  if (sim.p.clearance > 0.3) {
     sim.p.spread = sim.previous.spread =
       sim.p.immersion > 0.52
         ? 0.31 + 0.43 * s.tune

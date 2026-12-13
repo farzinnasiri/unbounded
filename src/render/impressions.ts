@@ -42,12 +42,15 @@ fn groove(unit:vec2f,ab:vec4f,ink:vec4f,region:vec4f)->vec4f{
   let p=mix(min(d,vec2f(0.))-radius,max(d,vec2f(0.))+radius,unit);
   let point=d*clamp(dot(p,d)/max(.000001,dot(d,d)),0.,1.);
   let r=length(p-point)/max(.001,ink.y);
-  let fade=ink.z*(1.-smoothstep(.13,1.,age/max(.01,ink.w)));
+  let fade=abs(ink.z)*(1.-smoothstep(.13,1.,age/max(.01,ink.w)));
   // Max-blend a distance ramp. Constructing the raised rim here would
   // leave a white dash at the end of every segment in a continuous cut.
   let profile=1.-smoothstep(.23,1.52,r);
   let fill=1.-smoothstep(1.13,1.71,r);
-  return vec4f(profile*fade,fill*fade,0.,1.);
+  // Bed and crown occupy R and A. They share the wider rim mask in
+  // green. A rim without its own profile deposits no pigment.
+  let stroke=profile*fade;
+  return vec4f(select(stroke,0.,ink.z<0.),fill*fade,0.,select(0.,stroke,ink.z<0.));
 }`
 export class Impressions {
   readonly plate = new RenderTarget(768, 768, { depthBuffer: false })
@@ -125,7 +128,7 @@ fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
       modelWorldMatrix,
       palette.sun,
     )
-    m.colorNode = vec4(0, 0, 1, 1)
+    m.colorNode = vec4(0, 0, 1, 0)
     this.caster = new Mesh(model.geometry, m)
     this.caster.frustumCulled = false
     this.scene.add(this.caster)
@@ -164,11 +167,14 @@ fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
   }
   draw(r: WebGPURenderer) {
     if (!this.visible && this.empty) return
+    const alpha = r.getClearAlpha()
     r.setRenderTarget(this.plate)
+    r.setClearAlpha(0)
     try {
       r.render(this.scene, this.camera)
       this.empty = !this.visible
     } finally {
+      r.setClearAlpha(alpha)
       r.setRenderTarget(null)
     }
   }

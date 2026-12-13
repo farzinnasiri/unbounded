@@ -14,6 +14,8 @@ const normal = v3(),
   air = v3()
 const colors = {
   mesh: 0x072d61,
+  crown: 0x00d7e8,
+  ceiling: 0xffc159,
   normal: 0xff7c36,
   breeze: 0x15dfce,
   up: 0xffbf22,
@@ -102,6 +104,29 @@ export class Inspector {
             w.normal(x, z, normal)
             this.arrow(x, y, z, normal.x, normal.y, normal.z, colors.normal)
           }
+          // Keep the bed visible below the crossing. Every second grid
+          // point also shows both sides of any solid suspended above it.
+          if (i & 1 || j & 1) continue
+          const c = w.arches?.column(x, z)
+          if (!c || c.top < y) continue
+          const { bottom, top } = c
+          if (flags.normals && i % 6 === 0 && j % 6 === 0) {
+            c.normal(top, normal)
+            this.arrow(x, top, z, normal.x, normal.y, normal.z, colors.normal)
+            if (bottom > y) {
+              c.normal(bottom, normal)
+              this.arrow(x, bottom, z, normal.x, normal.y, normal.z, colors.normal)
+            }
+          }
+          if (flags.collision)
+            for (let k = 0; k < 2; k++) {
+              const xx = x + (k === 0 ? 2 * BASE : 0),
+                zz = z + (k === 1 ? 2 * BASE : 0)
+              const adjacent = w.arches?.column(xx, zz)
+              if (!adjacent) continue
+              this.line(x, top, z, xx, adjacent.top, zz, colors.crown)
+              if (bottom > y) this.line(x, bottom, z, xx, adjacent.bottom, zz, colors.ceiling)
+            }
         }
     }
     if (flags.wind) {
@@ -113,6 +138,7 @@ export class Inspector {
             const x = (cx + i) * 9,
               z = (cz + j) * 9
             const y = Math.max(w.height(x, z) + 1, p.y + 1) + k * 9
+            if (w.arches?.contains(x, y, z)) continue
             w.windAt(x, y, z, air)
             this.arrow(
               x,

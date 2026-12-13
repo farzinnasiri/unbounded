@@ -81,7 +81,7 @@ export function attachProbe(game: Game) {
     options: { ...game.options },
     flags: { ...game.flags },
     feedback: game.feedback.report(),
-    agl: game.sim.p.y - game.land.world.height(game.sim.p.x, game.sim.p.z),
+    agl: game.sim.p.y - game.land.world.height(game.sim.p.x, game.sim.p.z, game.sim.p.y),
     impact:
       game.sim.impactSpeed > 0
         ? {
@@ -212,16 +212,19 @@ export function attachProbe(game: Game) {
     },
     inspect: (x: number, z: number, y = game.land.world.height(x, z) + 1) => {
       const w = game.land.world,
-        n = w.normal(x, z, v3())
+        n = w.normal(x, z, v3(), y)
+      const a = w.arches?.column(x, z)
+      const contact = w.surfaceAt(x, z, n, surface(), y)
       return {
         bed: w.bed(x, z),
-        height: w.height(x, z),
+        height: w.height(x, z, y),
+        rock: a ? { bottom: a.bottom, top: a.top } : null,
         normal: n,
         wind: w.windAt(x, y, z, v3()),
         sea: w.sea,
         depth: Math.max(0, w.sea - y),
-        friction: w.grip(x, z, n),
-        surface: w.surfaceAt(x, z, n, surface()),
+        friction: contact.grip,
+        surface: contact,
       }
     },
     atmosphere: (wind = true, clouds = true) => {
@@ -231,6 +234,25 @@ export function attachProbe(game: Game) {
     },
     compareTerrain: () => game.land.terrain.compare(game.renderer),
     compareSunlight: () => compareSunlight(game),
+    // A deliberate readback, never part of a timed frame. Count pixels
+    // on each receiver separately, including the traveler's shadow.
+    impressions: async () => {
+      const { plate } = game.land.impressions
+      const texels = await game.renderer.readRenderTargetPixelsAsync(
+        plate,
+        0,
+        0,
+        plate.width,
+        plate.height,
+      )
+      const result = { bed: 0, crown: 0, shadow: 0 }
+      for (let i = 0; i < texels.length; i += 4) {
+        if (texels[i]) result.bed++
+        if (texels[i + 2]) result.shadow++
+        if (texels[i + 3]) result.crown++
+      }
+      return result
+    },
     shadows: (enabled = true) => {
       game.land.terrain.atlas.sunlight.enable(enabled)
       game.refresh()

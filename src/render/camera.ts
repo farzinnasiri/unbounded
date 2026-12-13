@@ -1,3 +1,4 @@
+import { ArchCamera } from './boom'
 import { PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { angle, approach, clamp, mix, smooth, type V3 } from '../core/math'
 import { type Pose, speed } from '../core/sim'
@@ -22,6 +23,7 @@ export class ChaseCamera {
   private roll = 0
   private lift = 0
   private boom = 0
+  private readonly archCamera = new ArchCamera()
   private dive = 0
   private readonly ground = { x: 0, y: 1, z: 0 }
   private fresh = true
@@ -32,6 +34,7 @@ export class ChaseCamera {
     this.held = false
     this.orbitYaw = this.orbitPitch = this.delay = 0
     this.lift = 0
+    this.archCamera.reset()
   }
   look(yaw: number, pitch: number, held: boolean) {
     this.held = held
@@ -85,7 +88,7 @@ export class ChaseCamera {
     }
     const bearing = this.yaw + this.orbitYaw
     const looking = smooth(0.01, 0.89, Math.abs(this.orbitYaw) + Math.abs(this.orbitPitch) * 2.8)
-    const fx = Math.sin(bearing),
+    let fx = Math.sin(bearing),
       fz = -Math.cos(bearing)
     this.boom = follow(
       this.boom,
@@ -172,7 +175,20 @@ export class ChaseCamera {
       this.lift + limitTilt,
     )
     this.lift = Math.max(Math.atan2(high + extra, back) - rise, Math.min(1.54 - rise, this.lift))
-    const elevation = rise + this.lift
+    this.archCamera.fit(
+      world,
+      p,
+      anchor,
+      bearing,
+      rise + this.lift,
+      reach,
+      this.fresh ? -1 : dt,
+      this.held,
+      advance / Math.max(dt, 0.008),
+    )
+    const elevation = this.archCamera.elevation
+    fx = Math.sin(this.archCamera.yaw)
+    fz = -Math.cos(this.archCamera.yaw)
     const cos = Math.cos(elevation),
       sin = Math.sin(elevation)
     c.position.set(p.x - fx * reach * cos, anchor + reach * sin, p.z - fz * reach * cos)

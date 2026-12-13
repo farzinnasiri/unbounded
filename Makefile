@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-discover qa-tide qa-surfaces qa-wardrobe qa-journey qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-discover qa-tide qa-surfaces qa-wardrobe qa-arches qa-journey qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -54,6 +54,8 @@ qa-ui: ## Exercise multitouch, settings, overlays and saves with Chrome
 qa-discover: ## Visit generated worlds, switch, restore a mark and re-enter a world code
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa discover
 
+qa-arches: ## Check approaches, clearances and views across rock arches
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa arches
 qa-journey: ## Compare the first two minutes of both presets and four generated worlds
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa journey
 

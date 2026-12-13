@@ -1,3 +1,4 @@
+import { World } from '../src/core/world.ts'
 import { defaults } from '../src/core/config.ts'
 import { synthesize, chartTitle, region } from '../src/core/atlas.ts'
 import { pads } from '../src/core/controls.ts'
@@ -892,7 +893,97 @@ try {
   else if (mode === 'ui') await stepUI()
   else if (mode === 'discover') await discoveries()
   else if (mode === 'journey') await journey()
-  else if (mode === 'tide') {
+  else if (mode === 'arches') {
+    await api('pause')
+    for (const spec of [defaults.salt, defaults.wind, synthesize(5), synthesize(40)]) {
+      const w = new World(spec)
+      const field = w.arches
+      const start = w.launch()
+      await api('load', spec)
+      await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
+      await api('reset')
+      const prefix = String(spec.atlas ?? spec.family)
+      await snapshot(prefix + '-launch')
+      let k = 0
+      for (let j = -4; j <= 4 && k < 3; j++)
+        for (let i = -4; i <= 4 && k < 3; i++) {
+          const s = field.get(i, j)
+          if (!s.active) continue
+          const base = w.height(s.x, s.z)
+          const point = (along = 0, y = base, across = 0) => ({
+            x: s.x - s.az * along + s.ax * across,
+            z: s.z + s.ax * along + s.az * across,
+            y,
+          })
+          const at = point(-1.41 * s.span)
+          const h = w.height(at.x, at.z)
+          const c = field.column(s.x, s.z)
+          if (!c || c.bottom - base < 9 || h > base + 0.58 * s.height) continue
+          const yaw = Math.atan2(-s.az, -s.ax)
+          const entry = { ...at, y: h, yaw }
+          await api('place', entry)
+          await snapshot(prefix + '-entry' + k)
+          const eye = point(-s.span * 2.35, Math.max(h + 7, base + 8), s.span * 0.34)
+          eye.y = Math.max(eye.y, w.height(eye.x, eye.z) + 8)
+          await api('camera', {
+            eye,
+            target: point(0, (s.crown + base) * 0.49),
+          })
+          await snapshot(prefix + '-across' + k)
+          await api('camera', null)
+          const atBase = await api('inspect', s.x, s.z, base + 1)
+          const above = await api('inspect', s.x, s.z, s.height + 1)
+          assert.ok(above.height - atBase.height > 6)
+          await api('place', { ...point(0, base), yaw })
+          await snapshot(prefix + '-under' + k)
+          await api('place', { ...point(0, above.height), yaw: yaw + Math.PI * 0.5 })
+          await snapshot(prefix + '-over' + k)
+          if (spec === defaults.salt && k === 0) {
+            const velocity = { x: 6 * s.ax, y: 0, z: 6 * s.az }
+            for (const [site, height] of [
+              ['crown', above.height],
+              ['bed', base],
+            ]) {
+              await api('place', { ...point(0, height), yaw: Math.atan2(s.ax, -s.az) }, velocity)
+              await api('advance', 46)
+              const inks = await api('impressions')
+              console.log(site, inks)
+              assert.ok(inks[site] > 0 && inks.shadow > 0)
+              assert.equal(inks[site === 'crown' ? 'bed' : 'crown'], 0)
+              await snapshot(prefix + '-trace-' + site)
+            }
+          }
+          console.log(prefix, k, i, j, Math.round(s.span), Math.round(s.crown), Math.round(atBase.height))
+          k++
+        }
+      assert.ok(k > 0)
+    }
+    // A player's route with ordinary controls, straight from the default
+    // launch. Neither the headings nor the bridge positions are authored.
+    for (const [code, traveler] of [
+      [734, 'ibis'],
+      [421, 'sirocco'],
+      [480, 'kite'],
+    ]) {
+      await api('options', { traveler })
+      await api('discover', code)
+      await api('reset')
+      const start = await api('state')
+      assert.equal(start.world.atlas, code)
+      let passage = 0
+      for (let f = 0; f <= 32; f++) {
+        const s = await api('advance', f ? 60 : 0, { drive: 1, tune: start.pose.tune })
+        const { x, y, z } = s.pose
+        const local = await api('inspect', x, z, y)
+        assert.equal(s.recoveries, 0)
+        if (local.rock && local.rock.bottom > y + 1.88) passage++
+        if (f % 4 === 0 || f === 21 || f === 23)
+          await snapshot('through-' + code + '-' + String(f).padStart(2, '0'))
+      }
+      console.log(code, passage, 'samples below the span')
+      assert.ok(passage > 0)
+    }
+  } else if (mode === 'tide') {
     await api('pause')
     const { world: spec } = await api('state')
     const reef = {

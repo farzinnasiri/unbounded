@@ -41,6 +41,7 @@ function stamp() {
     lead: 0,
     bank: 0,
     foot: 0,
+    roof: false,
     wing: 0,
     speed: 0,
     tick: 0,
@@ -88,7 +89,9 @@ export class Trace {
     s.edge = clamp(p.lateral / 1.45, -1, 1)
     s.swim = p.immersion
     s.vy = p.vy
-    s.wet = contact.brine * (1 - s.swim)
+    const cap = p.grounded && world.arches?.column(p.x, p.z)
+    s.roof = !!cap && Math.abs(p.y - cap.top) < 0.001 && cap.top > world.height(p.x, p.z)
+    s.wet = s.roof ? 0 : contact.brine * (1 - s.swim)
     s.powder = contact.powder
     s.ice = contact.ice
     s.melt = contact.melt

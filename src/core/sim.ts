@@ -247,13 +247,15 @@ export class Simulation {
   }
   private sample() {
     const { x, y, z } = this.p
-    this.world.normal(x, z, this.n)
-    if (this.world.surfaceAt) this.world.surfaceAt(x, z, this.n, this.surface)
+    this.world.normal(x, z, this.n, y)
+    if (this.world.surfaceAt) this.world.surfaceAt(x, z, this.n, this.surface, y)
     else this.surface.grip = this.world.grip(x, z, this.n)
     this.world.windAt(x, y + 0.9, z, this.wind)
   }
   place(location: Launch, velocity = v3()) {
-    const y = this.world.height(location.x, location.z)
+    const arch = this.world.arches?.column(location.x, location.z)
+    const base = this.world.height(location.x, location.z)
+    const y = arch && Math.max(location.y, base) + 1.88 > arch.bottom ? Math.max(base, arch.top) : base
     const initial = pose(location, this.initialTune)
     initial.y = Math.max(location.y, y)
     initial.grounded = initial.y <= y + 0.0001 && velocity.y <= 0
@@ -478,7 +480,7 @@ export class Simulation {
 
     // Strang split for ballistic motion. Ground impulses are tangent
     // projections. Normal reaction vanishes on a convex lip or at takeoff.
-    const beforeX = v.x,
+    let beforeX = v.x,
       beforeY = v.y,
       beforeZ = v.z
     // A cliff can supply a normal reaction without a foothold. Keep
@@ -506,13 +508,13 @@ export class Simulation {
     if (p.grounded || wall) {
       const aeroN = dot(v, n) / DT
       add(v, n, -dot(v, n))
-      const here = w.height(p.x, p.z)
+      const here = w.height(p.x, p.z, p.y)
       // A centered second difference cancels the grade. A one-sided
       // sample minus a smoothed normal can amplify tiny differences by
       // 1/dt² and cause a false takeoff, particularly on a sharp shelf.
       const window = clamp(0.65 / Math.max(1, Math.hypot(v.x, v.z)), DT, 0.08)
-      const ahead = w.height(p.x + window * v.x, p.z + window * v.z)
-      const behind = w.height(p.x - window * v.x, p.z - window * v.z)
+      const ahead = w.height(p.x + window * v.x, p.z + window * v.z, p.y)
+      const behind = w.height(p.x - window * v.x, p.z - window * v.z, p.y)
       const curve = ((ahead + behind - 2 * here) * n.y) / (window * window)
       // The soles can follow a couple of millimetres of relative motion.
       // Wait for a separation spanning that compliance before releasing
@@ -551,6 +553,13 @@ export class Simulation {
           set(v, 0, 0, 0)
           set(f.contact, 0, s.gravity, 0)
         } else if (!this.slide(reaction)) {
+          // A loaded edge can lose its support at a sharp lip. Projection
+          // and friction have already changed the incident velocity.
+          // Start free motion at that tangent, or half a discarded normal
+          // impulse still moves the body upwards without doing work.
+          beforeX = v.x
+          beforeY = v.y
+          beforeZ = v.z
           support = false
           v.y -= s.gravity * DT * 0.5
         }
@@ -568,7 +577,8 @@ export class Simulation {
       p.x += (beforeX + v.x) * DT * 0.5
       p.y += (beforeY + v.y) * DT * 0.5
       p.z += (beforeZ + v.z) * DT * 0.5
-      let ground = w.height(p.x, p.z)
+      const freeY = p.y
+      let ground = w.height(p.x, p.z, p.y)
       // Find the actual first crossing on a hard landing. Lifting a body
       // to the end of a penetrated step lets a cliff carry it upwards.
       if (this.previous.clearance > 0.001 && p.y < ground - 0.017) {
@@ -577,24 +587,25 @@ export class Simulation {
           hi = 1
         for (let i = 0; i < 7; i++) {
           const t = (lo + hi) * 0.5
-          if (w.height(mix(a.x, p.x, t), mix(a.z, p.z, t)) >= mix(a.y, p.y, t)) hi = t
+          if (w.height(mix(a.x, p.x, t), mix(a.z, p.z, t), mix(a.y, p.y, t)) >= mix(a.y, p.y, t)) hi = t
           else lo = t
         }
         p.x = mix(a.x, p.x, hi)
         p.z = mix(a.z, p.z, hi)
         p.y = mix(a.y, p.y, hi)
-        ground = w.height(p.x, p.z)
+        ground = w.height(p.x, p.z, p.y)
       }
       p.clearance = Math.max(0, p.y - ground)
       if (p.y <= ground) {
-        const normal = w.normal(p.x, p.z, this.next)
+        const normal = w.normal(p.x, p.z, this.next, p.y)
         const inward = Math.min(0, dot(v, normal))
         const bounce = 0.23 * smooth(0.61, 0.22, normal.y) * smooth(2.5, 8, -inward)
         add(f.contact, normal, (-inward * (1 + bounce)) / DT)
         add(v, normal, -inward * (1 + bounce))
         // Do not turn a penetration correction into potential energy.
         const v2 = dot(v, v)
-        if (v2 > 0) scale(v, Math.sqrt(Math.max(0, 1 - (2 * s.gravity * (ground - p.y)) / v2)))
+        if (v2 > 0)
+          scale(v, Math.sqrt(Math.max(0, 1 - (2 * s.gravity * Math.max(0, ground - freeY)) / v2)))
         p.y = ground
         if ((!p.grounded && -inward > 0.86 && p.airTime > 0.065) || (-inward > 3.5 && normal.y < 0.7)) {
           this.impactTick = this.tick
@@ -605,6 +616,7 @@ export class Simulation {
         if (!support && -inward > 0.001) p.grace = 0.11
       }
     }
+    if (w.arches?.contains(p.x, p.y, p.z, 1.88)) support = this.hitArch(support)
     if (support && wall && n.y < 0.44) {
       p.grace = 0.11
       support = false
@@ -677,6 +689,60 @@ export class Simulation {
     }
   }
 
+  // A path through an opening can touch the stone above the head
+  // without touching the ground. Clip at the earliest safe fraction,
+  // then remove the incoming component. On foot this impulse is also
+  // tangent to the floor, so a low ceiling cannot force the boots under it.
+  private hitArch(supported: boolean) {
+    const { world: w, p, v, previous: a } = this
+    const field = w.arches!
+    let lo = 0,
+      hi = 1
+    for (let i = 0; i < 11; i++) {
+      const t = (lo + hi) * 0.5
+      if (field.contains(mix(a.x, p.x, t), mix(a.y, p.y, t), mix(a.z, p.z, t), 1.88)) hi = t
+      else lo = t
+    }
+    const c = field.column(mix(a.x, p.x, hi), mix(a.z, p.z, hi))!
+    const y = mix(a.y, p.y, hi)
+    const impactY = clamp(c.center, y, y + 1.88)
+    const normal = c.normal(impactY, this.next)
+    const foot = normal.y > 0.45
+    if (supported && !foot) {
+      add(normal, this.n, -dot(normal, this.n))
+      unit(normal)
+    }
+    const incoming = Math.min(0, dot(v, normal))
+    const reflect = foot ? 0 : 0.23 * smooth(1.7, 8, -incoming)
+    const impulse = -incoming * (1 + reflect)
+    add(v, normal, impulse)
+    add(this.forces.contact, normal, impulse / DT)
+    const before = p.y
+    p.x = mix(a.x, p.x, lo)
+    p.z = mix(a.z, p.z, lo)
+    p.y = mix(a.y, p.y, lo)
+    const h = w.height(p.x, p.z, p.y)
+    if (h > p.y + 1e-5 || field.contains(p.x, Math.max(h, p.y), p.z, 1.88)) {
+      p.x = a.x
+      p.y = a.y
+      p.z = a.z
+      p.clearance = a.clearance
+    } else {
+      p.y = Math.max(h, p.y)
+      p.clearance = p.y - h
+    }
+    const speed2 = dot(v, v)
+    if (p.y > before && speed2 > 0)
+      scale(v, Math.sqrt(Math.max(0, 1 - (2 * w.spec.gravity * (p.y - before)) / speed2)))
+    if (incoming < -0.89) {
+      this.impactTick = this.tick
+      this.impactSpeed = -incoming
+      set(this.impactPosition, p.x, impactY, p.z)
+    }
+    p.grace = 0.11
+    return (supported || foot) && p.clearance <= 0.001
+  }
+
   private slide(reaction: number) {
     const { p, world: w, v, n } = this
     const g = w.spec.gravity
@@ -687,13 +753,13 @@ export class Simulation {
       gz = g * n.y * n.z
     const x = p.x + (v.x + gx * DT * 0.5) * DT,
       z = p.z + (v.z + gz * DT * 0.5) * DT
-    const y = w.height(x, z)
+    const y = w.height(x, z, p.y)
     const remaining = v2 + 2 * g * (p.y - y)
     if (remaining <= 0) {
       set(v, 0, 0, 0)
       return true
     }
-    const newNormal = w.normal(x, z, this.next)
+    const newNormal = w.normal(x, z, this.next, y)
     const outward = dot(v, newNormal)
     const bend = dot(n, newNormal)
     // Refuse to bend around a crest if the free trajectory would clear

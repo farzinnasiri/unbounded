@@ -16,6 +16,7 @@ import { Traveler } from './traveler'
 import { Pigments } from './materials'
 import { Impressions } from './impressions'
 import { Ocean } from './ocean'
+import { Arches } from './arches'
 import { Littoral } from './littoral'
 import { Weather } from './weather'
 import { Air } from './air'
@@ -38,6 +39,7 @@ export class Landscape {
   readonly weather?: Weather
   readonly ocean?: Ocean
   readonly littoral: Littoral
+  readonly arches?: Arches
   readonly air?: Air
   readonly clouds?: Clouds
   private overlay?: Inspector
@@ -52,6 +54,10 @@ export class Landscape {
     this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
     this.impressions.bind(this.traveler, m)
+    if (world.arches) {
+      this.arches = new Arches(world.arches, m)
+      this.scene.add(this.arches.root)
+    }
     this.littoral = new Littoral(world, m)
     this.scene.add(this.littoral.mesh)
     this.passage = new Passage(world, m)
@@ -113,6 +119,7 @@ export class Landscape {
     const focus = this.camera.manual ? cam.position : p
     this.ocean?.update(cam.position.x, cam.position.z, cam.far)
     this.littoral.update(focus.x, focus.z, p, cam, o.quality, dt <= 0)
+    this.arches?.update(cam, o.distance)
     this.air?.update(focus.x, focus.z, cam, dt <= 0)
     this.clouds?.update(focus.x, focus.z, o.quality)
     if (this.clouds)
@@ -161,6 +168,7 @@ export class Landscape {
   async warm(renderer: WebGPURenderer) {
     this.terrain.atlas.flush(renderer)
     await this.impressions.warm(renderer)
+    await this.arches?.shadow?.warm(renderer)
     if (this.world.mirror) {
       this.mirror(true)
       renderer.setRenderTarget(this.reflection)
@@ -185,6 +193,7 @@ export class Landscape {
     renderer.info.reset()
     this.passes.tiles = this.terrain.atlas.flush(renderer)
     this.passes.terrainEnd = performance.now()
+    this.arches?.shadow?.draw(renderer)
     this.impressions.draw(renderer)
     if (this.world.mirror && (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)) {
       this.mirror(true)
@@ -216,6 +225,7 @@ export class Landscape {
     this.impressions.dispose()
     this.ocean?.dispose()
     this.littoral.dispose()
+    this.arches?.dispose()
     this.air?.dispose()
     this.clouds?.dispose()
     this.weather?.dispose()

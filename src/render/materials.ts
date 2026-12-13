@@ -159,7 +159,7 @@ fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
 // a screen-space noise threshold. Texture fibres only trim the edge.
 const phaseCode = `
 fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
-  let n=normalize(vec3f(a.x,1.,a.y));
+  let n=normalize(vec3f(a.x,a.w,a.y));
   let alt=max(0.,a.z);
   let temp=weather.x-.053*alt+2.8*dot(n,sun)-1.4;
   let heat=smoothstep(.34,.94,weather.w);
@@ -177,18 +177,18 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
 
 const rockCode =
   `
-fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
+fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
    patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
-  let n=normalize(vec3f(a.x,1.,a.y));
+  let n=normalize(vec3f(a.x,a.w,a.y));
   let slope=1.-n.y;
   let loom=climate.x;
   let day=climate.y;
   let direct=dot(n,sun);
   let f=clamp(dot(d,sun),0.,1.);
-  let shadow=shade.x;
+  let shadow=max(shade.x,.79*smoothstep(.04,.79,-n.y));
   let hollow=shade.y;
   let clearSun=1.-shadow;
   let water=cover.x;
@@ -392,6 +392,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let fogColor=mix(mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom),vec3f(.817,.251,.175),heat);
   let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
   let fog=1.-exp(-dist*climate.z*(1.+loom*mist*1.6));
+  c*=mix(vec3f(1.),vec3f(.56,.71,.83),smoothstep(.0,.48,-n.y));
   let sundust=pow(f,6.)*day*(1.-.64*shadow);
   let haze=mix(fogColor,horizon,clamp(.45*fog+sundust*.55,0.,1.));
   c=mix(c,haze*mix(vec3f(.24,.31,.52),vec3f(1.),day),fog);
@@ -424,10 +425,10 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     c=mix(c,vec3f(.87,1.,.91),.54*surf);
   }
   c+=grain*.047;
-  let cell=fract(p.xz/(${CELLS}.*a.w));
+  let cell=fract(p.xz/(${CELLS}.*pitch));
   let cellEdge=min(cell,1.-cell);
   if (debug.x>.5 && min(cellEdge.x,cellEdge.y)<.009) { c=vec3f(1.,.19,.1); }
-  if (debug.y>.5) { c=mix(c,.5+.48*cos(log2(a.w)*2.+vec3f(0,2,4)),.44)+phase*.19; }
+  if (debug.y>.5) { c=mix(c,.5+.48*cos(log2(pitch)*2.+vec3f(0,2,4)),.44)+phase*.19; }
   return toLinear(c);
 }
 ` +
@@ -483,16 +484,23 @@ export class Pigments {
     this.sun.value.copy(world.sun)
     this.wind.value.copy(world.air).multiplyScalar(world.spec.wind)
   }
-  private ground(mirror: Texture | null, reflection: boolean) {
+  ground(
+    mirror: Texture | null,
+    reflection: boolean,
+    arch?: { position: Node<'vec3'>; field: Node<'vec4'> },
+  ) {
     const m = new MeshBasicNodeMaterial()
     const patch = attribute('tileOrigin', 'vec4')
     const xz = patch.xy.add(positionGeometry.xz.mul(patch.z))
     const delta = abs(xz.sub(this.focus))
     const dist = max(delta.x, delta.y).div(patch.z.mul(CELLS))
     const t = smoothstep(2.51, 2.98, dist)
-    const surface = this.atlas.surface(patch, t)
+    const surface = arch ?? this.atlas.surface(patch, t)
     m.positionNode = surface.position
-    const data = varying(surface.field)
+    // A height sample carries horizontal derivatives and grid pitch.
+    // The stone rings have a full normal, including a downward component.
+    const normalBed = arch ? surface.field : vec4(surface.field.xyz, 1)
+    const data = varying(normalBed)
     if (reflection) m.maskNode = positionWorld.y.greaterThan(0.025)
     const uv = positionWorld.xz.add(positionWorld.y.mul(vec2(0.38, 0.57)))
     const broad = texture(this.print, uv.mul(0.0028))
@@ -565,6 +573,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       .add(tap(0.78, 0.46))
       .add(tap(-0.46, 0.78))
       .mul(0.25)
+    const mark = texture(this.impressions.plate.texture, localUV.add(0.5))
     m.colorNode = shader<'vec3'>(
       // Only compile the relevant pigment stack. Uniform branches
       // would evaluate both sets of terrain chemistry on some backends.
@@ -584,7 +593,8 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       screenUV,
       water,
       this.debug,
-      varying(float(t)),
+      arch ? float(0) : varying(float(t)),
+      arch ? float(0.25) : varying(surface.field.w),
       this.scout,
       silhouette,
       this.impact,
@@ -598,8 +608,8 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       texture(this.print, positionWorld.xy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
       this.atlas.sunlight.at(positionWorld),
       damp,
-      varying(shader<'vec4'>(phaseCode, surface.field, this.chemistry, this.sun, this.wind)),
-      texture(this.impressions.plate.texture, localUV.add(0.5)).rg,
+      varying(shader<'vec4'>(phaseCode, normalBed, this.chemistry, this.sun, this.wind)),
+      arch ? vec2(mark.a, mark.g) : mark.rg,
       localUV,
     )
     return m

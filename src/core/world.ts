@@ -1,3 +1,4 @@
+import { ArchField } from './arches'
 import { uplift } from './province'
 import { liquidLevel } from './fluid'
 import { classify, surface, type Surface } from './surface'
@@ -19,10 +20,11 @@ function noise(x: number, z: number, seed: number) {
 export type Launch = { x: number; y: number; z: number; yaw: number }
 export interface Environment {
   readonly spec: Signature
-  height(x: number, z: number): number
-  normal(x: number, z: number, out: V3): V3
+  readonly arches?: ArchField
+  height(x: number, z: number, fromY?: number): number
+  normal(x: number, z: number, out: V3, fromY?: number): V3
   grip(x: number, z: number, n: V3): number
-  surfaceAt?(x: number, z: number, n: V3, out: Surface): Surface
+  surfaceAt?(x: number, z: number, n: V3, out: Surface, fromY?: number): Surface
   windAt(x: number, y: number, z: number, out: V3): V3
 }
 
@@ -30,6 +32,7 @@ export interface Environment {
 // pan at the local datum. Gravity compresses loose relief more than hard stone.
 export class World implements Environment {
   readonly spec: Signature
+  readonly arches?: ArchField
   readonly sun = v3()
   readonly air = v3()
   readonly daylight: number
@@ -61,6 +64,7 @@ export class World implements Environment {
       0.86,
       s.salinity * 0.94 + (1 - smooth(-7, 9, s.temperature)) * 0.74 + 0.28 * s.precipitation,
     )
+    if (s.undercut > 0 && s.relief > 8) this.arches = new ArchField(this)
     this.sea = liquidLevel(s)
     this.mirror = this.sea <= 0.01 && s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83
     this.streams = s.density * s.lift > 0.48 && s.wind + s.convection > 1
@@ -166,10 +170,18 @@ export class World implements Environment {
     )
   }
 
-  height(x: number, z: number) {
-    return Math.max(0, this.bed(x, z))
+  // With no reference altitude this is the continuous bed sampled by
+  // the terrain atlas. A foot or probe high enough to stand on a roof
+  // sees the upper surface instead. The tunnel below remains navigable.
+  height(x: number, z: number, fromY?: number) {
+    const bed = Math.max(0, this.bed(x, z))
+    const c = fromY === undefined ? undefined : this.arches?.column(x, z)
+    return c && fromY! >= c.center && fromY! >= c.top - 1 ? Math.max(bed, c.top) : bed
   }
-  normal(x: number, z: number, out: V3) {
+  normal(x: number, z: number, out: V3, fromY?: number) {
+    const c = fromY === undefined ? undefined : this.arches?.column(x, z)
+    if (c && fromY! >= c.center && fromY! >= c.top - 1 && c.top > this.height(x, z))
+      return c.normal(c.top, out)
     const d = 0.32
     return unit(
       set(
@@ -180,8 +192,11 @@ export class World implements Environment {
       ),
     )
   }
-  surfaceAt(x: number, z: number, n: V3, out: Surface) {
-    return classify(this.spec, this.bed(x, z), n, this.sun, this.air, out)
+  surfaceAt(x: number, z: number, n: V3, out: Surface, fromY?: number) {
+    const c = fromY === undefined ? undefined : this.arches?.column(x, z)
+    let bed = this.bed(x, z)
+    if (c && fromY! >= c.center && fromY! >= c.top - 1) bed = Math.max(bed, c.top)
+    return classify(this.spec, bed, n, this.sun, this.air, out)
   }
   grip(x: number, z: number, n: V3) {
     return this.surfaceAt(x, z, n, this.ground).grip
@@ -253,14 +268,14 @@ export class World implements Environment {
       const transfer = 0.31 / (1 + Math.max(0, depth) * 0.036)
       wx *= mix(1, transfer, part)
       wz *= mix(1, transfer, part)
-      return set(
+      set(
         out,
         wx,
         mix(vertical, transfer * (0.87 * climb * reach + 0.37 * thermal + 0.057 * wave * s.wind), part),
         wz,
       )
-    }
-    return set(out, wx, vertical, wz)
+    } else set(out, wx, vertical, wz)
+    return this.arches?.flow(x, y, z, out) ?? out
   }
 
   // Select a view on the actual field. Nothing here changes the landscape.
@@ -294,6 +309,7 @@ export class World implements Environment {
             : n.y < (air ? 0.984 : 0.972) || (!air && y > 1)
       )
         continue
+      if (this.arches?.contains(x, y, z, 4)) continue
       this.windAt(x, y + 3, z, wind)
       for (let j = 0; j < 10; j++) {
         const yaw = ((j + rng() * 0.4) * TAU) / 10

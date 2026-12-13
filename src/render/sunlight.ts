@@ -1,5 +1,7 @@
 import {
   HalfFloatType,
+  RedFormat,
+  RenderTarget,
   StorageBufferAttribute,
   StorageTexture,
   Vector2,
@@ -52,7 +54,44 @@ function address(u: Node<'int'>, v: Node<'int'>) {
     .add(u.bitAnd(int(W - 1)))
 }
 
+// A separate light-space height mask preserves holes. Scanning the
+// upper surface as a solid mountain would put the entire opening in shade.
+export class ArchShade {
+  readonly target = new RenderTarget(640, 640, {
+    type: HalfFloatType,
+    format: RedFormat,
+    depthBuffer: false,
+  })
+  readonly origin = uniform(new Vector2())
+  readonly slant = uniform(new Vector2())
+  constructor(world: World) {
+    const { sun } = world
+    this.slant.value.set(sun.x, sun.z).multiplyScalar(1 / Math.max(0.16, sun.y))
+    this.target.texture.name = 'Eroded cap light mask'
+  }
+  uv(p: Node<'vec3'>) {
+    return p.xz
+      .sub(p.y.mul(this.slant))
+      .sub(this.origin)
+      .mul(1 / 640)
+  }
+  at(p: Node<'vec3'>, base: Node<'vec2'>, intensity: Node<'float'>) {
+    const uv = this.uv(p)
+    const height = texture(this.target.texture, uv.add(0.5)).level(float(0)).r
+    return archShade(p, uv, height, base, intensity) as Node<'vec2'>
+  }
+  dispose() {
+    this.target.dispose()
+  }
+}
+const archShade = wgslFn<Node[]>(`
+fn castRock(p:vec3f,uv:vec2f,top:f32,base:vec2f,day:f32)->vec2f {
+ let fade=1.-smoothstep(.355,.492,max(abs(uv.x),abs(uv.y)));
+ let occlusion=day*fade*smoothstep(.82,3.8,top-p.y)*smoothstep(.0,1.3,top);
+ return vec2f(max(base.x,occlusion),base.y);
+}`)
 export class Sunlight {
+  readonly arches?: ArchShade
   private readonly ground = new StorageBufferAttribute(new Float32Array(W * H), 1)
   readonly field = new StorageTexture(W, W)
   readonly spacing = spacing
@@ -72,6 +111,7 @@ export class Sunlight {
   private u = Infinity
   private v = Infinity
   constructor(world: World, bed: (xz: Node<'vec2'>) => Node<'float'>) {
+    if (world.arches && world.sun.y > 0.02) this.arches = new ArchShade(world)
     const { sun } = world
     const horizontal = Math.hypot(sun.x, sun.z)
     this.aim.value.set(sun.x / horizontal, sun.z / horizontal)
@@ -157,9 +197,11 @@ export class Sunlight {
     const cell = vec2(dot(p.xz, this.right), dot(p.xz, this.aim)).div(spacing)
     const uv = cell.sub(this.base).add(0.5).div(W)
     const values = texture(this.field, uv).level(float(0))
-    return shelter(values, p, this.focus, this.intensity) as Node<'vec2'>
+    const light = shelter(values, p, this.focus, this.intensity) as Node<'vec2'>
+    return this.arches?.at(p, light, this.intensity) ?? light
   }
   dispose() {
+    this.arches?.dispose()
     this.survey.dispose()
     this.sweep.dispose()
     this.ground.dispose()
