@@ -370,7 +370,7 @@ async function recordRun() {
       await send('touchEnd', [])
     }
     await send('touchStart', [leap])
-    await page.getByText('JUMP', { exact: true }).waitFor({ timeout: 8000 })
+    await page.getByText('CATCH', { exact: true }).waitFor({ timeout: 8000 })
     await until(5100)
     const orbit = (v) => ({
       x: viewport.width * (0.25 + 0.39 * v),
@@ -1800,7 +1800,7 @@ try {
     await page.mouse.down()
     try {
       await api('resume')
-      await page.getByText('JUMP', { exact: true }).waitFor({ timeout: 8000 })
+      await page.getByText('CATCH', { exact: true }).waitFor({ timeout: 8000 })
       await page.waitForFunction(() => globalThis.__unbounded.state().tick >= 480)
       const above = await api('state')
       assert.equal(above.input.jump, true)

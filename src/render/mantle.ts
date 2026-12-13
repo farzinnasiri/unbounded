@@ -26,6 +26,9 @@ const cut = Array.from({ length: bands + 1 }, (_, i) => {
     a2,
     blade,
     curl,
+    wrap: smooth(0.5, 1, a),
+    center: 1 - smooth(0.05, 0.82, a),
+    tension: 1 - smooth(0.16, 0.55, a),
     ibis: 1.073 + 0.506 * blade - 0.316 * u - 0.149 * a2,
     sirocco: 1.042 + 0.264 * blade + 0.078 * curl - 0.153 * u - 0.138 * a2,
     kite: 0.767 + 0.133 * curl + 0.183 * a2 + 0.017 * u,
@@ -59,6 +62,20 @@ export class Mantle {
   private readonly streamer = new Float32Array(33 * 4)
   private readonly wave = new Float32Array(bands + 1)
   private readonly curl = new Float32Array(bands + 1)
+  // Arm contact and the water-skimming grip are curves along the span.
+  // Solve the 37 control points once, then use them down all 21 rows.
+  private readonly seam = Array.from({ length: bands + 1 }, () => ({
+    armX: 0,
+    armY: 0,
+    armZ: 0,
+    pin: 0,
+    edge: 0,
+    gripX: 0,
+    gripY: 0,
+    gripZ: 0,
+    drop: 0,
+    slope: 0,
+  }))
   readonly tips = [new Vector3(), new Vector3()]
   draw(b: Ink, r: Rig, p: Pose, style: Attire) {
     const neck = r.chest,
@@ -115,10 +132,81 @@ export class Mantle {
     const shoulderRise = 0.085 * smooth(0.317, 0.561, bend)
     const a = 1 - 0.86 * active
     for (let i = 0; i <= bands; i++) {
-      const { u } = cut[i]
+      const { u, a: e, a2, center, toe, blade } = cut[i]
+      const seam = this.seam[i]
+      if (fasten > 0) {
+        const limb = r.limbs[+(u > 0)]
+        const lateral = e * foil
+        const a = limb.shoulder3
+        const b = limb.elbow3
+        const c = limb.hand3
+        const wrist = clamp((lateral - 0.202) / (0.688 + 0.086 * kite))
+        const inner = clamp(lateral / 0.202)
+        const draw = Math.min(1, 2 * wrist)
+        const extend = Math.max(0, 2 * wrist - 1)
+        const pin = fasten * (1 - smooth(0.93 + 0.144 * kite, 1.53, lateral))
+        const rootY = mix(neck.y + 0.011, a.y, inner)
+        const rootZ = mix(neck.z, a.z, inner)
+        const centre = mix(mix(rootY, b.y, draw), c.y, extend)
+        const aft = mix(mix(rootZ, b.z, draw), c.z, extend)
+        const crown = mix(0.033, 0.018 - 0.116 * runner + 0.033 * kite, inner)
+        const pointX = mix(mix(mix(neck.x, a.x, inner), b.x, draw), c.x, extend)
+        const edge = 1 - smooth(0.78, 1.08, lateral)
+        seam.armX = pointX
+        seam.armY = centre + crown + (0.016 + 0.072 * runner - 0.031 * kite) * extend
+        seam.armZ = aft + 0.102 + 0.148 * center
+        seam.pin = pin
+        seam.edge = edge
+      }
+      if (p.skimStance > 0) {
+        const side = u < 0 ? -1 : 1
+        const hand = r.limbs[u < 0 ? 0 : 1].hand3
+        const grip = clamp(e * 1.35)
+        const curl = clamp((e - 0.74) / 0.26)
+        const low = smooth(-0.32, 0.68, side * (p.turn - 0.237))
+        const pinch = runner * low
+        const above = neck.y + 0.016
+        const fx =
+          neck.x +
+          side * (1.213 - 0.18 * runner - 0.401 * kite - 0.391 * pinch) * e * cs -
+          0.096 * runner * e
+        const fy =
+          above -
+          0.073 * e -
+          0.24 * u * sn +
+          curl * (0.115 + 0.086 * ibis - 0.266 * pinch) -
+          0.39 * pinch * e
+        const fz = neck.z + 0.073 + (0.102 + 0.315 * runner + 0.179 * kite) * e
+        const held = 1 - clamp(0.51 * runner + 0.48 * pinch + 0.95 * kite)
+        const seamX = mix(fx, mix(neck.x, hand.x, grip) + side * curl * 0.518, held)
+        const seamY = mix(
+          fy,
+          mix(above, hand.y + 0.046, grip) + 0.02 * toe + curl * (0.071 + 0.049 * ibis + 0.13 * feedback),
+          held,
+        )
+        const seamZ = mix(fz, mix(neck.z + 0.074, hand.z + 0.026, grip) + 0.094 * curl, held)
+        const span = 0.651 - 0.42 * e - 0.175 * a2 + 0.042 * blade
+        const delta =
+          ibis * (0.034 * toe + 0.055 * u) +
+          runner * (0.19 * blade - 0.13 * toe - 0.099 * pinch) -
+          kite * (0.135 + 0.157 * u)
+        const drop = span + delta
+        seam.gripX = seamX
+        seam.gripY = seamY
+        seam.gripZ = seamZ
+        seam.drop = drop
+        seam.slope = 0.589 + 0.225 * runner + 0.103 * blade - 0.399 * e + 0.009 * pinch
+      }
       this.wave[i] = Math.sin(5.1 * u + 1.09 * t0)
       this.curl[i] = Math.sin(6.6 * u - 0.83 * t0)
     }
+    const elbow = r.limbs[0].elbow3
+    const reachLeft = (1 - 0.65 * speed) * (1 - 0.54 * r.wall)
+    const skim = p.skimStance * (1 - r.wall)
+    const air = (1 - swim) * r.glide
+    const tension = air * smooth(0.3, 0.88, wing) * (1 - act.dive)
+    const low = 0.132 + 0.038 * kite - Math.min(1, p.clearance)
+    const floor = 0.105 - Math.min(1.2, p.clearance)
     b.start()
     for (let j = 0; j <= rows; j++) {
       const { t, t2, h, drag, swing } = hems[j]
@@ -137,7 +225,16 @@ export class Mantle {
         billow * t
       const taper = 1 - (0.098 + 0.023 * kite) * t - (0.078 + 0.012 * runner) * t2
       const side = swing * (draw + feedback + 0.14 * crest * (0.39 + r.gust)) - 0.086 * h
+      const stride = 0.09 * t * act.run * Math.sin(p.gait - 3.2 * t)
+      const pinWeight = 1 - smooth(0, 0.62, t)
+      const gather = smooth(0.05, 0.83, t)
+      const drape = ibis * gather * reachLeft
+      const slash = runner * (1 - 0.54 * act.tuck)
+
+      const unfold = wing * mix(release, 1, smooth(0.02, 0.74, t))
+
       for (let i = 0; i <= bands; i++) {
+        const seam = this.seam[i]
         const { u, a: e, a2, x, dist, wing: tip, edge, toe, blade } = cut[i]
         const length = cut[i][style]
         const wave = this.wave[i] * lower + 0.61 * this.curl[i] * crest
@@ -164,7 +261,7 @@ export class Mantle {
           0.119 * blade * t2 * runner +
           hang * drag -
           0.075 * runner * t +
-          0.09 * t * act.run * Math.sin(p.gait - 3.2 * t)
+          stride
         const dz =
           0.076 +
           0.089 * dist +
@@ -212,11 +309,6 @@ export class Mantle {
         // Each person carries the same fabric differently. Ibis
         // gathers it on the left forearm. Sirocco slings a diagonal
         // from the shoulder to the opposite hip. Kite wears it whole.
-        const gather = smooth(0.05, 0.83, t)
-        const elbow = r.limbs[0].elbow3
-        const reachLeft = (1 - 0.65 * speed) * (1 - 0.54 * r.wall)
-        const drape = ibis * gather * reachLeft
-        const slash = runner * (1 - 0.54 * act.tuck)
         const hemX =
           dx * (1 - 0.219 * ibis - 0.146 * runner) -
           ibis * (0.14 * fall + 0.079 * t) +
@@ -227,24 +319,14 @@ export class Mantle {
           (ibis * 0.148 + 0.126 * slash + race * 0.168 * ibis) * u * t +
           race * t * (0.116 + 0.066 * runner - 0.173 * e) +
           kite * (0.192 * u - 0.046) * t2
-        const unfold = wing * mix(release, 1, smooth(0.02, 0.74, t))
         const xx = mix(hemX, wx, unfold),
           yy = mix(hemY, wy, unfold)
         let tx = neck.x + xx * cs + yy * sn * 0.32
-        let ty = Math.max(
-          0.132 + 0.038 * kite - Math.min(1, p.clearance),
-          line + yy * (0.85 + 0.15 * cs) - xx * sn * (1 - 0.48 * drag * (1 - hold)),
-        )
+        let ty = Math.max(low, line + yy * (0.85 + 0.15 * cs) - xx * sn * (1 - 0.48 * drag * (1 - hold)))
         let tz = neck.z + mix(dz, wz, unfold) + (1 - wing) * a * (neck.z - r.pelvis.z) * -t
         // The loose mantle wraps past the sleeve, especially the
         // hooded poncho. Avoid a disconnected bib in profile.
-        tz -=
-          (1 - wing) *
-          (1 - swim) *
-          smooth(0.5, 1, e) *
-          (0.064 + 0.211 * kite) *
-          (1 - 0.77 * active) *
-          fall
+        tz -= (1 - wing) * (1 - swim) * pattern.wrap * (0.064 + 0.211 * kite) * (1 - 0.77 * active) * fall
         // The wet train is a narrow trailing fin. It follows the
         // spine down on entry and streams below the feet on a breach.
         if (swim > 0) {
@@ -270,8 +352,7 @@ export class Mantle {
           )
           tz = mix(tz, neck.z + 0.048 + s * (r.pelvis.z - neck.z) + (0.136 + 0.167 * blade) * t, swim)
         }
-        const center = 1 - smooth(0.05, 0.82, e)
-        const air = (1 - swim) * r.glide
+        const center = pattern.center
         ty += air * center * (0.105 + 0.147 * t)
         tz += air * center * (0.18 + 0.175 * t)
         if (act.dive > 0) {
@@ -299,35 +380,15 @@ export class Mantle {
         // Leave the bare arms above the cloth, and the hooded one's
         // fingers clear of the short hem. Farther out the tips fly free.
         if (fasten > 0) {
-          const limb = r.limbs[+(u > 0)]
-          const lateral = e * foil
-          const a = limb.shoulder3
-          const b = limb.elbow3
-          const c = limb.hand3
-          const wrist = clamp((lateral - 0.202) / (0.688 + 0.086 * kite))
-          const inner = clamp(lateral / 0.202)
-          const draw = Math.min(1, 2 * wrist)
-          const extend = Math.max(0, 2 * wrist - 1)
-          const pin = fasten * (1 - smooth(0.93 + 0.144 * kite, 1.53, lateral)) * (1 - smooth(0, 0.62, t))
-          const rootY = mix(neck.y + 0.011, a.y, inner)
-          const rootZ = mix(neck.z, a.z, inner)
-          const centre = mix(mix(rootY, b.y, draw), c.y, extend)
-          const aft = mix(mix(rootZ, b.z, draw), c.z, extend)
-          const crown = mix(0.033, 0.018 - 0.116 * runner + 0.033 * kite, inner)
-          const pointX = mix(mix(mix(neck.x, a.x, inner), b.x, draw), c.x, extend)
-          const edge = 1 - smooth(0.78, 1.08, lateral)
-          tx = mix(tx, pointX, edge * pin * 0.88)
-          ty = mix(
-            ty,
-            centre + crown + (0.016 + 0.072 * runner - 0.031 * kite) * extend - (0.79 - 0.19 * kite) * t,
-            pin,
-          )
-          tz = mix(tz, aft + 0.102 + 0.148 * center + 0.96 * t, pin)
+          const pin = seam.pin * pinWeight
+          tx = mix(tx, seam.armX, seam.edge * pin * 0.88)
+          ty = mix(ty, seam.armY - (0.79 - 0.19 * kite) * t, pin)
+          tz = mix(tz, seam.armZ + 0.96 * t, pin)
         }
         // Air pressure tensions the centre panel between the wearer's
         // shoulder blades. The cloth can curl beyond that panel, but a
         // returning fold cannot double the crest back on itself.
-        const panel = air * smooth(0.3, 0.88, wing) * (1 - act.dive) * (1 - smooth(0.16, 0.55, e))
+        const panel = tension * pattern.tension
         if (panel > 0) {
           // The waist clears beneath the centre. Fabric hangs on
           // Sirocco's uneven outer points and overlaps across Ibis.
@@ -358,62 +419,27 @@ export class Mantle {
           // Follow the actual wrist on a held edge. The two free
           // corners stream away from the hands, while the seam at
           // the shoulders stays at the same depth as the collar.
-          const s = p.skimStance * (1 - r.wall)
-          const side = u < 0 ? -1 : 1
-          const hand = r.limbs[u < 0 ? 0 : 1].hand3
-          const grip = clamp(e * 1.35)
-          const curl = clamp((e - 0.74) / 0.26)
-          const low = smooth(-0.32, 0.68, side * (p.turn - 0.237))
-          const pinch = runner * low
-          const above = neck.y + 0.016
-          const fx =
-            neck.x +
-            side * (1.213 - 0.18 * runner - 0.401 * kite - 0.391 * pinch) * e * cs -
-            0.096 * runner * e
-          const fy =
-            above -
-            0.073 * e -
-            0.24 * u * sn +
-            curl * (0.115 + 0.086 * ibis - 0.266 * pinch) -
-            0.39 * pinch * e
-          const fz = neck.z + 0.073 + (0.102 + 0.315 * runner + 0.179 * kite) * e
-          const held = 1 - clamp(0.51 * runner + 0.48 * pinch + 0.95 * kite)
-          const seamX = mix(fx, mix(neck.x, hand.x, grip) + side * curl * 0.518, held)
-          const seamY = mix(
-            fy,
-            mix(above, hand.y + 0.046, grip) +
-              0.02 * toe +
-              curl * (0.071 + 0.049 * ibis + 0.13 * feedback),
-            held,
-          )
-          const seamZ = mix(fz, mix(neck.z + 0.074, hand.z + 0.026, grip) + 0.094 * curl, held)
-          const span = 0.651 - 0.42 * e - 0.175 * a2 + 0.042 * blade
-          const delta =
-            ibis * (0.034 * toe + 0.055 * u) +
-            runner * (0.19 * blade - 0.13 * toe - 0.099 * pinch) -
-            kite * (0.135 + 0.157 * u)
-          const drop = span + delta + 0.039 * wave + 0.066 * toe * ibis
           const hemX =
-            seamX -
+            seam.gripX -
             (0.184 + 0.14 * runner + 0.07 * kite) * u * t +
             0.102 * breeze * t -
             0.052 * blade * t +
             0.046 * wave * t
-          const hemY = seamY - t * drop + 0.057 * h + 0.051 * wave * t - 0.057 * t * e
-          const hemZ =
-            seamZ +
-            (0.589 + 0.225 * runner + 0.103 * blade - 0.399 * e + 0.009 * pinch) * t +
-            0.082 * h +
-            0.047 * wave * t +
-            0.08 * runner
-          tx = mix(tx, hemX, s)
-          ty = mix(ty, hemY, s)
-          tz = mix(tz, hemZ, s)
+          const hemY =
+            seam.gripY -
+            t * (seam.drop + 0.039 * wave + 0.066 * toe * ibis) +
+            0.057 * h +
+            0.051 * wave * t -
+            0.057 * t * e
+          const hemZ = seam.gripZ + seam.slope * t + 0.082 * h + 0.047 * wave * t + 0.08 * runner
+          tx = mix(tx, hemX, skim)
+          ty = mix(ty, hemY, skim)
+          tz = mix(tz, hemZ, skim)
         }
         // A wet hem hangs for a beat on the low-arm side.
         ty -= act.emerge * t * (0.25 + 0.17 * u) + soaked * 0.138 * t * t
         tz -= act.emerge * t * 0.19
-        ty = Math.max(0.105 - Math.min(1.2, p.clearance), ty)
+        ty = Math.max(floor, ty)
         if (r.nearRock) {
           r.slide(this.point.set(tx, ty, tz), 0.079 + t * 0.046)
           tx = this.point.x
