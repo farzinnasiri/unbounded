@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import {
+  Animated,
   AppState,
+  Easing,
   PixelRatio,
   Platform,
   Pressable,
@@ -33,6 +35,49 @@ import { Lab, type Hud } from './src/ui/Lab'
 import { Sign, Wayfinder } from './src/ui/Wayfinder'
 import { Telemetry, TrialHud } from './src/ui/Telemetry'
 
+// The last drawable stays on screen while the next pipeline compiles.
+// A slow Metal warm-up should still feel like travelling through the ring.
+// Animate on the native UI thread and never steal a held thumb from Pad.
+function Passage({ reduced }: { reduced: boolean }) {
+  const pulse = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    if (reduced) return
+    const wave = Animated.loop(
+      Animated.timing(pulse, {
+        toValue: 1,
+        easing: Easing.linear,
+        duration: 1650,
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+    )
+    wave.start()
+    return () => wave.stop()
+  }, [pulse, reduced])
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill} testID="passage">
+      {[0, 0.21].map((delay) => {
+        if (reduced && delay) return null
+        const range = [delay, delay + 0.18, delay + 0.78]
+        const opacity = reduced
+          ? 0.68
+          : pulse.interpolate({
+              inputRange: range,
+              outputRange: [0, delay ? 0.65 : 0.9, 0],
+              extrapolate: 'clamp',
+            })
+        const scale = reduced
+          ? 1
+          : pulse.interpolate({
+              inputRange: range,
+              outputRange: [0.58, 1.14, 3.9],
+              extrapolate: 'clamp',
+            })
+        return <Animated.View key={delay} style={[styles.ripple, { opacity, transform: [{ scale }] }]} />
+      })}
+    </View>
+  )
+}
+
 function Play({ retry }: { retry: () => void }) {
   useKeepAwake()
   const ref = useRef<CanvasRef>(null)
@@ -52,7 +97,7 @@ function Play({ retry }: { retry: () => void }) {
       setWaiting(false)
       return
     }
-    const delay = setTimeout(() => setWaiting(true), 1450)
+    const delay = setTimeout(() => setWaiting(true), 480)
     return () => clearTimeout(delay)
   }, [game, busy])
   const insets = useSafeAreaInsets()
@@ -272,7 +317,8 @@ function Play({ retry }: { retry: () => void }) {
           }}
         />
       )}
-      {((busy && (!game || waiting)) || error !== '') && (
+      {game && busy && waiting && !error && <Passage reduced={game.options.reducedMotion} />}
+      {((busy && !game) || error !== '') && (
         <View style={styles.loading}>
           <View style={styles.seal} />
           <Text style={styles.kicker}>UNBOUNDED</Text>
@@ -330,6 +376,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#092534',
     gap: 24,
     padding: 24,
+  },
+  ripple: {
+    position: 'absolute',
+    left: '50%',
+    top: '62.5%',
+    width: 112,
+    height: 112,
+    marginLeft: -56,
+    marginTop: -56,
+    borderRadius: 56,
+    borderWidth: 1.25,
+    borderColor: '#ffebae',
+    backgroundColor: '#ffe2a216',
   },
   seal: {
     width: 54,
