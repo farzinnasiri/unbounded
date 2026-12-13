@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path.home() / ".config/unbounded/phone.json"
@@ -35,6 +36,16 @@ def require(condition, message):
 def run(*args, data=None):
     # Keep certificate details, device identifiers and credentials out of logs.
     result = subprocess.run(args, cwd=ROOT, input=data, capture_output=True)
+    # The first codesign after creating the temporary keychain can race the
+    # macOS trust cache. Retry only that specific failure with the identical
+    # identity, intermediate and options. Never relax verification.
+    if args[:2] == ("codesign", "--force"):
+        for delay in (0.4, 1.2):
+            if not result.returncode or b"unable to build chain" not in result.stderr.lower():
+                break
+            print("Waiting for the local signing chain, then retrying codesign.", flush=True)
+            time.sleep(delay)
+            result = subprocess.run(args, cwd=ROOT, input=data, capture_output=True)
     if result.returncode and args[0] == "codesign":
         # Surface actionable, allowlisted diagnostics without logging the signing identity.
         error = result.stderr.decode(errors="replace").lower()
