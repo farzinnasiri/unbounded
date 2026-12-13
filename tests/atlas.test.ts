@@ -59,6 +59,17 @@ describe('discovering and revisiting worlds', () => {
     expect(modes.size).toBeGreaterThanOrEqual(7)
     expect(icyWing && hotWing && coldSea).toBe(true)
   })
+  it('starts on an ice field with space to settle into a glide', () => {
+    const w = new World(synthesize(40))
+    const sim = new Simulation(w, w.launch(), 0.6)
+    let strokes = 0
+    for (let tick = 0; tick < 960; tick++) {
+      sim.step({ drive: 1, steer: 0, brake: false, tune: 0.6 })
+      if (sim.p.skate > 0.65) strokes++
+    }
+    expect(strokes).toBeGreaterThan(760)
+    expect(sim.distance).toBeGreaterThan(155)
+  })
   it('leaves the two entry worlds intact when code 0 or a collision with their seed is revisited', () => {
     const book = readJournal(null)
     const page = remember(book, synthesize(0), spot)

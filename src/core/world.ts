@@ -296,6 +296,11 @@ export class World implements Environment {
       this.spec.precipitation > 0.42 &&
       this.spec.temperature + 20 * this.spec.salinity >= 0.4 &&
       this.spec.salinity < 0.76
+    const frozen =
+      !air &&
+      !submerged &&
+      !powder &&
+      classify(this.spec, -2, v3(0, 1, 0), this.sun, this.air, this.ground).ice > 0.39
     for (let i = 0; i < 380; i++) {
       const x = Math.round((rng() - 0.5) * 1400),
         z = Math.round((rng() - 0.5) * 1400)
@@ -372,6 +377,38 @@ export class World implements Environment {
             9 * Math.abs(tail - 2.8) +
             Math.min(sample(245), 132) * 0.28
           score -= Math.max(0, sample(-6) - y - 1) * 11 + 3 * Math.max(0, y - sample(8) - 1.9)
+        } else if (frozen) {
+          // Gliding on blades needs space to push and recover. Seek a broad
+          // patch of actual ice with contrasting banks. A ramp straight
+          // ahead, desirable in slush, would end the first stride here.
+          const ledge = Math.max(
+            sample(-9),
+            sample(14),
+            sample(29),
+            sample(44),
+            sample(59),
+            sample(74),
+            sample(89),
+          )
+          const ridge = Math.max(sample(106), front, sample(143), sample(161), sample(179), sample(197))
+          const elbow = Math.max(
+            sample(45, -18),
+            sample(45, 18),
+            sample(86, -23),
+            sample(86, 23),
+            sample(137, -25),
+            sample(137, 25),
+          )
+          const valley = Math.max(left, right)
+          score =
+            82 * this.surfaceAt(x, z, n, this.ground).ice +
+            0.54 * Math.min(valley, 77) +
+            0.31 * Math.min(79, Math.abs(left - right)) +
+            0.29 * Math.min(112, Math.max(sample(222, -65), sample(222, 65))) +
+            0.14 * Math.min(85, sample(261)) -
+            58 * Math.min(10, ledge) -
+            21 * Math.min(12, ridge) -
+            3 * Math.min(21, elbow)
         } else {
           // Prefer an open pan with one bank, a convex shoulder and a
           // visible landing. Only the initial viewpoint is selected.

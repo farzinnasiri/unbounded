@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion } from 'three/webgpu'
+import { synthesize } from '../src/core/atlas'
 import { World } from '../src/core/world'
 import { defaults, preferences, signature } from '../src/core/config'
 import { SECTIONS, type Arch } from '../src/core/arches'
@@ -96,6 +97,29 @@ describe('wind-eroded openings', () => {
     expect(under.p.airborneBlend).toBe(0)
     expect(under.p.spread).toBe(0)
   })
+  it('carries real momentum around a glancing pier instead of building speed in place', () => {
+    const w = new World(synthesize(40))
+    const start = { x: -166, y: 0, z: -693, yaw: 5.061565198206351 }
+    const s = new Simulation(w, start, 0.54)
+    const input = { ...neutral(0.6), drive: 1 }
+    let hit = false,
+      stalled = 0,
+      sliding = 0
+    for (let i = 0; i < 1800; i++) {
+      const before = s.distance
+      s.step(input)
+      const p = s.p
+      hit ||= s.impactTick === s.tick
+      if (speed(p) > 2 && s.distance - before < 0.001) stalled++
+      if (i > 1200 && i < 1400) sliding += s.distance - before
+      expect(w.arches?.contains(p.x, p.y, p.z, 1.879)).toBe(false)
+    }
+    expect(hit).toBe(true)
+    expect(stalled).toBeLessThan(3)
+    expect(sliding).toBeGreaterThan(7)
+    expect(s.distance).toBeGreaterThan(262)
+    expect(s.recoveries).toBe(0)
+  })
   it('splits the incident wind over and beneath solid rock and accelerates the throat', () => {
     const a = new World(defaults.salt)
     const b = new World({ ...defaults.salt, undercut: 0 })
@@ -120,15 +144,16 @@ describe('wind-eroded openings', () => {
       [-1, -0.56, 1, 1],
       [-3, -0.26, 1, 1],
       [-4, 0.36, 1, 1],
-      [-3, (81 / 82 - .5) * 1.44, -1, 0],
-      [-3, (58 / 62 - .5) * 1.44, -1, 2],
-      [-1, (13 / 62 - .5) * 1.44, 1, 1],
+      [-3, (81 / 82 - 0.5) * 1.44, -1, 0],
+      [-3, (58 / 62 - 0.5) * 1.44, -1, 2],
+      [-1, (13 / 62 - 0.5) * 1.44, 1, 1],
     ]) {
       const { field, world: w, stone: a } = site(i)
       const across = u * a.span
       const point = position(a, 0, across, 0)
       const { center, bottom, top } = field.column(point.x, point.z)!
-      const head = kind === 1, roof = kind === 2
+      const head = kind === 1,
+        roof = kind === 2
       const pos = position(
         a,
         head || roof ? 0 : -0.48 * sign * a.span,

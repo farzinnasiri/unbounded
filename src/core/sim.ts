@@ -731,6 +731,9 @@ export class Simulation {
       p.y = Math.max(h, p.y)
       p.clearance = p.y - h
     }
+    if (!foot && supported && a.grounded && p.clearance <= 0.001) {
+      this.followPier(DT * (1 - lo))
+    }
     const speed2 = dot(v, v)
     if (p.y > before && speed2 > 0)
       scale(v, Math.sqrt(Math.max(0, 1 - (2 * w.spec.gravity * (p.y - before)) / speed2)))
@@ -741,6 +744,46 @@ export class Simulation {
     }
     p.grace = 0.11
     return (supported || foot) && p.clearance <= 0.001
+  }
+
+  // A persistent push against a pier hits it at fraction zero every
+  // tick. Spend the remaining time sliding along the contact, otherwise
+  // the skater freezes in place while accumulating tangential speed.
+  private followPier(time: number) {
+    const { p, world: w, v } = this
+    const field = w.arches!
+    const distance = length(v) * time
+    if (distance < 1e-8) return
+    let x = p.x + v.x * time,
+      z = p.z + v.z * time
+    for (let i = 0; i < 4; i++) {
+      const y = w.height(x, z, p.y)
+      if (Math.abs(y - p.y) > distance + 0.001) break
+      const c = field.column(x, z)
+      if (!c || y >= c.top - 1e-6 || y + 1.88 <= c.bottom + 1e-6) {
+        p.x = x
+        p.y = y
+        p.z = z
+        p.clearance = 0
+        return
+      }
+      // A section seam may turn into the tangent. Clip to the new
+      // plane too and leave a sub-millimetre separation for rounding.
+      const normal = c.normal(clamp(c.center, y, y + 1.88), this.next)
+      add(normal, this.n, -dot(normal, this.n))
+      unit(normal)
+      const inward = Math.min(0, dot(normal, v))
+      add(this.forces.contact, normal, -inward / DT)
+      add(v, normal, -inward)
+      const overlap = normal.x * (p.x - x) + normal.z * (p.z - z) + normal.y * (p.y - y)
+      const offset = Math.max(0, overlap) + Math.min(0.0001, distance * 0.02)
+      x += normal.x * offset
+      z += normal.z * offset
+    }
+    // Both planes have closed around the boot. No unspent velocity
+    // should survive a fully blocked step.
+    add(this.forces.contact, v, -1 / DT)
+    set(v, 0, 0, 0)
   }
 
   private slide(reaction: number) {
