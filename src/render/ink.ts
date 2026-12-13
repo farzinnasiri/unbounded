@@ -59,7 +59,23 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    cloth=mix(cloth,wine,.74*max(shadow,tuck));
    let folded=1.-smoothstep(.021,.036,lip-(.083+.132*kite)*smoothstep(.06,.68,-ridge+.3)*(.5+.5*flare)-.051*kite+toothy);
    let raw=vec3f(.984,.725,.353)+.107*ridge;
-   cloth=mix(cloth,mix(wine,raw,kite),folded);
+   let saffronHem=mix(raw,vec3f(1.,.895,.634),smoothstep(.2,.8,sin(5.3*u-1.6*t+.161*breeze))*.86);
+   cloth=mix(cloth,mix(wine,saffronHem,kite),folded);
+   // Dye follows the warp. Broad planes carry to play scale and shorter
+   // breaks of brush texture emerge on the near side of a crease.
+   let lightFold=.42+.39*rider+.23*kite;
+   let gather=abs(.66*u+.32*t-.16+.076*flareArc+.21*wing*abs(u));
+   let under=smoothstep(.18,.205,gather+toothy)*(1.-smoothstep(.21,.338,gather+.055*drag));
+   let dryFold=smoothstep(.54,.55,.49*t-.21*u+.33*drag+.078*flare+.26*tooth);
+   cloth=mix(cloth,wine,lightFold*under*mix(.19,.46,dryFold)*(1.-folded));
+   let cutline=abs(u-.48+.21*t+.061*flareArc+.088*t*drag);
+   cloth+=vec3f(.061,.053,.025)*(1.-smoothstep(.012,.061,cutline))*smoothstep(.26,.65,t);
+   // Sirocco's scalloped shadow, Ibis's dark gathered shoulder, Kite's
+   // bright lining. A loaded wing keeps its leading edge in shadow.
+   let vane=smoothstep(.51,.89,abs(u))*(1.-smoothstep(.28,.65,t));
+   let drop=1.-smoothstep(.05,.46,abs(t-.19+.18*u-.061*ridge));
+   let underwing=wing*clamp(.065*drop+.37*vane*ibis+.24*vane*rider,0.,.59);
+   cloth=mix(cloth,vec3f(.286,.082,.159),underwing);
    cloth=mix(cloth,vec3f(.472,.058,.151),.31*(1.-smoothstep(.0,.25,t)));
    let gold=vec3f(1.,.794,.366);
    let seam=1.-smoothstep(.001,.009,abs(t-.46+.41*u-.025*flare)+toothy*.38);
@@ -103,6 +119,8 @@ export class Ink {
   private redraw = true
   private lastSize = 0
   private depth = 0
+  private near = 0
+  private far = 0
   private gradientX = 0
   private gradientY = 0
   readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>
@@ -161,6 +179,10 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
     const x = (b?.x ?? a.x) - a.x,
       y = (b?.y ?? a.y) - a.y
     const scale = ((b?.z ?? a.z) - a.z) / Math.max(0.0005, x * x + y * y)
+    // Never extrapolate a stroke several metres behind the limb when
+    // both joints nearly coincide on screen (an ankle aimed at the eye).
+    this.near = Math.max(a.z, b?.z ?? a.z) + 0.039
+    this.far = Math.min(a.z, b?.z ?? a.z) - 0.039
     this.gradientX = x * scale
     this.gradientY = y * scale
     this.depth = a.z - this.gradientX * a.x - this.gradientY * a.y
@@ -174,7 +196,7 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
     color: number,
     u = 0,
     t = -1,
-    z = this.depth + this.gradientX * x + this.gradientY * y,
+    z = Math.max(this.far, Math.min(this.near, this.depth + this.gradientX * x + this.gradientY * y)),
   ) {
     const j = this.v++
     this.pos[j * 3] = x

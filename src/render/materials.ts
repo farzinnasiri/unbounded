@@ -88,14 +88,18 @@ fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f)->vec3f {
  let time=climate.w;
  let channel=normalize(vec3f(sun.x*.71,.74+sun.y*.22,sun.z*.71));
  let across=normalize(vec3f(-channel.z,.0,channel.x));
- let fan=dot(d,across)/(.68+abs(d.y));
+ // Project a fan around the refracted source. Never mirror the
+ // pattern at the horizon, where beams should cross without bending.
+ let cosine=clamp(dot(channel,d),-1.,1.);
+ let fan=dot(d,across)/sqrt(.059+1.-cosine*cosine);
  let u=20.*fan+.121*dot(eye,across);
- let stream=sin(u+.13*time)+.49*cos(1.71*u-.16*time)+.25*sin(2.78*u+.21*time);
+ let phase=u+.24*sin(u*.54-.065*time)+.67*dot(d,channel);
+ let stream=sin(phase+.13*time)+.49*cos(1.71*phase-.16*time)+.25*sin(2.78*phase+.21*time);
  let beam=smoothstep(.35,1.3,stream)+.27*smoothstep(.5,.91,cos(4.2*u+.119*time));
  let direct=clamp(dot(channel,d),.0,1.);
  let air=clamp(.65+.83*d.y-.009*lens,0.,1.);
  let silt=mix(vec3f(.012,.103,.288),vec3f(.037,.706,.684),air);
- let glint=(.051+.16*beam+.29*direct)*max(.0,d.y+.58)*smoothstep(.0,16.,lens);
+ let glint=(.054+.115*beam+.28*direct)*max(.0,d.y+.58)*smoothstep(.0,16.,lens)*smoothstep(-.22,.31,cosine);
  return silt*(.39+.61*day)+vec3f(.555,.969,.814)*glint*day;
 }
 `
@@ -307,8 +311,22 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let defect=abs(.89*(slip+.047*chip)+.09*(knot+.63*dry)+.047*brush);
   let crack=(1.-smoothstep(.0,.015+fwidth(defect),defect))*smoothstep(-.012,.23,chip+.26*wash)*(1.-smoothstep(.03,.24,fwidth(defect)));
   let frost=mix(vec3f(.057,.438,.687),vec3f(.494,.915,.976),.61*soleil+.28*sky);
-  let glaze=mix(frost,mirror,wet*.64)+.09*wash+.125*brush+.171*shine+.075*dry;
-  c=mix(c,glaze+vec3f(.169,.173,.172)*crack*close*(.24+.64*seam),smoothstep(.09,.86,frozen+.25*scatter));
+  // Pressure seams in the trapped air. Use oblique, wind-aligned
+  // fractures so they stay anchored to the bed under a rapid turn.
+  let plane=vec2f(.71*p.x-.32*p.z,.59*p.z+.11*p.x);
+  let broken=plane*.23+vec2f(.045*wash+.064*pigment,.09*slip-.04*wash);
+  let slab=vec3f(broken, dot(broken,vec2f(-.94,.97))+.47);
+  let fiss=abs(fract(slab+.21)-.5);
+  let cutAA=min(fwidth(slab),vec3f(.081));
+  let spine=1.-smoothstep(vec3f(.001),.009+cutAA,fiss);
+  let fractures=dot(spine,clamp(vec3f(.49+.84*pigment,.33-.79*pigment,.23+.98*wash),vec3f(0.),vec3f(.97)))*(1.-smoothstep(.015,.097,cutAA.x));
+  let tear=crack*close*(.21+.53*seam);
+  let pockets=smoothstep(.047,.24,.41*wash+.74*pigment+.134*dry);
+  let depthBlue=mix(vec3f(.033,.162,.371),vec3f(.112,.582,.789),.43+.4*dry+.22*seam);
+  let deep=mix(depthBlue,frost,.29+.57*pockets);
+  let glaze=mix(deep,mirror,wet*(.75+.56*sky))+.09*wash+.125*brush+.171*shine+.075*dry+
+    vec3f(.46,.61,.68)*min(1.,fractures+tear)*close*(.61+.28*seam);
+  c=mix(c,glaze,smoothstep(.09,.86,frozen+.25*scatter));
   let packed=clamp(snow*(1.08+scatter),0.,1.);
   let grainIce=smoothstep(.162,.236,chip*.63+dry*.57+.45*brush);
   let furrow=smoothstep(.034,.256,brush-.18*chip+.1*wash+.31*pigment);
@@ -343,7 +361,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let ridge=(1.-smoothstep(.013,.263,abs(depression-.32)))*(1.-furrowMask);
   let print=vec2f(furrowMask,ridge)*track.y*edgeFade*smoothstep(.35,.68,n.y)*clamp(.95+.48*dry+.54*brush,.71,1.);
   let dye=mix(mix(vec3f(.131,.202,.247),vec3f(.152,.437,.647),snow),vec3f(.096,.362,.61),water);
-  let scratchColor=mix(mix(dye,vec3f(.89,.998,1.),frozen),vec3f(1.37,.707,.124),magma);
+  let scratchColor=mix(mix(dye,vec3f(1.03,1.08,1.12),frozen),vec3f(1.37,.707,.124),magma);
   let furrowLight=mix(vec3f(.997,.956,.762),vec3f(.951,1.,1.),snow+frozen+water);
   c=mix(c,scratchColor,print.x*(.72+.21*seam));
   c=mix(c,furrowLight*(1.-.24*shadow),print.y*(.29+.12*grainIce+.48*snow));

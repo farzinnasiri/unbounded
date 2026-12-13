@@ -29,7 +29,7 @@ export class Traveler {
       b = this.brush
     this.mesh.quaternion.copy(cam.quaternion)
     this.mesh.position.set(p.x, p.y + 0.012, p.z)
-    r.pose(this.world, p, wind, normal, time, cam)
+    r.pose(this.world, p, wind, normal, time, cam, style)
     for (let i = 0; i < 2; i++) {
       const f = r.limbs[i].foot
       this.palette.soles[i].value.set(f.x, f.z, f.y)
@@ -38,7 +38,7 @@ export class Traveler {
       far = 1 - near
     const facing = r.view < -0.09,
       profile = Math.abs(r.side) > 0.51
-    const sailFirst = facing || (profile && r.view < 0.29)
+    const sailFirst = r.backView < -0.09 || (profile && r.backView < 0.29)
     const design = style === 'sirocco' ? 0 : style === 'ibis' ? 1 : 2
     b.begin(design * 16 + near + +facing * 2 + +profile * 4 + +sailFirst * 8)
     b.style.value = design

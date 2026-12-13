@@ -35,7 +35,9 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
         key === 'grace' ||
         key === 'buffer' ||
         key === 'brace' ||
-        key === 'immersion') &&
+        key === 'immersion' ||
+        key === 'stride' ||
+        key === 'skate') &&
       !(key in s.pose)
         ? 0
         : s.pose[key]

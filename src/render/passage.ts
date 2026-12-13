@@ -392,7 +392,7 @@ class Flecks {
       const pressure = clamp(0.013 * s.speed + 0.17 * s.load + 0.54 * Math.abs(s.edge) + s.shock)
       const snowy = s.powder,
         melt = s.melt
-      const count = 2 + Math.floor(pressure * 5.2 + 2 * s.wet + 2.7 * snowy + 2 * melt)
+      const count = 2 + Math.floor(pressure * (5.2 - s.ice * 3.1) + 2 * s.wet + 2.7 * snowy + 2 * melt)
       // The boot actually in the snow throws the heaviest crest. A
       // less dense cloud stays aloft while individual grains fall back.
       for (let k = 0; k < count; k++) {
@@ -402,7 +402,8 @@ class Flecks {
         const side = ((h >>> 20) & 255) / 255 < 0.5 - 0.38 * s.edge ? 1 : -1
         const foot = side > 0 ? s.b : s.a
         const impulse =
-          (0.67 + 3.46 * pressure + s.shock * 2.15) * (0.72 + 0.39 * s.wet + 0.34 * snowy + 0.2 * melt)
+          (0.67 + 3.46 * pressure + s.shock * 2.15) *
+          (0.72 + 0.39 * s.wet + 0.34 * snowy + 0.2 * melt - 0.414 * s.ice)
         const veil = (snowy > 0.3 || melt > 0.3) && k < 2
         const high = age * (a * impulse + 0.32 - 0.5 * age * this.world.spec.gravity * (veil ? 0.51 : 1))
         if (high < 0 || foot.lift > 0.03) continue
@@ -415,7 +416,7 @@ class Flecks {
           foot.z + s.dz * d - s.dx * drift + age * s.wz * 0.14,
           veil
             ? (0.085 + 0.89 * age) * (0.78 + pressure)
-            : (0.012 + 0.031 * b) * (0.72 + pressure + 0.42 * snowy + 0.42 * melt),
+            : (0.012 + 0.031 * b) * (0.72 + pressure + 0.42 * snowy + 0.42 * melt - 0.414 * s.ice),
           veil ? (melt > 0.3 ? -2 : -1) : 0.48 * s.rock + melt * 1.28 + 0.09 * loom,
           opacity * (veil ? 0.48 : 1),
         )

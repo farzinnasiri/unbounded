@@ -34,6 +34,9 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
   const curve = smooth(2.2, 12, speed) * ground
   const walking = smooth(0.08, 1.3, speed) * (1 - curve) * ground * smooth(0.52, 0.76, n.y)
   const weight = p.carveLoad * ground
+  const blade = curve * p.skate
+  const transfer = blade * Math.sin(p.stride)
+  const recovery = Math.sin(p.stride - 0.59)
   const atRest = (1 - smooth(0.09, 1.63, speed)) * ground
   const edge = (p.tune - 0.38) * (1 - smooth(0.18, 1.4, w.spec.density * w.spec.lift)) * atRest
   const fold = Math.max(0.81 * smooth(1, 0.41, n.y), p.brace) * ground
@@ -44,10 +47,21 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const swing = clamp(2 * (stride - 0.25))
     const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
     const out = Math.max(0, -sign * weight)
+    const free = smooth(-0.18, 0.92, -sign * recovery)
+    const sweep = blade * free
     const spread = 0.118 + (0.109 - 0.045 * fold) * curve + 0.262 * out + 0.124 * edge
     const stagger = 0.021 + 0.32 * curve + 0.126 * atRest + 0.107 * Math.abs(weight)
-    const lateral = sign * spread - 0.024 * curve
-    const depth = (STRIDE_LENGTH * plant * walking - sign * stagger + 0.042 * curve) * (1 - 0.86 * fold)
+    const lateral =
+      sign * (spread - 0.119 * blade + sweep * (0.233 - 0.127 * sign * Math.cos(p.stride))) -
+      0.024 * curve +
+      0.015 * transfer
+    const depth =
+      (STRIDE_LENGTH * plant * walking -
+        sign * stagger * (1 - 0.93 * blade) +
+        0.042 * curve -
+        0.203 * sign * transfer +
+        0.196 * sweep) *
+      (1 - 0.86 * fold)
     let dx = cy * lateral - sy * depth,
       dz = sy * lateral + cy * depth
     // Minimal rotation from the horizontal into the tangent plane.
@@ -68,7 +82,9 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
         h = skin(w, p.x + dx, p.z + dz)
       }
     }
-    f.lift = walking * (0.148 + 0.033 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing)
+    f.lift =
+      0.209 * blade * smooth(0.11, 0.92, -sign * Math.sin(p.stride - 0.95)) +
+      walking * (0.148 + 0.033 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing)
     f.x = p.x + dx
     f.z = p.z + dz
     f.y = p.y + ground * clamp(h - y, -0.38, 0.38) + f.lift

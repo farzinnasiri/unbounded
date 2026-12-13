@@ -205,8 +205,12 @@ export class Resonance {
     this.ice = surface.ice
     this.melt = surface.melt
     this.slip =
-      clamp(Math.abs(this.turn) * 0.84 + smooth(0, 16, Math.abs(cross)) * 0.32 + 0.74 * clamp(-p.surge)) *
-      this.ground
+      clamp(
+        Math.abs(this.turn) * 0.84 +
+          smooth(0, 16, Math.abs(cross)) * 0.32 +
+          0.74 * clamp(-p.surge) +
+          p.skate * (0.18 - 0.18 * Math.cos(2 * p.stride)),
+      ) * this.ground
     this.dive = this.wing * smooth(0.08, 0.74, -p.pitch) * clamp(1 - p.load * 0.72)
     this.pressure = this.wing * smooth(0.12, 2.4, p.load)
     this.rush = this.air * (1 - smooth(1.5, 15, p.clearance))

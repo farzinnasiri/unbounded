@@ -38,6 +38,8 @@ export type Pose = {
   pitch: number
   spread: number
   gait: number
+  skate: number
+  stride: number
   flutter: number
   airborneBlend: number
   // Expose the forces felt by the traveler to camera, ink, sound and haptics.
@@ -79,6 +81,8 @@ function pose(spawn: Launch, tune: number): Pose {
     pitch: 0,
     spread: 0,
     gait: 0,
+    skate: 0,
+    stride: 0,
     flutter: 0,
     airborneBlend: 0,
     clearance: 0,
@@ -113,6 +117,8 @@ const poseKeys = [
   'pitch',
   'spread',
   'gait',
+  'skate',
+  'stride',
   'flutter',
   'airborneBlend',
   'clearance',
@@ -368,6 +374,20 @@ export class Simulation {
     const command = mix(flightCommand, input.jump ? -1 : 1 - 2 * p.tune, wet)
     p.trim = approach(p.trim, command, 11, DT)
     const pitchInput = p.trim * (1 + 0.16 * smooth(0.48, 1, p.trim))
+    // Each blade pushes against the ice while the other recovers.
+    // Drive limits the work available. Free glides and descents get no
+    // motor impulse even while the last visible stride is settling.
+    const skating =
+      p.grounded && !input.brake && this.surface.ice > 0.001
+        ? this.surface.ice *
+          (1 - wet) *
+          smooth(0.14, 0.66, drive) *
+          smooth(2.4, 6.6, sp) *
+          smooth(0.64, 0.94, n.y) *
+          (1 - 0.9 * smooth(0.12, 0.73, Math.abs(p.turn)))
+        : 0
+    p.skate = approach(p.skate, skating, skating > p.skate ? 7 : 10, DT)
+    if (p.skate > 0.0001) p.stride += DT * (5.34 - 1.42 * smooth(10, 27, sp))
     const braking = input.brake || drive < -0.06
     if (p.grounded) {
       // A hard edge redirects a glide. A skidding turn rotates the body
@@ -440,7 +460,10 @@ export class Simulation {
         (1 - slipping * smooth(0.52, 2.01, Math.abs(delta)))
       const power = input.brake
         ? 0
-        : Math.min(11.8 * throttle + traction, Math.max(0, (target - dot(v, d)) * 5 + traction))
+        : Math.min(
+            11.8 * throttle * (1 - 0.52 * p.skate * Math.cos(2 * p.stride)) + traction,
+            Math.max(0, (target - dot(v, d)) * 5 + traction),
+          )
       add(f.drive, d, power * purchase * (1 - wet))
       add(v, f.drive, DT)
     } else {

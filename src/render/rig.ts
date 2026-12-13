@@ -1,4 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu'
+import type { Attire } from '../core/config'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
 import { speed, type Pose } from '../core/sim'
@@ -41,6 +42,7 @@ export class Rig {
   sy = 0
   side = 0
   view = 1
+  backView = 1
   lean = 0
   glide = 0
   fold = 0
@@ -71,7 +73,7 @@ export class Rig {
     const d = this.delta.setFromMatrixColumn(cam.matrixWorld, i)
     return o.set(this.cy * d.x + this.sy * d.z, d.y, -this.sy * d.x + this.cy * d.z)
   }
-  pose(world: World, p: Pose, w: V3, n: V3, time: number, cam: PerspectiveCamera) {
+  pose(world: World, p: Pose, w: V3, n: V3, time: number, cam: PerspectiveCamera, style: Attire) {
     const cy = (this.cy = Math.cos(p.yaw)),
       sy = (this.sy = Math.sin(p.yaw))
     this.basis(this.right, cam, 0)
@@ -99,7 +101,9 @@ export class Rig {
     const fast = (this.fast = smooth(2, 14, velocity))
     const stride =
       smooth(0.16, 1.58, velocity) * (1 - smooth(2.4, 6.6, velocity)) * (1 - flight) * (1 - wall)
-    const step = Math.sin(p.gait) * stride
+    const blade = p.skate * (1 - flight) * (1 - wall)
+    const transfer = blade * Math.sin(p.stride)
+    const step = Math.sin(p.gait) * stride + 0.79 * transfer
     const swim = glide * p.immersion
     // Resolve the moving body along the current-relative velocity, so a
     // plunge and a kick read differently even looking down on the wake.
@@ -121,32 +125,56 @@ export class Rig {
     this.rush = smooth(-1, 23, along)
     const grip = (1 - smooth(0.5, 2, velocity)) * (1 - world.wing) * (p.tune - 0.38)
     const lean = (this.lean = clamp(
-      mix(p.roll * 0.61 + p.lateral * 0.082 + p.carveLoad * 0.27, p.roll * 0.89, glide),
+      mix(
+        p.roll * 0.61 + p.lateral * 0.082 + p.carveLoad * 0.27 + 0.143 * transfer,
+        p.roll * 0.89,
+        glide,
+      ),
       -0.99,
       0.99,
     ))
-    const high = glide * smooth(0.08, 0.85, 0.39 * p.trim - 0.88 * p.pitch)
+    const runner = +(style === 'sirocco'),
+      kite = +(style === 'kite')
+    // Trail the legs as the air begins to carry weight. A dive draws the
+    // feet aft. Flaring or skimming a ridge brings both ankles back under
+    // the hips before impact. One knee stays a little higher in the stream.
+    const streaming = smooth(2.2, 19, along) * smooth(0.1, 0.62, p.airTime)
+    const plunge = smooth(0.08, 0.84, 0.35 * p.trim - 0.77 * p.pitch - 0.16 * slope)
+    const clear = smooth(0.035, 0.39, p.clearance / Math.max(3, -p.vy))
+    const loaded = (1 - p.flare * 0.91) * clear
+    const stretch =
+      loaded * clamp(0.14 + 0.48 * streaming + 0.51 * plunge + 0.044 * runner - 0.066 * kite)
+    const flightTip = 0.28 + 0.96 * stretch
+    const rise = 0.247 + 1.01 * stretch
+    const pulse = 0.068 * Math.sin(p.flutter * 0.57 + 0.77)
+    const hipSet = 0.037 * kite - 0.065 * runner
     const width = (this.fold = clamp(
       glide * clamp(0.24 + 1.01 * p.spread) + (1 - flight) * world.wing * p.tune * (0.162 + 0.102 * gust),
     ))
     const bend = Math.sin(lean)
     const turning = Math.abs(bend)
     const rest = (1 - fast) * (1 - stride) * (1 - flight)
-    const sway = 0.013 * Math.sin(1.73 * time) + 0.041 * step
+    const sway = 0.013 * Math.sin(1.73 * time) + 0.041 * step + 0.064 * transfer
     const bank = lean * (0.32 + 0.34 * sprint + 0.47 * glide)
     const braceX = wall * (n.x * cy + n.z * sy),
       braceZ = wall * (n.z * cy - n.x * sy)
     const hx =
-      0.139 * bend + 0.094 * p.carveLoad - 0.044 * rest - 0.14 * glide * bend + sway + 0.132 * braceX
+      0.139 * bend +
+      0.121 * p.carveLoad -
+      (0.044 + 0.025 * runner - 0.029 * kite) * rest -
+      0.14 * glide * bend +
+      sway +
+      0.132 * braceX
     const hz = 0.009 + 0.108 * sprint + 0.112 * sit + 0.137 * glide + 0.125 * braceZ
     const breath = 0.009 * Math.sin(time * 2.35) + 0.022 * stride * Math.cos(2 * p.gait)
     let hy =
       1.048 +
       breath -
-      0.135 * sprint -
-      0.109 * sit -
+      (0.135 - hipSet * 0.52) * sprint -
+      (0.133 - hipSet) * sit -
       0.14 * turning -
       0.218 * p.landing -
+      blade * (0.037 + 0.041 * Math.cos(p.stride * 2)) -
       0.085 * grip -
       0.117 * wall -
       0.047 * glide
@@ -155,11 +183,20 @@ export class Rig {
         sign = k * 2 - 1
       const x = l.foot.x - p.x,
         z = l.foot.z - p.z
-      const fx = mix(x * cy + z * sy, sign * (0.063 + 0.022 * Math.sin(time * 3.1)) - 0.19 * bend, glide)
+      const trail = rise + sign * (pulse + 0.109 + 0.101 * runner - 0.09 * p.roll) * loaded
+      const leg = 0.886 - sign * (0.052 + 0.026 * runner + 0.051 * kite) * loaded
+      const fx = mix(
+        x * cy + z * sy,
+        hx +
+          sign * (0.086 - stretch * 0.041 + 0.011 * Math.sin(time * 3.1)) -
+          0.19 * bend +
+          0.034 * wind * loaded,
+        glide,
+      )
       const fz = mix(
         z * cy - x * sy,
         mix(
-          0.5 + 0.28 * high + 0.078 * sign,
+          hz + leg * Math.sin(trail) + 0.043 * sign,
           hz + 0.786 * Math.sin(swimTip) + 0.11 * sign * Math.cos(beat * 2),
           p.immersion,
         ),
@@ -169,7 +206,7 @@ export class Rig {
         mix(
           l.foot.y - p.y + 0.04,
           mix(
-            0.139 + 0.281 * high + 0.056 * sign + 0.021 * Math.cos(p.flutter * 0.8 + sign),
+            Math.max(0.083, 0.953 - leg * Math.cos(trail) + 0.018 * Math.sin(p.flutter * 0.81 + sign)),
             0.936 - 0.793 * Math.cos(swimTip) + 0.142 * sign * Math.sin(beat * 2),
             p.immersion,
           ),
@@ -187,10 +224,11 @@ export class Rig {
     // both edge changes and the release of a loaded turn.
     const tip =
       0.024 +
-      0.252 * sprint +
+      (0.263 - hipSet) * sprint +
       0.15 * sit +
+      0.137 * blade +
       0.11 * p.landing +
-      (0.48 * glide + 0.345 * high) * (1 - p.immersion) +
+      flightTip * glide * (1 - p.immersion) +
       swimTip * swim
     const spine = this.delta
       .set(
@@ -200,10 +238,14 @@ export class Rig {
       )
       .normalize()
       .multiplyScalar(0.584)
+    // The painter's order follows the back of the torso even in a dive.
+    // Looking from underneath should put the body in front of the mantle.
+    const facing = (spine.y * dz - spine.z * v.y) / Math.max(0.0001, 0.584 * v.length())
+    this.backView = mix(this.view, facing, glide)
     const neck = this.chest.copy(pelvis).add(spine)
     this.project(this.neck, neck.x, neck.y, neck.z)
     this.head.copy(neck).addScaledVector(spine, 0.175)
-    this.head.y += 0.073
+    this.head.y += 0.073 + 0.117 * stretch * glide + 0.045 * swim
     this.head.z -= 0.043 + 0.045 * fast
     this.project(this.brow, this.head.x, this.head.y, this.head.z)
     this.project(this.pin, this.head.x + 0.022 * bend, this.head.y + 0.175, this.head.z)
@@ -215,7 +257,12 @@ export class Rig {
         hipZ = hz - 0.019 * side
       const a = l.ankle3
       this.project(l.ankle, a.x, a.y, a.z)
-      this.project(l.toe, a.x + side * 0.054, a.y - 0.015 + 0.076 * glide, a.z - 0.146 + 0.195 * glide)
+      this.project(
+        l.toe,
+        a.x + side * (0.054 - 0.04 * glide),
+        a.y - 0.015 - (0.115 - 0.073 * stretch) * glide,
+        a.z - 0.146 + (0.206 + 0.093 * stretch) * glide,
+      )
       this.project(l.hip, hipX, hipY, hipZ)
       // Two bone knee with a forward, slightly outward bending plane.
       const axis = this.delta.set(a.x - hipX, a.y + 0.058 - hipY, a.z - hipZ)
@@ -238,22 +285,25 @@ export class Rig {
       const inside = Math.max(0, side * p.carveLoad),
         outside = Math.max(0, -side * p.carveLoad)
       const spread = width * 0.98 + 0.13 * (1 - width) * p.spread
-      const arm = 0.085 + 0.263 * sprint + 0.228 * outside + 0.11 * reach + 0.067 * inside
-      const low = 0.628 - 0.095 * sprint - 0.21 * outside + 0.09 * inside - 0.219 * reach
-      const reachX = neck.x + side * (0.91 - swim * (0.07 + 0.33 * sweep)) * Math.cos(bank)
+      const arm = 0.085 + 0.263 * sprint - 0.149 * blade + 0.228 * outside + 0.11 * reach + 0.067 * inside
+      const low = 0.628 - 0.127 * sprint - 0.282 * outside + 0.142 * inside - 0.271 * reach
+      const reachX =
+        neck.x + side * (0.91 - 0.054 * runner - swim * (0.07 + 0.33 * sweep)) * Math.cos(bank)
       const reachY =
         neck.y +
         0.058 -
         0.91 * side * Math.sin(bank) +
         swim * (0.26 * Math.sin(beat - 0.91) + 0.13 * slope) +
         0.08 * p.flare +
+        0.093 * kite -
+        0.032 * runner +
         0.036 * side * Math.sin(p.flutter - 0.2 * side)
       const hand = l.hand3.set(
         mix(shoulder.x + side * arm + 0.19 * braceX, reachX, spread),
         mix(shoulder.y - low + 0.183 * wall - 0.025 * side * Math.sin(p.flutter), reachY, spread),
         mix(
-          shoulder.z + side * 0.365 * step + 0.04 + 0.194 * sprint + 0.266 * outside - 0.127 * inside,
-          neck.z + 0.112 + swim * (0.14 - 0.648 * sweep),
+          shoulder.z + side * 0.407 * step + 0.04 + 0.161 * sprint + 0.171 * outside - 0.298 * inside,
+          neck.z + 0.074 + 0.173 * stretch + swim * (0.091 - 0.685 * sweep),
           spread,
         ),
       )

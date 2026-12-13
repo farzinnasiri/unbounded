@@ -58,6 +58,8 @@ export class Mantle {
       speed = r.fast
     const billow = 0.14 * r.gust + 0.16 * active + 0.185 * Math.abs(r.wind)
     const hold = clamp(wing * 1.28)
+    const fasten = smooth(0.39, 0.92, wing)
+    const release = smooth(0.064, 0.46, wing)
     const bank = r.lean * (0.35 + 0.66 * wing)
     const sn = Math.sin(bank),
       cs = Math.cos(bank)
@@ -81,7 +83,9 @@ export class Mantle {
       const { t, t2, h, drag, swing } = hems[j]
       const crest = Math.sin(5.11 * t - 1.77 * t0),
         lower = Math.cos(5.81 * t - 1.58 * t0)
-      const width = 0.358 + 0.191 * kite * t + 0.091 * h - 0.03 * t + 0.261 * active * t + billow * t
+      const fall = smooth(0.0, 0.48, t)
+      const width =
+        0.245 + 0.144 * fall + 0.191 * kite * t + 0.091 * h - 0.03 * t + 0.261 * active * t + billow * t
       const side = swing * (draw + feedback + 0.14 * crest * (0.39 + r.gust)) - 0.086 * h
       for (let i = 0; i <= bands; i++) {
         const { u, a: e, a2, x, dist, wing: tip, edge, toe, blade } = cut[i]
@@ -100,10 +104,10 @@ export class Mantle {
           0.055 * edge * crest * t +
           0.044 * crest * h
         const dy =
-          -(0.033 + 0.056 * e) * (1 - t) -
+          -(-0.02 + 0.103 * a2 + 0.029 * e) * (1 - t) -
           ripple * t * (0.813 - 0.362 * active - 0.074 * r.gust - 0.136 * speed) +
           waveY * (0.41 + active * 0.92 + r.gust * 0.4) +
-          (0.136 + 0.067 * runner) * a2 * t2 +
+          (0.113 + 0.061 * runner) * a2 * t2 +
           0.08 * h * Math.abs(draw) +
           0.082 * edge * drag +
           0.051 * toe * t -
@@ -144,17 +148,23 @@ export class Mantle {
           0.21 * h +
           0.074 * wave * t +
           0.18 * p.flare * t
-        const xx = mix(dx, wx, wing),
-          yy = mix(dy, wy, wing)
-        const tx = neck.x + xx * cs + yy * sn * 0.32
+        const unfold = wing * mix(release, 1, smooth(0.02, 0.74, t))
+        const xx = mix(dx, wx, unfold),
+          yy = mix(dy, wy, unfold)
+        let tx = neck.x + xx * cs + yy * sn * 0.32
         let ty = Math.max(
           0.132 + 0.038 * kite - Math.min(1, p.clearance),
           line + yy * (0.85 + 0.15 * cs) - xx * sn * (1 - 0.48 * drag * (1 - hold)),
         )
-        const tz = neck.z + mix(dz, wz, wing) + (1 - wing) * a * (neck.z - r.pelvis.z) * -t
+        let tz = neck.z + mix(dz, wz, unfold) + (1 - wing) * a * (neck.z - r.pelvis.z) * -t
         const hand = r.limbs[+(u > 0)].hand3
-        const pinch = cut[i].onHand * smooth(0.28, 0.99, wing) * (1 - t2) * (1 - t)
+        // Keep a small grip in all three axes. Shift neighbouring panels
+        // together so a swimming hand draws the cloth through the water.
+        const pinch = cut[i].onHand * fasten * (1 - t2) * (1 - t)
+        const axis = u > 0 ? 1 : -1
+        tx += (hand.x - neck.x - axis * 0.401 * foil * cs) * pinch
         ty += (hand.y - 0.013 - ty) * pinch * (1 - t)
+        tz += (hand.z - neck.z - 0.141) * pinch
         const o = r.project(this.point, tx, ty, tz)
         // Wide screens and the orthogonal gaze use the same physical
         // span. Only a narrow portrait frustum can shorten the outer hem.

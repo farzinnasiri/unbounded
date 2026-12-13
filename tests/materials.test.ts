@@ -47,6 +47,40 @@ describe('phase and mechanical response', () => {
       expect(m.stone + m.brine + m.ice + m.powder + m.melt).toBeCloseTo(1, 10)
     }
   })
+  it('loads one edge at a time on ice and settles both boots when coasting', () => {
+    const s = level({ salinity: 0, temperature: -13 }, -6, 9)
+    const drive = { ...neutral(), drive: 1 }
+    let left = 0,
+      right = 0,
+      strokes = 0,
+      side = 0
+    for (let i = 0; i < 5 * HZ; i++) {
+      s.step(drive)
+      const mark = s.trace.ago(0)
+      if (!mark) continue
+      const a = mark.a.lift > 0.05,
+        b = mark.b.lift > 0.05
+      if (a) left++
+      if (b) right++
+      if (a || b) {
+        expect(a && b).toBe(false)
+        if ((a ? 1 : -1) !== side) strokes++
+        side = a ? 1 : -1
+      }
+    }
+    expect(left).toBeGreaterThan(50)
+    expect(right).toBeGreaterThan(50)
+    expect(strokes).toBeGreaterThan(5)
+    let before = speed(s.p)
+    for (let i = 0; i < HZ; i++) {
+      s.step(neutral())
+      const next = speed(s.p)
+      expect(next).toBeLessThanOrEqual(before + 1e-8)
+      before = next
+    }
+    expect(s.p.skate).toBeLessThan(0.001)
+    expect(s.trace.ago(0).a.lift + s.trace.ago(0).b.lift).toBeLessThan(0.001)
+  })
   it('distinguishes ice, liquid, a loaded powder edge and hot viscous melt without creating speed', () => {
     const ice = level({ salinity: 0, temperature: -8 })
     const wet = level(),

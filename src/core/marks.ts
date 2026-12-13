@@ -42,11 +42,18 @@ export class Marks {
       const sign = 2 * i - 1
       const foot = i ? s.b : s.a
       const phase = Math.floor((p.gait + Math.PI * i) / (2 * Math.PI) + 0.25)
-      const load = clamp(0.51 + 0.22 * s.load - 0.35 * sign * s.edge + 0.39 * impact)
+      const load = clamp(
+        0.51 +
+          0.22 * s.load -
+          0.35 * sign * s.edge +
+          0.39 * impact +
+          sign * 0.33 * p.skate * Math.sin(p.stride),
+      )
       const opacity = clamp(
         0.093 + load * (0.21 * s.rock + 0.71 * s.powder + 0.75 * s.ice + 0.76 * s.melt + 0.44 * s.wet),
       )
-      const half = 0.037 + 0.047 * s.powder + 0.043 * load + 0.024 * s.melt + 0.022 * impact
+      const half =
+        0.037 + 0.047 * s.powder + 0.043 * load + 0.024 * s.melt + 0.022 * impact - 0.014 * s.ice
       let ax, bx, az, bz
       if (walking) {
         // Strike once on each plant. Never bridge the swinging leg.
@@ -62,6 +69,8 @@ export class Marks {
         if (
           !prev ||
           !previous?.foot ||
+          prev.lift > 0.03 ||
+          foot.lift > 0.03 ||
           s.foot < 0.02 ||
           previous.speed < 2.9 ||
           dry < 0.018 ||

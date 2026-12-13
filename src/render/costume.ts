@@ -37,7 +37,7 @@ export function leg(b: Ink, r: Rig, k: number, style: Attire, near: boolean) {
   let d = 1 / Math.max(0.085, Math.hypot(dx, dy))
   const ux = -dy * d,
     uy = dx * d
-  const w = (kite ? 0.087 : runner ? 0.147 : 0.152) * (1 - 0.18 * r.glide)
+  const w = (kite ? 0.081 : runner ? 0.151 : 0.169) * (1 - 0.15 * r.glide)
   const x = a.x,
     y = a.y,
     xx = c.x,
@@ -197,8 +197,8 @@ export function leg(b: Ink, r: Rig, k: number, style: Attire, near: boolean) {
     )
   }
   const along = clamp((l.toe.x - f.x) * 4.7 + side * 0.12, -1, 1)
-  const ex = ax + along * 0.163,
-    ey = f.y - 0.026 + r.glide * 0.022
+  const ex = mix(ax + along * 0.163, l.toe.x, r.glide),
+    ey = mix(f.y - 0.026, l.toe.y, r.glide)
   const dir = along >= 0 ? 1 : -1
   b.layer(f, l.toe)
   b.oval(ax, f.y + 0.018, 0.052, 0.054, 0x331f2a, 7)
