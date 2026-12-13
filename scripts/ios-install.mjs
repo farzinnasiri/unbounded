@@ -30,7 +30,9 @@ async function verifyInstall(page, metadata, checksum) {
   const html = await (await get(page)).text()
   const link = html.match(/itms-services:[^"'<>\s]+/)?.[0]
   if (!link || !html.includes(metadata.name)) throw Error()
-  const manifest = new URL(link.replaceAll('&amp;', '&')).searchParams.get('url')
+  const action = new URL(link.replaceAll('&amp;', '&'))
+  if (action.searchParams.get('action') !== 'download-manifest') throw Error()
+  const manifest = action.searchParams.get('url')
   const plist = await (await get(manifest)).text()
   const { items } = JSON.parse(
     execFileSync('plutil', ['-convert', 'json', '-o', '-', '--', '-'], {
@@ -41,10 +43,12 @@ async function verifyInstall(page, metadata, checksum) {
   )
   const item = items[0]
   if (item.metadata['bundle-identifier'] !== metadata.bundleId) throw Error()
+  if (String(item.metadata['bundle-version']) !== String(metadata.buildNumber)) throw Error()
   const asset = item.assets.find((entry) => entry.kind === 'software-package')
   const remote = createHash('sha256')
   for await (const chunk of (await get(asset.url)).body) remote.update(chunk)
   if (remote.digest('hex') !== checksum) throw Error()
+  return action.href
 }
 
 async function install() {
@@ -84,7 +88,8 @@ async function install() {
 
   const metadata = JSON.parse(input)
   if (!Number.isSafeInteger(metadata.runId)) throw Error()
-  const output = join(directory, 'install-' + metadata.runId + '.txt')
+  const suffix = process.argv[3] === '--reissue' ? '-retry-' + Date.now() : ''
+  const output = join(directory, 'install-' + metadata.runId + suffix + '.txt')
   if (existsSync(output)) {
     console.error('This run was already published. Check', output)
     throw Error()
@@ -128,6 +133,10 @@ async function install() {
     'PUT',
     JSON.stringify({
       ...metadata,
+      // The install service maps version to the manifest's bundle-version.
+      // Keep the marketing version separately and send CFBundleVersion here.
+      marketingVersion: metadata.version,
+      version: String(metadata.buildNumber),
       platform: 'ios',
       size,
       createdAt: new Date().toISOString(),
@@ -145,7 +154,13 @@ async function install() {
   )
   console.log('Private install link and QR saved to', output, image)
   const checksum = digest.digest('hex')
-  await verifyInstall(page, metadata, checksum)
+  const action = await verifyInstall(page, metadata, checksum)
+  const direct = output.replace(/\.txt$/, '-direct.png')
+  writeFileSync(direct, await QRCode.toBuffer(action, { margin: 4, width: 720 }), {
+    mode: 0o600,
+    flag: 'wx',
+  })
+  console.log('Direct install QR saved to', direct)
   console.log('Verified the iPhone install page, manifest and downloaded IPA SHA-256', checksum)
   if (process.stdout.isTTY) console.log(code)
 }

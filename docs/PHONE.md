@@ -27,6 +27,10 @@ For a disconnected test, run `make build-ios-internal` and install the app using
 
 Use `make builds` to find GitHub run IDs. If a cloud build succeeded and the local step was interrupted, use `make build-ios-dev BUILD=<run-id>` or `make build-ios-internal BUILD=<run-id>` at the matching commit within one day. The private link and terminal QR are saved in `~/.config/unbounded/install-<run-id>.txt` with a scannable PNG beside it. Anyone with the link can download the IPA, which contains the provisioning profile. Keep the file and QR private.
 
+If tapping Install leaves the page unchanged, open the private page in Safari outside any embedded browser. A second private QR ending in `-direct.png` contains the exact installer action. Try it with Camera if the device recognizes the link. Keep both codes private. Leave the existing app installed to preserve its local data.
+
+The publisher checks the manifest bundle ID and bundle version against the signed app and compares the downloaded IPA with the local SHA-256. The install service uses its version field for the Apple manifest, so the script sends the build number in that field and stores the marketing version separately. These checks cannot confirm the system prompt on a phone.
+
 ## Try the three travelers
 
 Tap the world name and select Sirocco, Ibis or Kite. Change travelers mid-ride, reopen the sheet, then quit and relaunch. Check that the selected traveler and position survive. The portraits change the drawing and cloth cut. The controls and physics stay the same.
