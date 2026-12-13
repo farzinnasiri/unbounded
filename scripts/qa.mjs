@@ -750,6 +750,7 @@ const stepUI = async () => {
       center,
       action,
       jump,
+      burst,
       rail,
       brake: brakeY,
     } = pads(viewport.width, viewport.height)
@@ -825,6 +826,25 @@ const stepUI = async () => {
     await send('touchEnd', [])
     await waitInput(() => globalThis.__unbounded.state().pose.clearance > 1.25)
     await snapshot('jump')
+    await api('reset')
+    const gas = { ...left, y: y - r * 1.1 },
+      leap = { ...right, x: action, y: jump }
+    await send('touchStart', [gas])
+    await send('touchStart', [gas, leap])
+    await waitInput(() => globalThis.__unbounded.state().input.jump)
+    await send('touchMove', [gas, { ...leap, y: burst }])
+    await waitInput(() => {
+      const { input, pose } = globalThis.__unbounded.state()
+      return input.burst && input.drive > 0.95 && input.jump && pose.reserve < 0.93
+    })
+    await snapshot('jump-surge')
+    await send('touchMove', [gas, leap])
+    await waitInput(() => {
+      const { input } = globalThis.__unbounded.state()
+      return !input.burst && input.jump
+    })
+    await send('touchCancel', [])
+    await waitInput(() => !globalThis.__unbounded.state().input.jump)
     await touch.detach()
     console.log('Simultaneous steering, tuning, brake, free look and jump passed')
   }

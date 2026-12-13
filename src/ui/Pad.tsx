@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Platform, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
-import { pads } from '../core/controls'
+import { pads, type Medium } from '../core/controls'
 import type { Game } from '../runtime/game'
 
 type Props = {
@@ -170,16 +170,17 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
         }
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)
-  const wing = game.land.world.wing > 0.5
   const [gate, setGate] = useState(!!game.approach)
-  const [sea, setSea] = useState(game.inWater)
+  const [medium, setMedium] = useState(game.medium)
+  const wing = medium === 'air' || game.land.world.wing > 0.5
+  const water = medium === 'skim' || medium === 'swim'
   useEffect(() => {
     charge.setValue(game.sim.p.reserve)
     game.onReserve = (v) => charge.setValue(v)
     game.onApproach = setGate
     setGate(!!game.approach)
-    game.onMedium = setSea
-    setSea(game.inWater)
+    game.onMedium = setMedium
+    setMedium(game.medium)
     return () => {
       game.onReserve = undefined
       game.onApproach = undefined
@@ -259,7 +260,9 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
             { left: p.slider - 24, top: p.center - p.rail / 2 - 34, height: p.rail + 68 },
           ]}
         >
-          <Text style={styles.label}>{sea ? 'RISE' : wing ? 'OPEN' : 'GRIP'}</Text>
+          <Text style={styles.label}>
+            {water ? (medium === 'skim' ? 'SKIM' : 'RISE') : wing ? 'OPEN' : 'GRIP'}
+          </Text>
           <View style={[styles.line, { height: p.rail }]} />
           <View style={[styles.fill, { height: p.rail }]}>
             <Animated.View
@@ -315,11 +318,31 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
               <Path d="M3 11H22" strokeWidth={1.5} />
             </Svg>
           </Animated.View>
-          <Text style={styles.label}>{sea ? 'DIVE' : wing ? 'TUCK' : 'DRIFT'}</Text>
+          <Text style={styles.label}>{water ? 'DIVE' : wing ? 'TUCK' : 'DRIFT'}</Text>
         </View>
         <Action x={p.action} y={p.burst} radius={p.button} pressed={burst} charge={charge} gate={gate} />
-        <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump water={sea} />
-        <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} />
+        <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump medium={medium} />
+        <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} medium={medium} />
+        <Animated.View
+          style={{
+            position: 'absolute',
+            left: p.action - 10,
+            top: (p.jump + p.burst) / 2 - 6,
+            opacity: leap,
+          }}
+        >
+          <Svg
+            width={20}
+            height={12}
+            viewBox="0 0 20 12"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M4 9 10 4 16 9" stroke="#432515" strokeWidth={4.5} />
+            <Path d="M4 9 10 4 16 9" stroke={gold} strokeWidth={2.6} />
+          </Svg>
+        </Animated.View>
       </View>
     </View>
   )
@@ -335,6 +358,8 @@ const Gauge = Animated.createAnimatedComponent(
   ),
 )
 
+const jumps: Record<Medium, string> = { foot: 'JUMP', swim: 'KICK', skim: 'POP', air: 'CATCH' }
+
 function Action({
   x,
   y,
@@ -343,7 +368,7 @@ function Action({
   charge,
   gate,
   jump,
-  water,
+  medium = 'foot',
 }: {
   x: number
   y: number
@@ -352,7 +377,7 @@ function Action({
   charge?: Animated.Value
   gate?: boolean
   jump?: boolean
-  water?: boolean
+  medium?: Medium
 }) {
   return (
     <Animated.View
@@ -375,7 +400,7 @@ function Action({
           {
             borderRadius: radius,
             opacity: pressed,
-            backgroundColor: charge ? '#c57524' : jump ? '#bb572f' : '#8c3431',
+            backgroundColor: charge ? '#a64c14' : jump ? '#a53b20' : '#8c3431',
           },
         ]}
       />
@@ -409,31 +434,42 @@ function Action({
         </Svg>
       )}
       <Animated.View style={[styles.grip, { opacity: pressed, borderColor: gold, inset: -6 }]} />
-      <Svg
-        width={29}
-        height={22}
-        viewBox="0 0 30 23"
-        fill="none"
-        stroke={charge || jump ? gold : ivory}
-        strokeWidth={2.25}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {gate ? (
-          <Path
-            d="M16 21C9 21 5 17 5 11S9 1 15 1 25 6 25 11Q25 16 21 19M11 11H28M22 6L28 11 22 16"
-            stroke={gold}
-          />
-        ) : charge ? (
-          <Path d="M17 1 6 13H14L12 22 25 9H16L17 1Z" strokeWidth={1.6} fill={gold} />
-        ) : jump ? (
-          <Path d="M3 13Q11 9 15 3Q19 9 27 13 M8 18L15 12L22 18 M15 12V21" />
-        ) : (
-          <Path d="M5 4Q0 11 5 18 M25 4Q30 11 25 18 M11 16V6 M19 16V6" strokeWidth={2.8} />
-        )}
-      </Svg>
-      <Text style={styles.label}>
-        {gate ? 'CROSS' : charge ? 'SURGE' : jump ? (water ? 'KICK' : 'JUMP') : 'BRAKE'}
+      <View>
+        <Svg
+          width={29}
+          height={22}
+          viewBox="0 0 30 23"
+          fill="none"
+          stroke={charge || jump ? gold : ivory}
+          strokeWidth={2.25}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {gate ? (
+            <Path
+              d="M16 21C9 21 5 17 5 11S9 1 15 1 25 6 25 11Q25 16 21 19M11 11H28M22 6L28 11 22 16"
+              stroke={gold}
+            />
+          ) : charge ? (
+            <Path d="M17 1 6 13H14L12 22 25 9H16L17 1Z" strokeWidth={1.6} fill={gold} />
+          ) : jump && medium === 'air' ? (
+            <Path
+              d="M14 16C8 16 5 10 2 4Q9 5 15 10Q21 5 28 4C25 10 22 16 16 16L15 21Z"
+              strokeWidth={1.85}
+            />
+          ) : jump && (medium === 'swim' || medium === 'skim') ? (
+            <Path d="M9 10 15 3 21 10 M15 4V14 M2 18Q6 21 10 18T19 18T28 18" />
+          ) : jump ? (
+            <Path d="M3 13Q11 9 15 3Q19 9 27 13 M8 18L15 12L22 18 M15 12V21" />
+          ) : medium === 'air' ? (
+            <Path d="M3 17Q4 6 15 5Q26 6 27 17Q22 12 15 13Q8 12 3 17 M11 17 15 21 19 17" />
+          ) : (
+            <Path d="M5 4Q0 11 5 18 M25 4Q30 11 25 18 M11 16V6 M19 16V6" strokeWidth={2.8} />
+          )}
+        </Svg>
+      </View>
+      <Text style={styles.label} maxFontSizeMultiplier={1.08}>
+        {gate ? 'CROSS' : charge ? 'SURGE' : jump ? jumps[medium] : medium === 'air' ? 'FLARE' : 'BRAKE'}
       </Text>
     </Animated.View>
   )
@@ -469,7 +505,7 @@ const styles = StyleSheet.create({
   label: {
     color: ivory,
     fontWeight: '800',
-    fontSize: 9.5,
+    fontSize: 10,
     lineHeight: 12,
     letterSpacing: 0.35,
     textShadowRadius: 3,

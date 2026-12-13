@@ -8,7 +8,7 @@ import { Platform } from 'react-native'
 import { WebGPURenderer, UnsignedByteType } from 'three/webgpu'
 import { debugFlags, type Signature, preferences, type Options } from '../core/config'
 import { Clock, DT, Simulation, interpolate, type Input } from '../core/sim'
-import { Controls } from '../core/controls'
+import { Controls, mediumAt, type Medium } from '../core/controls'
 import { RideRecorder } from '../core/recording'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
@@ -53,14 +53,14 @@ export class Game {
   private paused = false
   private playing = true
   private disposed = false
-  inWater = false
+  medium: Medium = 'foot'
   approach?: Threshold
   onApproach?: (near: boolean) => void
   onThread?: (code: number) => void
   private departure?: Threshold
   private reserve = 1
   onReserve?: (value: number) => void
-  onMedium?: (swimming: boolean) => void
+  onMedium?: (medium: Medium) => void
   private nativeBytes = 0
   private prevQuality = ''
   onError: (why: string) => void = () => {}
@@ -190,8 +190,6 @@ export class Game {
     if (this.land && this.suspended && !this.loading) this.refresh()
   }
   private prepare(p: Simulation['p'], time: number, dt: number) {
-    // The label changes only on crossing. Hysteresis keeps waves and
-    // short surface skips from flipping the controls repeatedly.
     // Round to the resolution of the little gauge. No React renders
     // are needed when the rider is carrying a steady charge.
     const charge = Math.round(p.reserve * 64) / 64
@@ -199,10 +197,10 @@ export class Game {
       this.reserve = charge
       this.onReserve?.(charge)
     }
-    const swimming = p.immersion > (this.inWater ? 0.18 : 0.57)
-    if (swimming !== this.inWater) {
-      this.inWater = swimming
-      this.onMedium?.(swimming)
+    const medium = mediumAt(p, this.land.world.wing, this.medium)
+    if (medium !== this.medium) {
+      this.medium = medium
+      this.onMedium?.(medium)
     }
     const field = this.land.world.arches
     const here = field && !this.trial && !this.land.crossing ? approaching(field, p) : undefined

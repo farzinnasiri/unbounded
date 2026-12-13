@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Controls, pads } from '../src/core/controls'
+import { Controls, pads, mediumAt } from '../src/core/controls'
 import { defaults } from '../src/core/config'
 import { currentSpot, readJournal, restoreSpot } from '../src/core/journal'
 import { Simulation, neutral } from '../src/core/sim'
@@ -89,6 +89,53 @@ describe('portrait steering', () => {
       c.cancel()
       expect(c.input).toEqual(neutral())
     }
+  })
+  it('charges only on a deliberate upward sweep from Jump, independent of steering and other fingers', () => {
+    for (const w of [320, 390, 430]) {
+      const c = new Controls(),
+        p = pads(w, w * 2.15, 34)
+      c.resize(p)
+      c.down(3, p.x, p.y - p.radius * 1.1)
+      c.down(4, p.action, p.jump)
+      c.drag(4, p.action, p.jump - p.button)
+      expect(c.read()).toMatchObject({ jump: true, burst: false, drive: 1 })
+      c.drag(4, p.action, p.burst)
+      expect(c.read()).toMatchObject({ jump: true, burst: true, drive: 1 })
+      expect(c.visual.bursting).toBe(true)
+      c.drag(4, p.action, p.burst + 1.1 * p.button)
+      expect(c.read().burst).toBe(true)
+      c.drag(4, p.action, p.jump)
+      expect(c.read()).toMatchObject({ jump: true, burst: false, drive: 1 })
+      c.drag(4, p.action, p.burst)
+      c.down(5, p.action, p.burst)
+      c.release(4, false)
+      expect(c.read()).toMatchObject({ jump: false, burst: true, drive: 1 })
+      c.release(5)
+      expect(c.read()).toMatchObject({ jump: false, burst: false, drive: 1 })
+      c.down(4, p.action, p.jump)
+      c.drag(4, p.action, p.burst)
+      c.cancel()
+      expect(c.read()).toEqual(neutral())
+    }
+  })
+  it('changes the thumb legends on sustained flight and at the waterline without flashing on ripples', () => {
+    const world = new World(defaults.wind)
+    const p = new Simulation(world, world.launch()).p
+    Object.assign(p, { grounded: false, airTime: 0.1, clearance: 2, immersion: 0, planing: 0 })
+    expect(mediumAt(p, 1, 'foot')).toBe('foot')
+    p.airTime = 0.42
+    expect(mediumAt(p, 1, 'foot')).toBe('air')
+    expect(mediumAt(p, 0, 'foot')).toBe('foot')
+    p.planing = 0.78
+    expect(mediumAt(p, 1, 'air')).toBe('skim')
+    p.planing = 0.41
+    expect(mediumAt(p, 1, 'skim')).toBe('skim')
+    p.immersion = 0.61
+    expect(mediumAt(p, 1, 'skim')).toBe('swim')
+    p.immersion = 0.29
+    expect(mediumAt(p, 1, 'swim')).toBe('swim')
+    Object.assign(p, { planing: 0, immersion: 0.08, airTime: 0.04 })
+    expect(mediumAt(p, 1, 'swim')).toBe('foot')
   })
   it('has a relative linear rail and separate jump and brake targets on short and tall phones', () => {
     for (const [w, h, b] of [
