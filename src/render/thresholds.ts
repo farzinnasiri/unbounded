@@ -19,7 +19,7 @@ fn leaf(v:vec3f,g:vec4f,axis:vec3f)->vec3f {
   return g.xyz+g.w*vec3f(axis.x*v.x,v.y,axis.y*v.x);
 }`
 const light = `
-fn passage(uv:vec2f,g:vec4f,axis:vec3f,eye:vec3f,scout:vec4f,clock:vec4f,power:f32)->vec4f {
+fn passage(uv:vec2f,g:vec4f,axis:vec3f,eye:vec3f,scout:vec4f,clock:vec4f,power:f32,media:vec2f)->vec4f {
   let phase=axis.z;
   let time=clock.w;
   let d=distance(eye,g.xyz);
@@ -52,7 +52,14 @@ fn passage(uv:vec2f,g:vec4f,axis:vec3f,eye:vec3f,scout:vec4f,clock:vec4f,power:f
   let color=mix(c,pearl,core*(.44+.48*glow)+pressure*.18);
   let weight=core*.85+ink*.63+.58*halo+.14*wash+pressure*(.28*wash+.96*halo);
   let air=(1.-smoothstep(315.,592.,d))*smoothstep(.0,.158,1.21-span)*smoothstep(.75,.9,span);
-  return vec4f(color,air*clamp(weight*(.69+.22*proximity+.47*pressure),0.,.99));
+  // Distance through water dulls a crossing just like its stone arch.
+  // Fold in the real height on the ring, even if only one arc is wet.
+  let height=g.y+uv.y*g.w;
+  let wet=max(.0,media.x-min(height,eye.y));
+  let depth=d*clamp(wet/max(.01,abs(height-eye.y)),0.,1.)*step(.01,media.x);
+  let ray=exp(-depth*vec3f(.041,.019,.012));
+  let light=mix(vec3f(.029,.69,.76),color,ray);
+  return vec4f(light,air*exp(-.027*depth)*clamp(weight*(.69+.22*proximity+.47*pressure),0.,.99));
 }
 `
 
@@ -97,6 +104,7 @@ export class Thresholds {
       p.scout,
       p.climate,
       this.power,
+      p.media,
     )
     this.mesh = new Mesh(g, m)
     this.mesh.frustumCulled = false

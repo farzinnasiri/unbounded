@@ -104,7 +104,7 @@ fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f,optic:vec4f)->vec3
  let stream=sin(phase+.13*time)+.49*cos(1.71*phase-.16*time)+.25*sin(2.78*phase+.21*time);
  let beam=smoothstep(.35,1.3,stream)+.27*smoothstep(.5,.91,cos(4.2*u+.119*time));
  let direct=clamp(dot(channel,d),.0,1.);
- let air=clamp(.65+.83*d.y-.009*lens,0.,1.);
+ let air=clamp(.74+.76*d.y-.009*lens,0.,1.);
  let silt=returnLight(air,optic);
  // A broad silver shaft with slower, finer filaments above the
  // refracted horizon. The two strata slide past each other on a dive.
@@ -112,8 +112,9 @@ fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f,optic:vec4f)->vec3
  let seams=smoothstep(.22,1.34,.83*cos(farFan)+.62*sin(farFan*1.53+phase));
  let bloom=(.09+.18*beam+.42*direct+.071*seams)*max(.0,d.y+.72);
  let haze=(.38+.62*smoothstep(-.22,.31,cosine))*smoothstep(.0,11.,lens)*exp(-.009*lens);
- let glint=bloom*haze;
- return silt*(.39+.61*day)+vec3f(.555,.969,.814)*glint*day;
+ // Let brighter shafts penetrate the blue body of water at depth.
+ let glint=(bloom+.23*smoothstep(.52,.96,beam+.18*seams)*max(.0,d.y+1.))*haze;
+ return silt*(.39+.61*day)+vec3f(.838,.968,.711)*glint*day;
 }
 ` + waterLight
 const skyUV = `
@@ -631,8 +632,28 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let net=1.-smoothstep(.0,.051+min(.18,fwidth(line)),line);
     let bottom=smoothstep(.0,.91,depth);
     let refraction=clearSun*day*bottom*exp(-depth*.032)*(.61*net+.132*max(0.,swell));
-    let rockTint=mix(vec3f(.146,.688,.725),vec3f(.46,1.,.876),crisp);
-    let material=mix(c,c*rockTint+.044*grainIce,bottom*.71)+refraction*vec3f(.53,.71,.47);
+    // Scour exposes luminous sand, with sun-baked lips on the
+    // newly grown reef and a cooler, stratified mineral core.
+    let warmReef=0.;
+    let basal=clamp(.24+.54*direct+.49*stone+.32*slip+.09*gouge,.0,1.);
+    let shade=smoothstep(.15,.26,basal+.104*slip);
+    let farFace=mix(vec3f(.047,.079,.256),vec3f(.094,.394,.578),shade);
+    let teal=mix(vec3f(.008,.309,.322),vec3f(.291,.781,.723),smoothstep(.26,.64,basal));
+    let seams=planeFace*.13+shelf*.31-.12*recess;
+    let wallColor=mix(farFace,teal,.29+.57*warmReef)+vec3f(.35,.47,.69)*seams;
+    let lipLine=clamp(n.y-.17*chip-.31*stone-.061*gouge,.0,1.);
+    let lightSand=mix(vec3f(.253,.711,.779),vec3f(.682,.978,.944),crisp*.78+.11*flake+.12*fresh);
+    let sandColor=mix(lightSand,vec3f(1.,.945,.632)+.23*pigment,.57*warmReef*crisp);
+    let capLine=smoothstep(.59,.79,lipLine+.18*sheet.a);
+    let coralTone=mix(vec3f(.91,.18,.18),vec3f(1.13,.862,.398),smoothstep(.05,.46,basal));
+    let coral=warmReef*smoothstep(-.037,.137,stone+.123*chip)*smoothstep(.38,.60,lipLine)*(1.-smoothstep(.84,.99,lipLine));
+    let turf=mix(mix(wallColor,sandColor,capLine),coralTone,coral);
+    let floor=mix(turf+vec3f(.149,.17,.126)*(splits+gouge+stone+.64*dry),c,.19);
+    let mineral=mix(vec3f(.29,.384,.761),vec3f(1.),.26+.74*clearSun);
+    let glaze=clearSun*day*bottom*exp(-depth*.044)*(.54*net+.22*max(0.,swell));
+    let reef=clamp(bottom*smoothstep(.41,2.,depth),0.,1.);
+    let stoneLight=floor*mineral*(.36+.64*day);
+    let material=mix(c,stoneLight,reef)+(.69*refraction+.46*glaze)*vec3f(.75,.92,.72);
     // The wet band climbs the face with the incident swell.
     // The projected footprint keeps the pale edge legible at range.
     let lap=.19*wash+.068*sin(.58*climate.w+2.*swell);
@@ -862,6 +883,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       rockCode
         .replace('let loom=climate.x;', `let loom=${(1 - this.world.glacial).toFixed(4)};`)
         .replace('let pack=0.;', `let pack=${this.world.pack.toFixed(5)};`)
+        .replace('let warmReef=0.;', `let warmReef=${this.world.reef.growth.toFixed(5)};`)
         .replace('let waterLevel=0.;', `let waterLevel=${this.world.sea.toFixed(5)};`)
         .replace('let growth=0.;', `let growth=${this.world.grass.toFixed(5)};`)
         .replace('let sea=0.;', `let sea=${(reflection && !arch ? 0 : this.world.sea).toFixed(5)};`)

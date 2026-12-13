@@ -43,7 +43,7 @@ fn stitchVertex(v:vec3f,tile:vec4f)->vec3f {
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.
 const bedCode = `
-fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec4f,ice:vec2f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
+fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec4f,ice:vec4f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
  let wind=law.xy;
  let shear=law.z;
  let warp=law.w;
@@ -127,8 +127,50 @@ fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,gr
  let blend=root*skirt*(1.-.64*split)*smoothstep(0.,.104+.17*age-.07*stack,base-datum);
  return mix(base,max(base,rock),blend);
 }
+// Kept with Reef.deposit and Reef.channel. The same stream phase
+// decides where a current runs and where there is room to grow.
+fn pinnacle(uv:vec2f,seed:u32,flute:f32,fine:f32)->f32{
+ let ab=uv*4.31+vec2f(.09*flute,.068*fine);
+ let word=wordAt(vec2i(floor(ab)),seed+267u);
+ if ((word&255u)<82u){return 0.;}
+ let x=fract(ab.x)-.41-.165*f32((word>>8u)&255u)/255.;
+ let z=fract(ab.y)-.347-.108*f32((word>>16u)&255u)/255.;
+ if(abs(x)>.406||z < -.34||z>.54){return 0.;}
+ let arc=x+.31*z*select(-1.,1.,(word&1u)!=0u);
+ let cap=max(max(abs(arc)*.77,abs(z)),.61*(abs(arc)+abs(z)))-.176;
+ let spur=max(abs(arc+.086),abs(z-.231)*1.31)-.093;
+ let radius=min(cap,spur+.016)+.015*fine;
+ let weight=f32(word>>24u)/255.;
+ let foot=1.-smoothstep(.027,.133,radius);
+ let column=1.-smoothstep(-.01,.062,radius);
+ let high=1.-smoothstep(-.043,-.009,radius);
+ let flare=.21*foot+.592*column+.197*high;
+ return flare*(.62+.38*weight)*(1.-.32*smoothstep(.107,.252,z))*(1.-smoothstep(.34,.406,abs(x)));
+}
+fn depositReef(xz:vec2f, wind:vec2f, seed:u32, ice:vec4f, frequency:f32, bed:f32, flute:f32, fine:f32, region:f32)->f32{
+ let depth=ice.y-max(0.,bed);
+ if(depth<=3.2){return bed;}
+ let u=dot(xz,wind)*frequency;
+ let v=dot(xz,vec2f(-wind.y,wind.x))*frequency;
+ let phi=f32(seed&255u)*.02454;
+ let theta=f32((seed>>8u)&255u)*.02454;
+ let angle=19.8*v+1.48*sin(7.21*u+phi)-.56*sin(15.71*u-5.73*v+theta)+1.11*sin(6.53*v+theta)+.47*sin(3.21*u+7.13*v);
+ let flow=cos(angle);
+ let lee=1.-smoothstep(.04,.78,flow);
+ let mass=.68*flute+.32*fine+.33*region-.15*flow;
+ let base=smoothstep(-.61,.13,mass);
+ let rim=smoothstep(-.24,.07,mass)*(1.-.76*smoothstep(.24,.58,mass));
+ let cup=smoothstep(-.46,.48,fine)*smoothstep(-.37,.15,mass);
+ let height=ice.z*smoothstep(3.2,9.7,depth)*min(53.,depth-1.83);
+ let tall=ice.w*smoothstep(3.2,13.,depth)*min(64.,depth-1.94);
+ let chimney=tall*(.19+.81*lee)*pinnacle(vec2f(u,v),seed,flute,fine);
+ let crown=height*(.093*base+lee*(.64*rim+.238*cup));
+ let crest=crown+chimney*(1.-crown/max(1.,depth-1.5));
+ return bed+crest+max(0.,-bed)*smoothstep(0.,.42,crest);
+}
 // Keep the bevel, submerged heel and freeboard in sync with World.shelf.
-fn formShelf(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:f32,fine:f32,region:f32,heat:f32)->f32{
+fn formShelf(xz:vec2f,wind:vec2f,seed:u32,ice:vec4f,frequency:f32,raw:f32,flute:f32,fine:f32,region:f32,heat:f32)->f32{
+ var bed=raw;
  if(bed < 0. && heat > .61){
    let depth=-bed;
    let skin=coolingJoints(xz,seed).x;
@@ -137,6 +179,7 @@ fn formShelf(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:
    let lift=depth*smoothstep(.031,.28,skin)+ledge*smoothstep(.223,.51,skin);
    return bed+cool*lift;
  }
+ if(ice.z+ice.w>0.){bed=depositReef(xz,wind,seed,ice,frequency,bed,flute,fine,region);}
  let pack=ice.x;
  let sea=ice.y;
  if(pack<=0. || bed>=sea+6.){return bed;}
@@ -257,7 +300,7 @@ export class HeightAtlas {
     const scale = uniform(w.heightScale)
     const remaining = uniform(w.remnants)
     const mantle = uniform(new Vector4(s.uplift, s.geothermal, w.stress, w.faultLine))
-    const ice = vec2(uniform(w.pack), uniform(w.sea))
+    const ice = uniform(new Vector4(w.pack, w.sea, w.reef.growth, w.reef.mineral))
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode + fractureField)
     const bed = (coords: Node<'vec2'>) =>

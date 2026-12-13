@@ -85,13 +85,13 @@ describe('shore streaming', () => {
             seen.add(style)
             expect(Number.isInteger(x / PITCH) && Number.isInteger(z / PITCH)).toBe(true)
             expect(y).toBe(Math.fround(world.height(x, z)))
-            if (style === 2 || style === 3) expect(y + h).toBeLessThan(world.sea)
+            if (style === 2 || style === 3 || style === 5) expect(y + h).toBeLessThan(world.sea)
             else expect(y).toBeGreaterThanOrEqual(world.sea - 0.731)
           }
         }
       }
     }
-    expect(seen).toEqual(new Set([0, 1, 2, 3, 4]))
+    expect(seen).toEqual(new Set([0, 1, 2, 3, 4, 5]))
   })
   it('settles the visible shore immediately and can fill the rest behind the lens', () => {
     const w = new World(synthesize(5))

@@ -104,16 +104,29 @@ export class DriftPatch {
       let size = 0,
         style = 0
       if (offshore) {
-        const shelf = smooth(0.67, 8, depth) * (1 - smooth(24, 79, depth))
-        const riparian = 0.38 + 0.62 * smooth(0.28, 0.92, belt)
-        const kelp = 0.48 * slope.y + 0.31 * riparian + 0.42 * b
-        // Fronds stretch towards the light. The short, branching fans
-        // dominate cliffs exposed to the moving current.
-        if (kelp > 0.91) {
-          size = (1.23 + 5.84 * b * b) * shelf * riparian
+        // A current sweeps the fine growth out of its centre. Tall
+        // forest survives on the sheltered side. A sunny, turbulent
+        // margin nourishes colonies of fluted mineral cups.
+        const shelf = smooth(0.67, 6, depth) * (1 - smooth(34, 79, depth))
+        const riparian = 0.26 + 0.74 * smooth(0.28, 0.92, belt)
+        const channel = w.reef.channel(x, z)
+        const jet = smooth(0.46, 0.96, channel)
+        const floor = smooth(0.46, 0.93, slope.y)
+        const arch = Math.sin(0.131 * x - 0.078 * z + w.waves[6]) + Math.sin(0.074 * z + 0.057 * x)
+        const sun = smooth(4, 17, depth) * smooth(38, 13, depth)
+        const food = clamp(0.15 + w.reef.growth + 0.49 * heat) * (0.49 + 0.51 * sun)
+        const orchard = smooth(-0.54, 0.73, arch + 0.49 * b + 0.74 * channel)
+        const coral = food * (0.14 + 0.83 * orchard) * (0.52 + 0.54 * exposure)
+        if (b < jet * 0.886 || depth > 62 + 14 * b) continue
+        if (coral + 0.56 * a > 0.826) {
+          size = (0.75 + b * b * 2.24 + 0.27 * a) * shelf * (0.54 + 0.46 * orchard)
+          style = 5
+        } else if (floor + 0.59 * b - 0.67 * jet - 0.24 * arch > 1.24) {
+          size = (1.21 + 5.94 * b * b) * shelf * riparian
           style = 2
         } else {
-          size = (0.71 + 1.93 * a) * shelf * riparian
+          if (a + orchard < 0.81) continue
+          size = (0.93 + 2.71 * a) * shelf * riparian
           style = 3
         }
         size = Math.min(size, depth * 0.72)
@@ -212,6 +225,19 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let lace=.78*sin(2.79*t)+.12*sin(12.*t+.37*blade);
  let size=tip*(.58+.67*variety)*mix(shape,mix(frond,lace,fan),sea)*(1.-smoothstep(.78,1.,t));
  let seam=width*p.x*size;
+ // A coral head is five scalloped fans anchored at a common root.
+ // Their apparent width comes from their facing in the water, not
+ // from the lens. Exposed tips bow a little in the direction of flow.
+ if(k==5.){
+   let flare=smoothstep(.04,.77,t);
+   let rim=t*t*t;
+   let tilt=sin(9.16*blade+6.283*variety+p.x*2.47);
+   let rimWidth=(.027+.196*flare)*(.67+.55*variety)*(.79+.21*sin(4.1*t));
+   let fanAcross=vec2f(-skew.y,skew.x);
+   let reach=(skew*(.061*t+.23*flare+.054*rim)+fanAcross*(.027*t*bend+p.x*rimWidth)+.116*sway*t*t+.117*push*bow);
+   let rise=t*(.39+.42*variety)+.11*rim*tilt+.131*t*p.x*(variety-.5)-.111*bow;
+   return root.xyz+root.w*fade*vec3f(reach.x,rise,reach.y)-vec3f(0.,.019+.087*(1.-t)+.05*smoothstep(12.,44.,d),0.);
+ }
  let point=root.xyz+vec3f(pressed.x+seam.x,y,pressed.y+seam.y)*root.w*fade;
  return point-vec3f(0.,.026+.117*root.w*(1.-t)+.083*smoothstep(12.,44.,d),0.);
 }`
@@ -246,6 +272,26 @@ fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:v
     dark=vec3f(.498,.044,.26);
     middle=mix(vec3f(.872,.216,.233),vec3f(.967,.424,.205),detail);
     light=vec3f(1.,.723,.527);
+ }else if(k==5.){
+    // Scallops, radial ridges and a pale living rim, all bound to the
+    // individual fans. Keep a strong, unbroken base on the stalk.
+    let x=leaf.x;
+    let edge=abs(x);
+    let wave=.080*cos(7.5*x+detail*2.7)+.042*sin(16.1*x-5.*detail);
+    let top=.853-.164*edge*edge+wave;
+    if(t>top){discard;}
+    let amber=smoothstep(.41,.89,seed+.18*(detail-.5));
+    let petal=mix(vec3f(.871,.089,.294),vec3f(1.09,.503,.046),amber);
+    let ridge=abs(sin(9.21*x+2.52*t+detail));
+    let relief=step(.49,ridge)*.173+.064*cos(x*33.1+2.*t);
+    let base=mix(vec3f(.286,.024,.193),petal,.15+.85*smoothstep(.09,.47,t));
+    let print=base*(.71+.12*facet+relief+.24*detail)+vec3f(.19,.132,.093)*smoothstep(.57,.84,t);
+    let rim=vec3f(1.06,.921,.723);
+    let tooth=1.-smoothstep(.016,.052,top-t);
+    let vein=smoothstep(.983,1.,ridge)*.23*(1.-smoothstep(.0,.54,top-t));
+    dark=mix(print,rim,clamp(tooth+vein+.12*step(.91,edge),0.,1.));
+    middle=dark;
+    light=dark;
  }else if(k==4.){
     dark=vec3f(.071,.077,.155);
     middle=vec3f(.249,.149,.206);
@@ -283,6 +329,7 @@ fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:v
     c+=vec3f(.25,.316,.156)*(.71*vein+.146*fibre)*smoothstep(.06,.68,t);
  }
  if(k==3.){c+=vec3f(.19,.084,.013)*(1.-abs(leaf.x));}
+ if(k==5.){c*=1.13+.14*leaf.x-.08*detail;}
  c*=mix(vec3f(1.),vec3f(.49,.67,.85),solar*.8);
  let d=distance(p,eye);
  c=mix(c,vec3f(.65,.847,.855),.23*smoothstep(14.,55.,d));
@@ -292,6 +339,7 @@ fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:v
  let visible=transmission(ray,optic);
  let water=returnLight(.59+.83*(p.y-eye.y)/max(.01,d)-lens*.01,optic);
  c=mix(water,c,visible);
+ if(k==5.){c+=vec3f(.42,.093,.041)*t*exp(-.027*d);}
  c+=vec3f(.21,.057,.024)*select(0.,1.,k==3.)*t*exp(-d*.031);
  return toLinear(c*(.36+.64*climate.y));
 }` +

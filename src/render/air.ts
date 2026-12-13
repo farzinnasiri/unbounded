@@ -57,8 +57,8 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:v
   let water=step(.01,media.x);
   let flooded=water*(1.-smoothstep(-2.,1.,eye.y-media.x));
   let submerged=water*(1.-smoothstep(-3.,3.,p.y-media.x));
-  let path=1.-abs(submerged-flooded);
-  let view=smoothstep(11.,36.,dist)*(1.-smoothstep(145.,251.,dist))*path*mix(1.,.53,flooded);
+  let path=(1.-submerged)*(1.-flooded);
+  let view=smoothstep(11.,36.,dist)*(1.-smoothstep(145.,251.,dist))*path;
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
   return vec4f(drift,.27*sin(6.6*v+seed),smoothstep(.0,.34,time-born)*window*view*coverage*speed*(.63+.52*up+.22*down),up-down);

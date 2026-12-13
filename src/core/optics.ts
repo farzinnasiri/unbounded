@@ -12,7 +12,9 @@ export function optics(s: Signature) {
     smooth(-3, 12, s.temperature) *
     (1 - smooth(0.25, 0.9, s.geothermal))
   const runoff = loose * s.precipitation * (0.63 + 0.055 * s.wind)
-  const silt = smooth(0.119, 0.48, runoff + 0.42 * s.geothermal)
+  // The slow water under a cold cap lets suspended sediment settle.
+  const silt =
+    smooth(0.119, 0.48, runoff + 0.42 * s.geothermal) * (0.17 + 0.83 * smooth(-3, 10, s.temperature))
   const minerals = smooth(0.23, 0.535, s.salinity) * (1 - 0.88 * silt)
   return { frost, dust, silt, minerals }
 }

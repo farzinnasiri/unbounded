@@ -1,4 +1,5 @@
 import { cos, sin, exp, positivePower } from './numeric'
+import { Reef } from './reef'
 import { optics } from './optics'
 import { ArchField } from './arches'
 import { uplift, faultBlock } from './province'
@@ -45,6 +46,7 @@ export class World implements Environment {
   readonly pack: number
   readonly mirror: boolean
   readonly sea: number
+  readonly reef: Reef
   readonly streams: boolean
   readonly grass: number
   private readonly ground = surface()
@@ -78,6 +80,7 @@ export class World implements Environment {
     )
     if (s.undercut > 0 && s.relief > 8) this.arches = new ArchField(this)
     this.sea = liquidLevel(s)
+    this.reef = new Reef(s, this.sea, this.air)
     this.pack = iceCover(s, this.sea)
     this.mirror =
       this.pack > 0.27 ||
@@ -169,6 +172,7 @@ export class World implements Environment {
       const lift = depth * smooth(0.031, 0.28, skin) + ledge * smooth(0.223, 0.51, skin)
       return bed + cool * lift
     }
+    if (this.reef.growth || this.reef.mineral) bed = this.reef.deposit(x, z, bed, flute, fine, region)
     const pack = this.pack
     if (!pack || bed >= this.sea + 6) return bed
     const a = this.air
@@ -399,6 +403,7 @@ export class World implements Environment {
         mix(vertical, transfer * (0.87 * climb * reach + 0.37 * thermal + 0.057 * wave * s.wind), part),
         wz,
       )
+      this.reef.flow(x, z, depth, altitude, dx, dz, out)
     } else set(out, wx, vertical, wz)
     this.arches?.flow(x, y, z, out)
     // A tangent at the foot of a cliff cannot see the pressure building
@@ -468,6 +473,7 @@ export class World implements Environment {
       wind = v3()
     let best = -Infinity,
       result = { x: 0, y: this.height(0, 0), z: 0, yaw: 0 }
+    const sky = v3()
     const air = this.wing > 0.5
     const pack = this.pack > 0.4
     const submerged = this.sea > 4 && !pack
@@ -501,7 +507,9 @@ export class World implements Environment {
       const minUp = pack ? 0.995 : submerged ? 0.59 : powder ? 0.959 : air ? 0.984 : 0.972
       if (n.y < minUp) continue
       if (this.arches?.contains(x, y, z, 4)) continue
-      if (submerged || (air && !pack)) this.windAt(x, y + 3, z, wind)
+      if (submerged || (air && !pack))
+        this.windAt(x, submerged ? this.sea - Math.min(11.25, (this.sea - y) * 0.57) : y + 3, z, wind)
+      if (submerged && air) this.windAt(x, this.sea + 11, z, sky)
       if (powder || frozen) this.surfaceAt(x, z, n, this.ground)
       // Reject a view only if even the best possible remaining terms
       // cannot win. Draw all headings in their original order so a
@@ -560,7 +568,12 @@ export class World implements Environment {
           const level = this.sea
           const depth = level - y
           const waterline = level - 12
-          const current = wind.x * fx + wind.z * fz + 4 * (fx * this.sun.x + fz * this.sun.z)
+          const rising = this.wing * 1.7 * Math.max(0, sky.y - 3.7)
+          const current =
+            (3.8 - this.wing * 3.38) * (wind.x * fx + wind.z * fz) +
+            5 * (fx * this.sun.x + fz * this.sun.z) +
+            rising -
+            0.45 * Math.abs(wind.y)
           const upper = 1.7 * 22 + 1.48 * 24 - 2.92 * Math.abs(depth - 16) + current
           if (upper < best - 1e-8) continue
           const clearing = Math.min(level - sample(12), level - sample(24), level - sample(43))
@@ -574,9 +587,7 @@ export class World implements Environment {
             0.55 * Math.abs(ridge - level) -
             0.96 * Math.abs(shelf - waterline + 4) +
             1.48 * Math.min(24, level - sample(54)) +
-            wind.x * fx +
-            wind.z * fz +
-            4 * (fx * this.sun.x + fz * this.sun.z)
+            current
         } else if (powder) {
           const quality = this.ground.powder
           if (quality * 135 + 0.34 * y + 0.18 * 120 < best - 1e-8) continue
