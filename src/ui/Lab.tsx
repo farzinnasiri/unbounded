@@ -52,6 +52,7 @@ const laws: Record<Law, Scale> = {
   wavelength: ['Wavelength', 1, ' m'],
   relief: ['Relief', 1, ' m'],
   uplift: ['Regional uplift', 0.01],
+  faulting: ['Fault blocks', 0.01],
   undercut: ['Undercut beds', 0.01],
   warp: ['Warp', 0.01],
   erosion: ['Erosion', 0.01],
@@ -67,7 +68,17 @@ const groups = {
   Motion: ['gravity', 'friction', 'lift', 'drag'],
   'Air & light': ['density', 'wind', 'bearing', 'convection', 'haze', 'hour'],
   'Climate & deposits': ['temperature', 'precipitation', 'salinity', 'geothermal', 'tide'],
-  Terrain: ['wavelength', 'relief', 'uplift', 'undercut', 'warp', 'erosion', 'basin', 'hardness'],
+  Terrain: [
+    'wavelength',
+    'relief',
+    'uplift',
+    'faulting',
+    'undercut',
+    'warp',
+    'erosion',
+    'basin',
+    'hardness',
+  ],
 } satisfies Record<string, Law[]>
 const camera = [
   ['sensitivity', ['Steering sensitivity', 0.05, '×'], [0.35, 2]],

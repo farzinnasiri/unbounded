@@ -1158,6 +1158,68 @@ try {
       trials.push({ code, results, gpu })
     }
     await json('measurements', trials)
+  } else if (mode === 'faults') {
+    await api('pause')
+    await api('options', { adaptive: false, resolution: 1, quality: 'ultra' })
+    const reports = []
+    for (const spec of [defaults.salt, defaults.wind, ...[19195, 5, 6, 40, 47, 6534].map(synthesize)]) {
+      const w = new World(spec),
+        bed = new World({ ...spec, faulting: 0 })
+      let best = 0,
+        x = 0,
+        z = 0
+      for (let i = -100; i < 100; i++)
+        for (let j = -100; j < 100; j++) {
+          const a = i * 27,
+            b = j * 27
+          const rise = w.height(a, b) - bed.height(a, b)
+          if (rise > best) {
+            best = rise
+            x = a
+            z = b
+          }
+        }
+      const y = w.height(x, z)
+      const r = Math.max(140, best * 1.95)
+      let bestSide = -Infinity,
+        yaw = 0
+      for (let i = 0; i < 32; i++) {
+        const a = i * 0.19634954084936
+        const u = Math.sin(a),
+          v = -Math.cos(a)
+        let score = 0
+        for (let j = 1; j <= 6; j++) {
+          const d = (j * r) / 6
+          const h = w.height(x - u * d, z - v * d)
+          score += Math.min(160, y - h) / 6
+          score -= Math.max(0, h - y + 25)
+        }
+        if (score > bestSide) {
+          yaw = a
+          bestSide = score
+        }
+      }
+      const code = spec.atlas ?? spec.family
+      await api('load', spec)
+      const t = { x, y: y + 1, z }
+      const eye = (dy, far, angle) => ({
+        x: x - far * r * Math.sin(yaw + angle),
+        y: y + dy * r,
+        z: z + far * r * Math.cos(yaw + angle),
+      })
+      await api('place', { x, y, z, yaw: yaw + Math.PI })
+      const gpu = await api('compareTerrain')
+      assert.ok(gpu.max < 0.16 && gpu.near < 0.03, JSON.stringify(gpu))
+      await api('camera', { eye: eye(0.13, 1.1, 0), target: { ...t, y: y - 0.2 * r } })
+      await snapshot(code + '-edge')
+      await api('camera', { eye: eye(1.37, 0.7, -0.35), target: t })
+      await snapshot(code + '-map')
+      await api('camera', null)
+      await snapshot(code + '-crest')
+      console.log(code, Math.round(best), x, z, 'error mm', (gpu.max * 1000).toFixed(2))
+      reports.push({ code, x, y, z, yaw, rise: best, gpu })
+    }
+    await json('sites', reports)
   } else if (mode === 'gully') {
     await api('pause')
     for (const [code, t] of [

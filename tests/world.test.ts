@@ -8,6 +8,7 @@ import {
 import { STRIDE, CAPACITY } from '../src/render/elevation'
 import { defaults, signature } from '../src/core/config'
 import { random, v3, length } from '../src/core/math'
+import { faultBlock } from '../src/core/province'
 import { World } from '../src/core/world'
 import { Simulation, HZ } from '../src/core/sim'
 import { makeRider } from '../scripts/roam'
@@ -152,6 +153,52 @@ describe('world fields', () => {
       expect(still.windAt(x, 35, 18, v3())).toEqual(v3())
     }
   })
+  it('raises resistant blocks continuously without moving old summits or the submerged bed', () => {
+    const field = (faulting: number) => new World({ ...defaults.wind, faulting })
+    const still = field(0),
+      part = field(0.5),
+      high = field(1)
+    const ridge = (w: World) => w.bed(1161, 864)
+    expect(ridge(high) - ridge(still)).toBeGreaterThan(100)
+    expect(ridge(part)).toBeCloseTo((ridge(high) + ridge(still)) / 2, 6)
+    expect(high.bed(0, 0)).toEqual(still.bed(0, 0))
+    let buried = 0
+    for (let x = -2000; x <= 2000; x += 53) {
+      const base = still.bed(x, -x / 2)
+      const raised = high.bed(x, -x / 2)
+      expect(raised).toBeGreaterThanOrEqual(base)
+      if (base < 0) {
+        expect(raised).toBe(base)
+        buried++
+      }
+    }
+    expect(buried).toBeGreaterThan(0)
+  })
+
+  it('buries both edges of every fault domain before its hash changes', () => {
+    const sample = (x: number, z: number) => {
+      const d = 0.566 ** 2 + 0.237 ** 2
+      return faultBlock(
+        (0.566 * x - 0.237 * z) / d,
+        (0.237 * x + 0.566 * z) / d,
+        192,
+        1,
+        1,
+        0.2,
+        0.6,
+        0.05,
+        0.29,
+        0,
+      )
+    }
+    for (let i = -10; i <= 10; ++i) {
+      for (const side of [-0.001, 0, 0.001]) {
+        expect(sample(i + side, i - 0.42)).toBe(0.29)
+        expect(sample(i + 0.57, i + side)).toBe(0.29)
+      }
+    }
+  })
+
   it('keeps dissolved mineral shelves continuous across the wind-aligned grid', () => {
     const w = new World(defaults.salt)
     const f = w.air
@@ -194,7 +241,7 @@ describe('world fields', () => {
       { seed: 2 ** 32 },
       { lift: NaN },
       { drag: undefined },
-      { version: 5 },
+      { version: 6 },
       { undercut: 1.01 },
       { uplift: 1.55 },
       { family: 'moon' },

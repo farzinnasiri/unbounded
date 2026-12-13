@@ -274,9 +274,12 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let seam=smoothstep(.15,.26,brush+.49*chip);
   let slip=plates.x-.5;
   let knot=plates.y-.5;
-  let layersY=(p.y+4.4*pigment+.66*slip+.15*knot)*.226;
+  let gouge=mix(faceZ.w,faceX.w,split)-.5;
+  let flood=dot(p,vec3f(.013,.108,-.009))+.58*pigment+.17*slip;
+  let layersY=flood+.38*sin(flood*1.711)+.28*pigment+.088*chip+.085*gouge;
+  let exposeBed=smoothstep(-.075,.18,pigment+.47*chip+.27*slip+.46*gouge);
   let ridgeWidth=fwidth(layersY);
-  let floorBand=(1.-smoothstep(.007,.032+ridgeWidth,abs(fract(layersY)-.5)))*(1.-smoothstep(.08,.38,ridgeWidth));
+  let floorBand=(1.-smoothstep(.007,.032+ridgeWidth,abs(fract(layersY)-.5)))*(1.-smoothstep(.08,.38,ridgeWidth))*exposeBed;
   let splits=smoothstep(.074,.21,.65*knot+slip+.28*dry)*wall;
   let soleil=smoothstep(-.096,.04,direct+scatter);
   let crisp=smoothstep(.16,.232,direct+scatter);
@@ -291,7 +294,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let cutRock=mix(vec3f(.019,.185,.282),vec3f(.766,.915,.952),lit);
   var basin=mix(powder,mix(ice,cutRock,face),coat);
   basin=mix(basin,vec3f(.994,.992,.962),abrasion*face*.47);
-  let shaleCut=floorBand*wall*smoothstep(-.21,.17,slip+.6*knot);
+  let shaleCut=floorBand*wall*smoothstep(-.21,.17,slip+.6*knot)*.76;
   let fracture=clamp(.65*shaleCut+.47*splits,0.,.9);
   basin=mix(basin,mix(vec3f(.061,.586,.779),vec3f(.068,.206,.341),lit),fracture);
   basin+=vec3f(.041,.125,.162)*wall*(slip+1.6*knot);
@@ -483,9 +486,27 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let plane=mix(cut,fire,faceLight);
     let cap=mix(vec3f(.677,.816,.962),vec3f(1.04,1.,.923),.13+.82*clearSun);
     let uplift=mix(plane,cap,smoothstep(.49,.91,n.y+.043*wash+.063*slip));
-    let chisel=.096*pigment+.063*slip+.071*dry+.049*chip-.046*floorBand;
+    let chisel=.114*pigment+.073*slip+.071*dry+.049*chip-.029*floorBand;
     c=mix(c,uplift+chisel,polar*smoothstep(-.03,1.52,h)*(.76+.17*wall));
   }
+  // The wide brush follows the dominant bedding plane. Project in
+  // world space, independently of the observer, with narrower marks
+  // chipped out of the lit edge. Filtering keeps small strokes quiet.
+  let sweep=vec2f(.65*p.x-.74*p.z+.11*p.y,p.y)*vec2f(.0073,.0057);
+  let uFace=sweep+vec2f(.124*pigment+.036*chip,.108*wash+.044*knot);
+  let sheet=textureSampleGrad(ink,inkSampler,uFace,dpdx(uFace),dpdy(uFace));
+  let scaleWash=sheet.a-.5;
+  let stone=scaleWash+.28*pigment+.28*slip+.69*gouge*grainWeight;
+  let sideLine=1.-smoothstep(.0,.029+min(.057,fwidth(stone)),abs(stone-.103));
+  let sunny=smoothstep(-.14,.28,direct+.6*stone);
+  let recess=smoothstep(.024,.146,-stone+.09*dry);
+  let mica=smoothstep(.109,.192,stone+.069*dry);
+  let heatLight=mix(vec3f(.884,.963,.987),vec3f(1.,.945,.755),sunny);
+  let slabShade=mix(vec3f(.32,.563,.761),vec3f(.474,.661,.519),growth);
+  let wallTint=mix(c*mix(vec3f(1.),slabShade,recess*.61),heatLight,mica*(.127+.37*sunny));
+  let chalky=sideLine*smoothstep(.04,.31,gouge+.26*chip)*(.041+.092*sunny);
+  let wallMask=smoothstep(.116,.47,slope+.08*slip)*(1.-smoothstep(457.,972.,dist));
+  c=mix(c,wallTint+.098*stone+chalky,wallMask*(1.-.81*heat));
   // Snow compacts into a blue groove and a lip of loose crystals.
   // Ice picks up a bright scratch. The same cut opens hot clinker.
   let edgeFade=1.-smoothstep(.36,.495,max(abs(localUV.x),abs(localUV.y)));

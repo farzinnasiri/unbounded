@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-cross qa-traverse qa-soar qa-floes qa-gully qa-tide qa-surfaces qa-wardrobe silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -68,6 +68,9 @@ qa-soar: ## Inspect the ascent and high-altitude views
 
 qa-floes: ## Inspect frozen shelves, channels and near-water collision
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa floes
+
+qa-faults: ## Survey uplifted cliffs and compare against GPU terrain
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa faults
 
 qa-gully: ## Inspect tight banks from several angles
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa gully

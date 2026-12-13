@@ -42,7 +42,7 @@ fn stitchVertex(v:vec3f,tile:vec4f)->vec3f {
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.
 const bedCode = `
-fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec2f,ice:vec2f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
+fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec4f,ice:vec2f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
  let wind=law.xy;
  let shear=law.z;
  let warp=law.w;
@@ -61,9 +61,10 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle
  let fluting=field2(ab*5.2,seed+5u);
  let fine=field2(ab*14.3,seed+6u);
  let weather=1.-erosion;
- let raw=p+.42*region-basin+weather*(.137*fluting+.047*fine)+regional(ab,mantle,seed,fluting,erosion);
+ let raw=p+.42*region-basin+weather*(.137*fluting+.047*fine)+regional(ab,mantle.xy,seed,fluting,erosion);
  if(raw<=0.){
-   let base=scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);
+   let old=resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);
+   let base=scale*faultBlock(offset,seed,mantle.z,hardness,erosion,fluting,fine,old,mantle.w);
    return packIce(xz,wind,seed,ice,rock.w,base,fluting,fine,region);
  }
  let bank=raw*raw/(.44+raw);
@@ -77,8 +78,48 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle
    .09*smoothstep(.55,.604,raw+.026*fluting)+.12*smoothstep(.83,1.12,raw);
  let strata=mix(bank,shelf,hardness)+cap*weak+crag;
  let tip=max(0.,strata-1.12);
- let base=scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
+ let old=resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
+ let base=scale*faultBlock(offset,seed,mantle.z,hardness,erosion,fluting,fine,old,mantle.w);
  return packIce(xz,wind,seed,ice,rock.w,base,fluting,fine,region);
+}
+// Mirrored in core/province.ts. 'offset' is aligned to the prevailing shear.
+fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,grain:f32,base:f32,datum:f32)->f32{
+ if(stress<=0.||base<=datum){return base;}
+ let uv=vec2f(.566*offset.x+.237*offset.y,.566*offset.y-.237*offset.x);
+ let h=wordAt(vec2i(floor(uv)),seed+197u);
+ let yieldAt=f32(h&255u)/255.;
+ if(yieldAt>.73){return base;}
+ let rate=f32((h>>8u)&255u)/255.;
+ let angle=f32((h>>16u)&255u)/255.-.5;
+ let slip=f32(h>>24u)/255.;
+ let d=fract(uv)-.5;
+ let edge=max(abs(d.x),abs(d.y));
+ if(edge>.477){return base;}
+ let strike=d.x+.76*angle*d.y;
+ let normal=d.y-.76*angle*d.x;
+ let a=select(normal,strike,(h&1u)!=0u);
+ let b=select(-strike,normal,(h&1u)!=0u);
+ let along=a-.09*angle;
+ let fracture=b+.037*flute-.093*angle+.018*grain*(1.-age);
+ let end=abs(along)-(.245+.123*rate);
+ let side=abs(fracture)-(.043+.129*slip);
+ let dist=max(max(end,side),.68*(end+side+.052));
+ if(dist>=.157){return base;}
+ let crossing=abs(a+.48*b-.223*angle-.015*flute);
+ let notch=smoothstep(.008+.036*rate,.049+.045*rate,crossing);
+ let split=smoothstep(.11,.61,slip+.37*hardness)*(1.-notch);
+ let retreat=age*.037;
+ let skirt=1.-smoothstep(.013,.157,dist);
+ let stair=1.-smoothstep(.038,.081+retreat,dist+.013*grain);
+ let cap=1.-smoothstep(-.009,.024+retreat,dist);
+ let upper=1.-smoothstep(-.029,-.015,dist+.014*flute);
+ let layer=.16*skirt+.19*stair+.54*cap+.11*upper;
+ let pitch=.87*along*(rate-.45)+.11*b;
+ let lift=(.41+rate*.87+.28*hardness+pitch+.029*flute+.007*grain)*layer;
+ let root=stress*(1.-smoothstep(.41,.73,yieldAt))*(1.-smoothstep(.35,.477,edge));
+ let rock=lift*(1.-.98*split);
+ let blend=root*skirt*(1.-.64*split)*smoothstep(0.,.104+.17*age,base-datum);
+ return mix(base,max(base,rock),blend);
 }
 // Keep the bevel, submerged heel and freeboard in sync with World.shelf.
 fn packIce(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:f32,fine:f32,region:f32)->f32{
@@ -198,7 +239,7 @@ export class HeightAtlas {
     const strata = uniform(new Vector4(s.erosion, s.hardness, s.basin, 1 / s.wavelength))
     const scale = uniform(w.heightScale)
     const remaining = uniform(w.remnants)
-    const mantle = vec2(uniform(s.uplift), uniform(s.geothermal))
+    const mantle = uniform(new Vector4(s.uplift, s.geothermal, w.stress, w.faultLine))
     const ice = vec2(uniform(w.pack), uniform(w.sea))
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode)

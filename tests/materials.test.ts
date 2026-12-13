@@ -26,10 +26,16 @@ describe('phase and mechanical response', () => {
   it('migrates older shared world addresses without silently repairing invalid current laws', () => {
     const old: Record<string, unknown> = { ...salt, version: 1 }
     for (const key of ['temperature', 'precipitation', 'salinity', 'geothermal']) delete old[key]
-    expect(signature(old)).toEqual({ ...salt, uplift: 0, undercut: 0 })
-    expect(signature({ ...salt, version: 3, undercut: undefined })).toEqual({ ...salt, undercut: 0 })
+    expect(signature(old)).toEqual({ ...salt, uplift: 0, undercut: 0, faulting: 0 })
+    expect(signature({ ...salt, version: 3, undercut: undefined })).toEqual({
+      ...salt,
+      undercut: 0,
+      faulting: 0,
+    })
     const v2 = { ...salt, version: 2, uplift: undefined }
-    expect(signature(v2)).toEqual({ ...salt, uplift: 0, undercut: 0 })
+    expect(signature(v2)).toEqual({ ...salt, uplift: 0, undercut: 0, faulting: 0 })
+    expect(signature({ ...salt, version: 4, faulting: undefined })).toEqual({ ...salt, faulting: 0 })
+    expect(() => signature({ ...salt, faulting: 1.02 })).toThrow()
     expect(() => signature({ ...salt, temperature: 99 })).toThrow('temperature')
     expect(() => signature({ ...salt, precipitation: undefined })).toThrow()
     expect(() => signature({ ...salt, salinity: 1.021 })).toThrow()

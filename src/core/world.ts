@@ -1,7 +1,7 @@
 import { cos, sin, exp, positivePower } from './numeric'
 import { optics } from './optics'
 import { ArchField } from './arches'
-import { uplift } from './province'
+import { uplift, faultBlock } from './province'
 import { iceCover, liquidLevel } from './fluid'
 import { classify, fissure, surface, type Surface } from './surface'
 import { type Signature, signature } from './config'
@@ -53,6 +53,8 @@ export class World implements Environment {
   private readonly inv: number
   readonly shear: number
   readonly remnants: number
+  readonly faultLine: number
+  readonly stress: number
   private readonly heating: number
   private readonly blocking: number
   private readonly ridgeSpan: number
@@ -94,6 +96,10 @@ export class World implements Environment {
     this.inv = 1 / s.wavelength
     this.heightScale =
       s.relief * positivePower(9.81 / s.gravity, 0.29 - 0.18 * s.hardness) * (1.12 - 0.36 * s.erosion)
+    // A thick, wet sediment cover buries faults. As the bed rises
+    // above the waterline it exposes the displaced rock again.
+    this.faultLine = (this.sea > 0 ? this.sea + 2.4 : 0) / Math.max(1, this.heightScale)
+    this.stress = s.faulting * (0.72 + 0.28 * s.hardness) * (1 - 0.32 * s.erosion)
     this.ridgeSpan = 0.34 * s.wavelength
     this.blocking =
       smooth(1.2, 2.4, s.density) *
@@ -192,6 +198,15 @@ export class World implements Environment {
     return Math.max(bed, mix(bed, this.sea + height, base))
   }
 
+  private raise(u: number, v: number, raw: number, flute: number, fine: number, base: number) {
+    const s = this.spec
+    const bed = this.remnant(u, v, raw, flute, fine, base)
+    return (
+      this.heightScale *
+      faultBlock(u, v, s.seed, this.stress, s.hardness, s.erosion, flute, fine, bed, this.faultLine)
+    )
+  }
+
   // Signed bed elevation also feeds salinity and wetness in the material.
   bed(x: number, z: number) {
     const s = this.spec,
@@ -214,14 +229,7 @@ export class World implements Environment {
     const province = s.uplift === 0 ? 0 : uplift(a, b, s.uplift, s.geothermal, s.seed, fluting, s.erosion)
     const raw = p + 0.42 * long - s.basin + rough + province
     if (raw <= 0)
-      return this.shelf(
-        x,
-        z,
-        this.heightScale * this.remnant(u, v, raw, fluting, fine, raw * 0.45),
-        fluting,
-        fine,
-        long,
-      )
+      return this.shelf(x, z, this.raise(u, v, raw, fluting, fine, raw * 0.45), fluting, fine, long)
     const bank = (raw * raw) / (0.44 + raw)
     const stratum = smooth(0.17, 0.57, raw)
     // Alternating beds of soluble sediment and resistant limestone. A
@@ -245,9 +253,7 @@ export class World implements Environment {
     // Exposed peaks abrade fastest. A resistant surface wears toward
     // a broad table with a gently undulating cap above fluted walls.
     const tip = Math.max(0, strata - 1.12)
-    const bed =
-      this.heightScale *
-      this.remnant(u, v, raw, fluting, fine, strata - (s.hardness * tip * tip) / (0.18 + tip))
+    const bed = this.raise(u, v, raw, fluting, fine, strata - (s.hardness * tip * tip) / (0.18 + tip))
     return this.shelf(x, z, bed, fluting, fine, long)
   }
 
@@ -402,8 +408,31 @@ export class World implements Environment {
     return out
   }
 
-  // Select a view on the actual field. Nothing here changes the landscape.
+  // Find an undisturbed shoreline or meadow on the sedimentary bed
+  // first. Changing fault strength elsewhere must not shuffle every
+  // launch candidate. Reject the site if the rock has displaced the
+  // footing, obscured the approach or moved an arch over it.
   launch(): Launch {
+    if (this.stress > 0) {
+      const bed = new World({ ...this.spec, faulting: 0 })
+      const site = bed.survey()
+      const { x, z, y, yaw } = site
+      const fx = sin(yaw),
+        fz = -cos(yaw)
+      let clear = !this.arches?.contains(x, y, z, 4)
+      for (let d = -9; clear && d <= 49; d += 3) {
+        const a = x + d * fx,
+          b = z + d * fz
+        const rise = this.height(a, b) - bed.height(a, b)
+        clear = rise < (d === 0 ? 0.001 : 0.048 + 0.019 * Math.abs(d))
+      }
+      if (clear) return site
+    }
+    return this.survey()
+  }
+
+  // Select a view on the actual field. Nothing here changes the landscape.
+  private survey(): Launch {
     const rng = random(this.spec.seed ^ 0xbadc0de)
     const n = v3(),
       wind = v3()

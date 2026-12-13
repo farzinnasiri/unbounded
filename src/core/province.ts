@@ -40,3 +40,65 @@ export function uplift(
   const dip = smooth(1.02, 0.58, c) * (0.59 + 0.34 * flute)
   return stress * edge * mix(-dip, head, smooth(0.043, 0.39, tilt + 0.23 * heat))
 }
+
+// A tilted, resistant bed breaks across strike. Use a distance to the
+// exposed scarp to grade the talus, two weaker seams and the hard cap.
+// Subsidence at a crossing fracture can leave a deep passage between
+// the two pieces. A warped outer envelope masks every cell boundary.
+export function faultBlock(
+  u: number,
+  v: number,
+  seed: number,
+  stress: number,
+  hardness: number,
+  age: number,
+  flute: number,
+  grain: number,
+  base: number,
+  datum: number,
+) {
+  if (stress <= 0 || base <= datum) return base
+  const x = 0.566 * u + 0.237 * v
+  const z = 0.566 * v - 0.237 * u
+  const i = Math.floor(x),
+    j = Math.floor(z)
+  const h = cell(seed + 197, i, j)
+  const yieldAt = (h & 255) / 255
+  if (yieldAt > 0.73) return base
+  const rate = ((h >>> 8) & 255) / 255
+  const angle = ((h >>> 16) & 255) / 255 - 0.5
+  const slip = (h >>> 24) / 255
+  const dx = x - i - 0.5,
+    dz = z - j - 0.5
+  const edge = Math.max(Math.abs(dx), Math.abs(dz))
+  if (edge > 0.477) return base
+  const long = dx + 0.76 * angle * dz
+  const cross = dz - 0.76 * angle * dx
+  const a = h & 1 ? long : cross
+  const b = h & 1 ? cross : -long
+  const along = a - 0.09 * angle
+  const fracture = b + 0.037 * flute - 0.093 * angle + 0.018 * grain * (1 - age)
+  const width = 0.043 + 0.129 * slip
+  const extent = 0.245 + 0.123 * rate
+  const end = Math.abs(along) - extent
+  const side = Math.abs(fracture) - width
+  const distance = Math.max(end, side, 0.68 * (end + side + 0.052))
+  if (distance >= 0.157) return base
+  const crossing = Math.abs(a + 0.48 * b - 0.223 * angle - 0.015 * flute)
+  const notch = smooth(0.008 + 0.036 * rate, 0.049 + 0.045 * rate, crossing)
+  const split = smooth(0.11, 0.61, slip + 0.37 * hardness) * (1 - notch)
+  const retreat = age * 0.037
+  const skirt = smooth(0.157, 0.013, distance)
+  const stair = smooth(0.081 + retreat, 0.038, distance + 0.013 * grain)
+  const cap = smooth(0.024 + retreat, -0.009, distance)
+  const upper = smooth(-0.015, -0.029, distance + 0.014 * flute)
+  const layer = 0.16 * skirt + 0.19 * stair + 0.54 * cap + 0.11 * upper
+  const pitch = 0.87 * along * (rate - 0.45) + 0.11 * b
+  const lift = (0.41 + rate * 0.87 + 0.28 * hardness + pitch + 0.029 * flute + 0.007 * grain) * layer
+  const root = stress * smooth(0.73, 0.41, yieldAt) * smooth(0.477, 0.35, edge)
+  // Move the entire section, including its submerged foot. A fault
+  // meeting a pre-existing summit cannot erode that summit away.
+  const rock = lift * (1 - 0.98 * split)
+  const blend = root * skirt * (1 - 0.64 * split) * smooth(0, 0.104 + 0.17 * age, base - datum)
+  return mix(base, Math.max(base, rock), blend)
+}
