@@ -140,7 +140,7 @@ export class Rig {
     this.eye.set(v.dot(this.right), v.dot(this.up), v.dot(this.back))
     // Cloth has a size in metres. Zooming and orbiting cannot change
     // either wingtip or the position where a trail leaves the wrist.
-    this.span = style === 'kite' ? 1.03 : style === 'ibis' ? 2.08 : 2.29
+    this.span = style === 'kite' ? 1.25 : style === 'ibis' ? 2.08 : 2.29
     const view = Math.hypot(dx, dz) || 1
     this.side = dx / view
     this.view = dz / view

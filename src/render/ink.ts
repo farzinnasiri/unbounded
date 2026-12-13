@@ -100,30 +100,39 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    cloth+=vec3f(.061,.053,.025)*(1.-smoothstep(.012,.061,cutline))*smoothstep(.26,.65,t);
    // Sirocco's scalloped shadow, Ibis's dark gathered shoulder, Kite's
    // bright lining. A loaded wing keeps its leading edge in shadow.
-   let vane=smoothstep(.51,.89,abs(u))*(1.-smoothstep(.28,.65,t));
+   let vane=smoothstep(.61,.89,abs(u))*(1.-smoothstep(.28,.65,t));
    let drop=1.-smoothstep(.05,.46,abs(t-.19+.18*u-.061*ridge));
    let underwing=wing*clamp(.065*drop+.37*vane*ibis+.24*vane*rider,0.,.59);
    cloth=mix(cloth,vec3f(.286,.082,.159),underwing);
    cloth=mix(cloth,vec3f(.472,.058,.151),.31*(1.-smoothstep(.0,.25,t)));
    let lining=smoothstep(.45,.81,abs(u)) * smoothstep(.16,.29,t-.16*ridge-.38*(1.-abs(u)));
    cloth=mix(cloth,vec3f(.293,.102,.218)+.091*shade+.042*drag,lining*wing*rider*.88);
+   // Light follows the big diagonal pleats. On the fully extended
+   // sail a broken return under the arms carves a second silhouette.
+   let shoulder=abs(u)-.34+.26*t+.049*ridge;
+   let panel=1.-smoothstep(.007,.036,abs(shoulder)-.056*(1.-t)+toothy);
+   let fold=1.-smoothstep(.007,.034,abs(.58*u-.69*t+.29+toothy)-.036*(1.-t));
+   let slip=max(fold*.68,panel*(1.-smoothstep(.092,.58+.104*u,t)))*smoothstep(.48,.91,wing)*(1.-kite);
+   cloth=mix(cloth,vec3f(.217,.04,.092),slip*mix(.52,.76,ibis));
+   let turn=1.-smoothstep(.009,.054,abs(t-.82-.377*u+.04*drag)+toothy);
+   cloth=mix(cloth,wine,turn*.6*ibis*wing);
    let gold=mix(vec3f(1.,.81,.402),vec3f(1.,.691,.269),rider);
    let seam=1.-smoothstep(.001,.009,abs(t-.46+.41*u-.025*flare)+toothy*.38);
    let heel=1.-smoothstep(.0,.009,abs(lip-.033)+toothy);
    // Eclipse and trailing beads on Sirocco, a tilted crescent on Ibis.
-   let centre=vec2f(mix(-.099,.129,rider)*(1.-wing)+.132*rider*wing,.386-.026*wing+.033*rider);
-   let r=vec2f(mix(.269-.011*rider,.079,wing),mix(.129+.018*rider,.158,wing));
+   let centre=vec2f(mix(-.099,.129,rider)*(1.-wing)+.158*rider*wing,.386-.057*wing+.044*rider);
+   let r=vec2f(mix(.329-.005*rider,.092+.017*rider,wing),mix(.144+.016*rider,.187+.021*rider,wing));
 
    let moon=(vec2f(u-.074*(t-.217),t-(.116-.105*wing)*u)-centre)/r;
    let arc=length(moon);
-   let rim=length(moon+vec2f(.063+.067*ibis,.057+.23*ibis));
+   let rim=length(moon+vec2f(.063+.025*ibis,.057+.244*ibis));
    let aaRadius=max(.038,min(.207, .61*length(textile/r)));
    let moonInk=(1.-smoothstep(1.-aaRadius,1.+aaRadius,arc+toothy*2.7))*smoothstep(.776-aaRadius,.776+aaRadius,rim+toothy*1.7);
    let bead= min(length(moon-vec2f(-.64,1.21))-.177,
        min(length(moon-vec2f(-.99,1.57))-.118,length(moon-vec2f(-1.29,1.893))-.076));
    let paint=max(moonInk,rider*(1.-smoothstep(-.03,.024,bead+toothy)));
    let flutter=.091*sin(u*6.+t*4.+breeze*.35)+.051*ridge;
-   let underHem=smoothstep(.71,.775,t+flutter+.22*abs(u))*kite*wing*(1.-front);
+   let underHem=smoothstep(.61,.667,t+flutter+.26*abs(u))*kite*wing*(1.-front);
    cloth=mix(cloth,mix(saffronHem,vec3f(1.,.959,.775),.59*shade),underHem);
    let stamp=mix(paint*(1.-front),max(seam,heel*.69),kite)*(1.-front*smoothstep(.15,.55,air.x));
    // Shadow hatching is printed along the weave. Suppress the small
