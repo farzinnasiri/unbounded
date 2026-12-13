@@ -39,7 +39,7 @@ const wind = v3()
 // Low-frequency terms are resolved at each station. Fine strokes still
 // use screen derivatives at native resolution, including within a fold.
 const envelope = `
-fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec4f {
+fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:vec2f) -> vec4f {
   let dist=distance(eye,p);
   let v=f.y;
   let time=climate.w;
@@ -50,14 +50,18 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f) -> vec
   // Fade by emission point too, so no distant tip can appear when its
   // parent cell enters the scrolling window at three cells of separation.
   let coverage=1.-smoothstep(178.,255.,distance(life.zw,focus));
-  let view=smoothstep(13.,47.,dist)*(1.-smoothstep(119.,254.,dist));
+  let water=step(.01,media.x);
+  let flooded=water*(1.-smoothstep(-2.,1.,eye.y-media.x));
+  let submerged=water*(1.-smoothstep(-3.,3.,p.y-media.x));
+  let path=1.-abs(submerged-flooded);
+  let view=smoothstep(13.,47.,dist)*(1.-smoothstep(119.,254.,dist))*path*mix(1.,.53,flooded);
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
   return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
 }
 `
 const veil = `
-fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32) -> vec4f {
+fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32,media:vec2f) -> vec4f {
   let u=f.x;
   let v=f.y;
   let time=climate.w;
@@ -89,6 +93,8 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32) -> vec4f {
   var alpha=(.029+core*.51+glint*.65+second*.143+fine*.091+beam*.16+.043*ripples)*(.85+.26*pulse);
   alpha*=.50+.60*smoothstep(.11,.82,.5+.5*cos(seed*2.7));
   alpha*=band.z*fringe;
+  let cinder=mix(vec3f(.489,.052,.059),vec3f(1.,.886,.52),clamp(.19*core+.83*up+.65*glint+.2*beam,0.,1.));
+  c=mix(c,cinder,media.y);
   let glancing=mix(c,c*vec3f(.51,.76,.98),shade);
   return vec4f(glancing*(.36+.73*climate.y),clamp(alpha*(1.-.18*shade),0.,.78));
 }
@@ -277,6 +283,7 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
         progress,
         palette.climate,
         palette.focus,
+        palette.media,
       ),
     )
     this.fabric.colorNode = shader<'vec4'>(
@@ -286,6 +293,7 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
       palette.climate,
       band,
       varying(palette.atlas.sunlight.at(positionWorld).x),
+      palette.media,
     )
   }
   update(x: number, z: number, cam: PerspectiveCamera, immediate = false) {

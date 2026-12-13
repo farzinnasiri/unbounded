@@ -309,16 +309,21 @@ export class World implements Environment {
           // an unobstructed ascent. Reward underwater headlands nearby.
           const level = this.sea
           const depth = level - y
-          const clearing = Math.min(level - sample(12), level - sample(33), level - sample(67))
-          const ridge = Math.max(sample(42, -23), sample(42, 23))
+          const waterline = level - 12
+          const clearing = Math.min(level - sample(12), level - sample(24), level - sample(43))
+          const ridge = Math.max(sample(27, -16), sample(27, 16))
+          const shelf = Math.max(sample(7, -6), sample(7, 6))
+          const rise = Math.max(sample(-6), sample(-11))
           score =
-            2.3 * Math.min(26, clearing) +
-            Math.min(40, depth) -
-            0.4 * Math.abs(depth - 38) +
-            0.62 * Math.min(51, ridge - y) -
-            0.7 * Math.max(0, ridge - level - 4) +
+            1.7 * Math.min(22, clearing) -
+            2.92 * Math.abs(depth - 16) -
+            3.17 * Math.max(0, rise - waterline) -
+            0.55 * Math.abs(ridge - level) -
+            0.96 * Math.abs(shelf - waterline + 4) +
+            1.48 * Math.min(24, level - sample(54)) +
             wind.x * fx +
-            wind.z * fz
+            wind.z * fz +
+            4 * (fx * this.sun.x + fz * this.sun.z)
         } else if (powder) {
           const quality = this.surfaceAt(x, z, n, this.ground).powder
           const dip1 = y - sample(16),

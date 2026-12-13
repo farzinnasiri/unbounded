@@ -113,11 +113,40 @@ export class ChaseCamera {
     // Keep every sample on the segment from the shoulders to the eye
     // clear. Rise immediately on contact, settle gradually behind a ridge.
     const anchor = p.y + 1.02 - (reduced ? 0 : 0.185 * p.landing)
-    let extra = 0
-    for (let i = 1; i <= 13; i++) {
-      const t = i / 13
+    let extra = 0,
+      forecast = 0
+    // Resolve narrow lips along the boom. A one-sided look ahead on
+    // descent can miss the wall behind a camera panning across a ridge.
+    // Probe its swept arc 230 ms ahead as well. This second ray steers
+    // the spring but never forces an abrupt change of the hard limit.
+    const probes = Math.max(16, Math.ceil(back * 2.7))
+    let previousHeight = p.y - p.clearance
+    for (let i = 1; i <= probes; i++) {
+      const t = i / probes
       const h = world.height(p.x - fx * back * t, p.z - fz * back * t)
+      const deltaHeight = Math.abs(h - previousHeight)
+      if (deltaHeight > 0.33 || Math.max(h, previousHeight) > anchor + t * high - 0.39) {
+        for (let k = 1; k <= 2; k++) {
+          const u = (i - k / 3) / probes
+          const sub = world.height(p.x - fx * back * u, p.z - fz * back * u)
+          extra = Math.max(extra, (sub + 0.46 - anchor) / u - high)
+        }
+      }
+      previousHeight = h
       extra = Math.max(extra, (h + 0.46 - anchor) / t - high)
+    }
+    const aheadTime = 0.23
+    const futureYaw =
+      bearing + clamp(advance / Math.max(0.008, dt), -2.6, 2.6) * aheadTime * (1 - looking)
+    const rx = -Math.sin(futureYaw) * back,
+      rz = Math.cos(futureYaw) * back
+    const nextX = p.x + p.vx * aheadTime,
+      nextZ = p.z + p.vz * aheadTime
+    const lifted = anchor + p.vy * aheadTime
+    for (let i = 1; i <= 11; i++) {
+      const t = i / 11
+      const h = world.height(nextX + rx * t, nextZ + rz * t)
+      forecast = Math.max(forecast, (h + 0.51 - lifted) / t - high)
     }
     // A cliff can require tens of metres of clearance at the intended
     // horizontal distance. Slide inward on the same clear ray, keeping
@@ -135,9 +164,13 @@ export class ChaseCamera {
     // A ridge normal can reverse across one step. Ease the anticipatory
     // tilt independently from the hard sight-line constraint. Only actual
     // occlusion may lift the lens immediately.
-    const delta = Math.max(0, brace * (1 - looking) - rise)
-    const limitTilt = this.fresh || dt < 0 ? Math.PI : dt * 1.36
-    this.lift = clamp(follow(this.lift, delta, 6), this.lift - limitTilt, this.lift + limitTilt)
+    const delta = Math.max(0, brace * (1 - looking) - rise, Math.atan2(high + forecast, back) - rise)
+    const limitTilt = this.fresh || dt < 0 ? Math.PI : dt * (delta > this.lift ? 1.79 : 1.36)
+    this.lift = clamp(
+      follow(this.lift, delta, delta > this.lift ? 14 : 6),
+      this.lift - limitTilt,
+      this.lift + limitTilt,
+    )
     this.lift = Math.max(Math.atan2(high + extra, back) - rise, Math.min(1.54 - rise, this.lift))
     const elevation = rise + this.lift
     const cos = Math.cos(elevation),

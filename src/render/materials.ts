@@ -79,6 +79,25 @@ fn disk(d:vec3f,sun:vec3f,day:f32,f:f32)->vec3f {
   let glow=vec3f(1.,.82,.48)*(.47*pow(f,20.)+.41*pow(f,340.)+(1.-smoothstep(.037,.0385,sunDist)))*day;
   return glow+vec3f(.98,.89,.67)*.17*(1.-smoothstep(.0008,.0028,abs(sunDist-.064)))*day;
 }
+// Eye-space attenuation alone leaves the far edge of the height field
+// visible below the ocean horizon. The dome and rock converge to the
+// same light returned by a deep column. Beams converge on the refracted
+// sun, with the phase carried slowly across the ray by surface waves.
+fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f)->vec3f {
+ let day=climate.y;
+ let time=climate.w;
+ let channel=normalize(vec3f(sun.x*.71,.74+sun.y*.22,sun.z*.71));
+ let across=normalize(vec3f(-channel.z,.0,channel.x));
+ let fan=dot(d,across)/(.68+abs(d.y));
+ let u=20.*fan+.121*dot(eye,across);
+ let stream=sin(u+.13*time)+.49*cos(1.71*u-.16*time)+.25*sin(2.78*u+.21*time);
+ let beam=smoothstep(.35,1.3,stream)+.27*smoothstep(.5,.91,cos(4.2*u+.119*time));
+ let direct=clamp(dot(channel,d),.0,1.);
+ let air=clamp(.65+.83*d.y-.009*lens,0.,1.);
+ let silt=mix(vec3f(.012,.103,.288),vec3f(.037,.706,.684),air);
+ let glint=(.051+.16*beam+.29*direct)*max(.0,d.y+.58)*smoothstep(.0,16.,lens);
+ return silt*(.39+.61*day)+vec3f(.555,.969,.814)*glint*day;
+}
 `
 const skyCode =
   `
@@ -111,8 +130,9 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   c=mix(c,copper+(.161*rim+.095*high)*clear+.24*sun.y+.019*skyTex.z,.83*heat);
   c+=disk(d,sun,day,f);
   let under=step(.01,media.x)*smoothstep(.0,1.08,media.x-eye.y);
-  let sea=mix(vec3f(.018,.226,.32),vec3f(.6,.958,.906),smoothstep(.0,.93,h+.14*skyTex.g));
-  c=mix(c,sea+warm*.39*pow(f,11.),under);
+  if(under>.0){
+    c=mix(c,inWater(d,eye,sun,media.x-eye.y,climate),under);
+  }
   let stargrid=d.xz*410./(.9+h);
   let stars=step(.994,rand2(floor(stargrid)))*(1.-smoothstep(.0,.32,length(fract(stargrid)-.5)));
   c+=(1.-day)*stars*smoothstep(.04,.31,h)*(1.-cloud);
@@ -153,7 +173,7 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
 
 const rockCode =
   `
-fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,frame:vec4f,impact:vec4f,
+fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
    patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
@@ -327,37 +347,12 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let furrowLight=mix(vec3f(.997,.956,.762),vec3f(.951,1.,1.),snow+frozen+water);
   c=mix(c,scratchColor,print.x*(.72+.21*seam));
   c=mix(c,furrowLight*(1.-.24*shadow),print.y*(.29+.12*grainIce+.48*snow));
-  // Back-project the sun ray onto a simplified figure. Contact shadows
-  // follow the two sole probes. A bank tilts the wing in the light and
-  // a spread mantle casts a much broader shadow than a folded one.
+  // A receiver on any slope shares the projected silhouette of the live
+  // drawn mesh. Two shorter-range probes retain contact in deep shade.
   let rel=p.xz-scout.xy;
   let gap=scout.z-p.y;
-  let dirSun=sun.xz/max(.56,sun.y);
-  let base=rel+gap*dirSun;
-  if(gap> -1.93 && gap<34. && dot(base,base)<28.) {
-    let right=frame.xy;
-    let ahead=vec2f(right.y,-right.x);
-    let bend=frame.z;
-    let soar=frame.w;
-    let blur=.056+max(0.,gap)*.044;
-    let hips=right*(.086*bend)-dirSun*(.89-.11*abs(bend));
-    let neck=hips+.31*bend*right+(.089+.34*soar)*ahead-(.57-.29*soar)*dirSun;
-    let spine=neck-hips;
-    let part=clamp(dot(base-hips,spine)/max(.001,dot(spine,spine)),0.,1.);
-    let body=length(base-hips-part*spine);
-    let head=length(base-neck+.156*dirSun-.073*ahead);
-    let flesh=max(1.-smoothstep(.078,.173+blur,head),1.-smoothstep(.088,.171+.058*part+blur,body));
-    let heel=hips-(.83*soar+.24)*ahead+.66*(1.-soar)*dirSun;
-    let leg=heel-hips;
-    let shin=clamp(dot(base-hips,leg)/max(.001,dot(leg,leg)),0.,1.);
-    let legs=1.-smoothstep(.041,.136+blur,length(base-hips-shin*leg));
-    let sail=right*.93+dirSun*bend*.45;
-    let wing=clamp(scout.w*1.17,0.,1.);
-    let span=mix(.29,2.1,wing);
-    let u=clamp(dot(base-neck,sail)/max(.16,dot(sail,sail)),-span,span);
-    let tip=abs(u)/span;
-    let trailing=length(base-neck-sail*u+ahead*(.07+.36*wing*tip*tip));
-    let cloth=1.-smoothstep(.035,.13+.38*wing*(1.-tip)+blur,trailing);
+  let base=rel+gap*sun.xz/max(.33,sun.y);
+  if(gap> -1.93 && gap<34. && dot(base,base)<64.) {
     var occlude=0.;
     if (dot(rel,rel)<4. && gap<2.) {
       let a1=p.xz-leftSole.xy;
@@ -368,7 +363,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     }
     let attenuation=smoothstep(-.08,.16,sun.y)*smoothstep(-1.93,-1.47,gap)*
       (1.-smoothstep(15.,34.,gap))/(1.+max(0.,gap)*.152);
-    let penumbra=max(max(flesh,legs),cloth)*attenuation*(.12+.88*clearSun);
+    let penumbra=castWeightHere*attenuation*(.12+.88*clearSun);
     c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.45*penumbra,0.,.82);
   }
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
@@ -396,7 +391,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let lens=max(0.,sea-eye.y);
     let waterDist=dist*clamp(max(depth,lens)/max(.001,abs(p.y-eye.y)),0.,1.);
     let absorption=exp(-waterDist*vec3f(.061,.018,.012));
-    let silt=mix(vec3f(.012,.111,.251),vec3f(.019,.683,.662),clamp(.65+.83*d.y-.009*lens,0.,1.));
+    let silt=inWater(d,eye,sun,lens,climate);
     let caustic=p.xz+sun.xz*depth*.72;
     let swell=sin(.48*caustic.x+.2*caustic.y+3.1*wash+.56*climate.w)+
        .69*cos(.43*caustic.y-.73*caustic.x-.79*climate.w);
@@ -404,15 +399,9 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let net=1.-smoothstep(.0,.051+min(.18,fwidth(line)),line);
     let bottom=smoothstep(.0,.91,depth);
     let refraction=clearSun*day*bottom*exp(-depth*.032)*(.61*net+.132*max(0.,swell));
-    let channel=normalize(vec3f(sun.x*.71,.74+sun.y*.22,sun.z*.71));
-    let sunward=clamp(dot(channel,d),.0,1.);
-    let flood=dot(d,normalize(vec3f(-channel.z,.0,channel.x)))/(.7+abs(d.y));
-    let stream=sin(21.*flood+.16*climate.w+.21*eye.x)+.42*cos(37.*flood+.081*eye.z-.22*climate.w);
-    let beam=smoothstep(.51,1.27,stream)+.4*smoothstep(.72,.93,cos(81.*flood+.19*climate.w));
-    let luminous=(.033+.117*beam+.193*sunward)*max(.0,d.y+.58)*smoothstep(.0,18.,lens);
     let rockTint=mix(vec3f(.146,.688,.725),vec3f(.46,1.,.876),crisp);
     let material=mix(c,c*rockTint+.044*grainIce,bottom*.71)+refraction*vec3f(.53,.71,.47);
-    c=mix(silt*(.44+.56*day),material,absorption)+vec3f(.48,.96,.79)*luminous*day;
+    c=mix(silt,material,absorption);
     let surf=(1.-smoothstep(.0,.24,abs(p.y-sea)+.15*wash))*(1.-smoothstep(62.,168.,dist));
     c=mix(c,vec3f(.87,1.,.91),.54*surf);
   }
@@ -432,7 +421,6 @@ export class Pigments {
   readonly fabric = uniform(new Vector2())
   readonly soles = [uniform(new Vector3()), uniform(new Vector3())]
   readonly scout = uniform(new Vector4())
-  readonly cast = uniform(new Vector4())
   readonly impact = uniform(new Vector4())
   readonly focus = uniform(new Vector2())
   readonly sun = uniform(new Vector3())
@@ -544,6 +532,21 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
     )
     const region = this.impressions.region
     const localUV = positionWorld.xz.sub(region.xy).mul(region.z)
+    const receiver = positionWorld.xz
+      .sub(this.scout.xy)
+      .add(this.scout.z.sub(positionWorld.y).mul(this.sun.xz).div(max(0.33, this.sun.y)))
+    const castUV = receiver.mul(1 / 36).add(0.5)
+    const penumbra = max(this.scout.z.sub(positionWorld.y), 0)
+      .mul(0.034)
+      .add(0.024)
+      .mul(1 / 36)
+    const tap = (x: number, y: number) =>
+      texture(this.impressions.plate.texture, castUV.add(penumbra.mul(vec2(x, y)))).b
+    const silhouette = tap(-0.78, -0.46)
+      .add(tap(0.46, -0.78))
+      .add(tap(0.78, 0.46))
+      .add(tap(-0.46, 0.78))
+      .mul(0.25)
     m.colorNode = shader<'vec3'>(
       // Only compile the relevant pigment stack. Uniform branches
       // would evaluate both sets of terrain chemistry on some backends.
@@ -565,7 +568,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       this.debug,
       varying(float(t)),
       this.scout,
-      this.cast,
+      silhouette,
       this.impact,
       broad,
       grain,

@@ -15,10 +15,11 @@ import {
   Vector4,
   type WebGPURenderer,
 } from 'three/webgpu'
-import { attribute, positionGeometry, uniform, varying } from 'three/tsl'
+import { attribute, positionGeometry, uniform, varying, modelWorldMatrix, vec4 } from 'three/tsl'
 import { MARKS, type Marks } from '../core/marks'
 import { HZ } from '../core/time'
-import { shader } from './materials'
+import { shader, type Pigments } from './materials'
+import type { Traveler } from './traveler'
 
 // Draw each scratch once onto a small overhead field sampled by printRock.
 // It cannot float above the actual triangles, even over a sharp change in
@@ -71,6 +72,18 @@ export class Impressions {
   private readonly ink = new InstancedBufferAttribute(new Float32Array(MARKS * 4), 4).setUsage(
     DynamicDrawUsage,
   )
+  private caster?: Mesh
+  private readonly castMaterial = new MeshBasicNodeMaterial({
+    depthWrite: false,
+    depthTest: false,
+    side: DoubleSide,
+    forceSinglePass: true,
+    transparent: true,
+    blending: CustomBlending,
+    blendEquation: MaxEquation,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+  })
   private active?: Marks
   private revision = -1
   private visible = false
@@ -94,9 +107,37 @@ export class Impressions {
     this.scene.add(mesh)
     this.camera.position.z = 1
   }
-  update(m: Marks, x: number, z: number, seconds: number) {
+  // The footprint target has a spare blue channel. Project this frame's
+  // real wrists, boots, hat and cloth along the sun into a small portion
+  // of it. Reuse the live vertex and index buffers, including their depth
+  // corrections. The terrain reads this plate along the same light ray.
+  bind(traveler: Traveler, palette: Pigments) {
+    const m = this.castMaterial
+    const model = traveler.mesh
+    m.vertexNode = shader<'vec4'>(
+      `
+fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
+  let local=(rotation*vec4f(p,0.)).xyz;
+  let plane=local.xz-sun.xz/max(.33,sun.y)*(local.y+.012);
+  return vec4f(plane*vec2f(2.,-2.)/36.,.5,1.);
+}`,
+      model.material.positionNode!,
+      modelWorldMatrix,
+      palette.sun,
+    )
+    m.colorNode = vec4(0, 0, 1, 1)
+    this.caster = new Mesh(model.geometry, m)
+    this.caster.frustumCulled = false
+    this.scene.add(this.caster)
+  }
+  update(m: Marks, x: number, z: number, seconds: number, traveler: Traveler, clearance: number) {
     const t = seconds * HZ
-    this.visible = m.count > 0 && m.expires >= t
+    const prints = m.count > 0 && m.expires >= t
+    if (this.caster) {
+      this.caster.quaternion.copy(traveler.mesh.quaternion)
+      this.caster.visible = traveler.world.sun.y > 0 && clearance < 38
+    }
+    this.visible = prints || !!this.caster?.visible
     if (!this.visible) {
       this.geometry.instanceCount = 0
       return
@@ -104,14 +145,14 @@ export class Impressions {
     const scale = 1 / 36
     const px = this.plate.width * scale
     this.region.value.set(Math.round(x * px) / px, Math.round(z * px) / px, scale, t)
-    if (this.active !== m || this.revision !== m.revision) {
+    if (prints && (this.active !== m || this.revision !== m.revision)) {
       this.active = m
       this.revision = m.revision
       this.segments.array.set(m.segments)
       this.ink.array.set(m.ink)
       this.ink.needsUpdate = this.segments.needsUpdate = true
     }
-    this.geometry.instanceCount = m.count
+    this.geometry.instanceCount = prints ? m.count : 0
   }
   async warm(r: WebGPURenderer) {
     r.setRenderTarget(this.plate)
@@ -134,6 +175,7 @@ export class Impressions {
   dispose() {
     this.scene.clear()
     this.material.dispose()
+    this.castMaterial.dispose()
     this.geometry.dispose()
     this.plate.dispose()
   }

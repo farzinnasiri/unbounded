@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { synthesize } from '../src/core/atlas'
+import { rideInput } from '../src/core/ride'
 import { Vector3 } from 'three/webgpu'
 import { defaults, preferences } from '../src/core/config'
 import { angle, set, unit } from '../src/core/math'
@@ -30,6 +32,31 @@ describe('chase camera', () => {
     c.reset()
     frame()
     expect(Math.abs(angle(bearing() - s.p.yaw))).toBeLessThan(0.02)
+  })
+  it('sees through the first inside turn on the steep shelf in sea 49', () => {
+    // Preserve this earlier launch even if the preferred spawning depth changes.
+    const w = new World(synthesize(49))
+    const c = new ChaseCamera()
+    const s = new Simulation(w, { x: -32, y: w.sea - 11.25, z: -452, yaw: 4.50109134628793 }, 0.5)
+    let clearance = Infinity
+    for (let i = 0; i < 1620; i++) {
+      const t = Math.floor(i / 30)
+      const input = rideInput(w.spec.family, t)
+      input.jump = i % 977 < 49
+      input.tune = 0.5 + 0.42 * Math.sin(t * 0.16)
+      s.step(input)
+      s.step(input)
+      const p = s.p
+      c.update(w, p, preferences, 1 / 60, 402 / 874)
+      const eye = c.lens.position
+      for (let k = 1; k <= 37; k++) {
+        const f = k / 37
+        const base = p.y + 1.02 - 0.185 * p.landing
+        const floor = w.height(p.x + f * (eye.x - p.x), p.z + f * (eye.z - p.z))
+        clearance = Math.min(clearance, base + f * (eye.y - base) - floor)
+      }
+    }
+    expect(clearance).toBeGreaterThan(0.12)
   })
   it('eases through the downhill reversal when the stick is released', () => {
     for (const grade of [1.6, 3.3]) {

@@ -16,6 +16,7 @@ import { Traveler } from './traveler'
 import { Pigments } from './materials'
 import { Impressions } from './impressions'
 import { Ocean } from './ocean'
+import { Littoral } from './littoral'
 import { Weather } from './weather'
 import { Air } from './air'
 import { Clouds } from './clouds'
@@ -36,6 +37,7 @@ export class Landscape {
   readonly impressions = new Impressions()
   readonly weather?: Weather
   readonly ocean?: Ocean
+  readonly littoral: Littoral
   readonly air?: Air
   readonly clouds?: Clouds
   private overlay?: Inspector
@@ -49,6 +51,9 @@ export class Landscape {
     const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas, this.impressions))
     this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
+    this.impressions.bind(this.traveler, m)
+    this.littoral = new Littoral(world, m)
+    this.scene.add(this.littoral.mesh)
     this.passage = new Passage(world, m)
     if (world.sea > 0.01) {
       this.ocean = new Ocean(m)
@@ -107,17 +112,15 @@ export class Landscape {
     const cam = this.camera.lens
     const focus = this.camera.manual ? cam.position : p
     this.ocean?.update(cam.position.x, cam.position.z, cam.far)
+    this.littoral.update(focus.x, focus.z, p, cam, o.quality, dt <= 0)
     this.air?.update(focus.x, focus.z, cam, dt <= 0)
     this.clouds?.update(focus.x, focus.z, o.quality)
+    if (this.clouds)
+      this.clouds.mesh.visible = this.world.sea <= 0.01 || cam.position.y > this.world.sea - 1.3
     this.terrain.update(focus.x, focus.z, o.distance)
     this.terrain.cull(cam)
     m.scout.value.set(p.x, p.z, p.y, p.spread * p.airborneBlend)
-    m.cast.value.set(
-      Math.cos(p.yaw),
-      Math.sin(p.yaw),
-      p.roll + 0.43 * p.carveLoad,
-      p.airborneBlend * this.world.wing,
-    )
+
     // Use a shallow ripple speed for the brine sheet. Launch intensity
     // follows the velocity normal to the surface, even on a vertical drop.
     const impact = sim.impactPosition,
@@ -132,7 +135,7 @@ export class Landscape {
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
     this.traveler.update(p, wind, sim.n, time, cam, o.traveler)
-    this.impressions.update(trace.marks, p.x, p.z, time)
+    this.impressions.update(trace.marks, p.x, p.z, time, this.traveler, p.clearance)
     this.passage.tracks.update(trace, time, this.traveler.tips, p)
     this.passage.flecks.update(p, trace, time, wind, o.reducedMotion || !!this.camera.manual)
   }
@@ -150,6 +153,7 @@ export class Landscape {
     }
     if (this.overlay) this.overlay.mesh.visible = !enabled && this.debugging
     this.passage.root.visible = !enabled
+    this.littoral.mesh.visible = !enabled
     if (this.weather) this.weather.mesh.visible = !enabled
     this.terrain.setMaterial(enabled ? m.reflected : m.terrain)
     m.dome.position.copy(enabled ? this.virtual.position : c.position)
@@ -211,6 +215,7 @@ export class Landscape {
     this.passage.dispose()
     this.impressions.dispose()
     this.ocean?.dispose()
+    this.littoral.dispose()
     this.air?.dispose()
     this.clouds?.dispose()
     this.weather?.dispose()

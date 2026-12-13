@@ -55,7 +55,7 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
     color=mix(blue,glaze,window);
     let crest=(.184*glare+.073*lobe+.032*lip+.19*sunward+.149*swell.y)*near;
     color+=crest*warm;
-    opacity=.972-.347*window;
+    opacity=(.963-.347*window)*(1.-smoothstep(27.,127.,ray));
   }
   color=mix(vec3f(.27,.612,.673),color,near);
   return vec4f(toLinear(color*(.42+.58*day)),opacity);

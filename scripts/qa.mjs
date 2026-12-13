@@ -885,6 +885,14 @@ try {
         ),
       )
       assert.equal(now.recoveries, 0)
+      const depth = reef.tide - now.pose.y
+      if (name === '02-dive') assert.ok(depth > 15 && now.pose.vy < -4, 'trim down should dive')
+      if (name === '03-kick')
+        assert.ok(now.pose.vy > 5 && now.pose.immersion > 0.99, 'first kick reverses the dive')
+      if (name === '05-breach')
+        assert.ok(Math.abs(depth) < 1 && now.pose.immersion > 0.05 && now.pose.immersion < 0.95)
+      if (name === '06-air') assert.ok(depth < -1 && now.pose.immersion < 0.01)
+      if (name === '08-depth') assert.ok(depth > 3 && now.pose.immersion > 0.99)
       await snapshot(name)
       await json(name, now)
     }

@@ -34,7 +34,7 @@ fn tuft(local:vec3f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  return center.xyz+drift+(basis[0].xyz*x+basis[1].xyz*y)*crop;
 }`
 const light = `
-fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f,sun:vec3f,grain:vec4f,focus:vec2f,shade:f32)->vec4f {
+fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f,sun:vec3f,grain:vec4f,focus:vec2f,shade:f32,media:vec2f)->vec4f {
  let q=local*1.4;
  let crown=q+vec2f(.16*asin(q.x*.68),0.);
  let lean=.14*sin(3.*life.y);
@@ -43,7 +43,8 @@ fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  let h=vec2f(q.x+.643,q.y+.065)*vec2f(1.67,1.53);
  let l=vec2f(q.x-.067,q.y+.485)*vec2f(.87,2.52);
  let d=distance(center.xyz,eye);
- let window=(1.-smoothstep(288.,398.,distance(gust.zw,focus)));
+ let openAir=1.-step(.01,media.x)*(1.-smoothstep(-1.3,1.3,eye.y-media.x));
+ let window=(1.-smoothstep(288.,398.,distance(gust.zw,focus)))*openAir;
  let near=smoothstep(.71,2.4,d/center.w);
  let speck=grain.x-.5;
  let fleck=grain.y-.5;
@@ -61,6 +62,8 @@ fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  c=mix(c,vec3f(.922,.939,.719),.84*milk);
  c=mix(c,vec3f(1.,.895,.554),.98*rim+.27*smoothstep(.66,.93,r));
  c=mix(c,vec3f(.41,.736,.753),.68*smoothstep(121.,440.,d));
+ let steam=mix(vec3f(.207,.043,.115),vec3f(1.,.733,.457),r);
+ c=mix(c,steam+.198*rim,media.y);
  let luma=mix(vec3f(.072,.086,.2),vec3f(1.),t.y);
  let alpha=smoothstep(-.16,.09,body)*(.56+.44*v)*life.z;
  return vec4f(c*luma*mix(vec3f(1.),vec3f(.35,.68,.88),shade),alpha*near*window);
@@ -125,6 +128,7 @@ export class Clouds {
       texture(palette.print, uv),
       palette.focus,
       varying(palette.atlas.sunlight.at(center.xyz).x),
+      palette.media,
     )
     this.mesh = new Mesh(geo, m)
     this.mesh.frustumCulled = false
