@@ -159,6 +159,16 @@ export class World implements Environment {
   // completely before it can leave the 3x3 neighbourhood. The field flares
   // underwater to form sloping launch ramps between the steeper break faces.
   private shelf(x: number, z: number, bed: number, flute: number, fine: number, region: number) {
+    if (bed < 0 && this.spec.geothermal > 0.61) {
+      // As the top congeals the broken crust lifts out of the fluid.
+      // Keep the deep channel bed between plates for heat transfer.
+      const depth = -bed
+      const skin = fissure(x, z, this.spec.seed)
+      const cool = smooth(0.61, 0.93, this.spec.geothermal) * smooth(0, 3.8, depth)
+      const ledge = 0.76 + 3.68 * smooth(-0.59, 0.48, flute + 0.23 * fine + 0.23 * region)
+      const lift = depth * smooth(0.031, 0.28, skin) + ledge * smooth(0.223, 0.51, skin)
+      return bed + cool * lift
+    }
     const pack = this.pack
     if (!pack || bed >= this.sea + 2) return bed
     const a = this.air
@@ -364,7 +374,7 @@ export class World implements Environment {
         (1 - smooth(-0.84, 1.52, bed)) *
         (0.36 + 0.64 * clamp(-bed * 0.077))
       if (vent > 0) {
-        const fault = fissure(x - a.x * lee, z - a.z * lee, bed)
+        const fault = fissure(x - a.x * lee, z - a.z * lee, s.seed)
         vent *= Math.min(14, s.convection) * reach * (1.35 - 0.63 * smooth(0.085, 0.39, fault))
       }
     }

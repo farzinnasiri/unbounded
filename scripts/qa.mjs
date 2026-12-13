@@ -1724,7 +1724,8 @@ try {
           salinity: 0,
           hour: 17.6,
         },
-        pan,
+        // Open melt between two raised pieces of basalt, same salt seed.
+        { x: -352, z: -28, yaw: 0 },
       ],
     ]) {
       await api('pause')
@@ -1764,6 +1765,27 @@ try {
         await snapshot(name + '-pause')
       }
       await api('camera', null)
+    }
+    await api('discover', 6)
+    const caldera = new World(synthesize(6))
+    for (const [x, side, material] of [
+      [-470, 1, 'Lava'],
+      [-458, -1, 'Rock'],
+    ]) {
+      const z = -380
+      await api('place', { x, y: caldera.height(x, z), z, yaw: side * 1.55 }, { x: 0, y: 0, z: 0 })
+      const q = await api('state')
+      assert.equal(q.surface.material, material)
+      const gpu = await api('compareTerrain')
+      assert.ok(gpu.count >= 5000 && gpu.max < 0.16 && gpu.near < 0.03, JSON.stringify(gpu))
+      console.log(
+        'Caldera',
+        material,
+        gpu.count,
+        'samples, worst error in mm',
+        (gpu.max * 1000).toFixed(2),
+      )
+      await snapshot('caldera-' + material)
     }
   } else if (mode === 'replay') {
     // The test context is disposable. Keep device metadata outside the page.

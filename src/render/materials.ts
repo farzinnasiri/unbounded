@@ -1,3 +1,4 @@
+import { fractureField } from './caldera'
 import {
   BackSide,
   Color,
@@ -228,7 +229,7 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f,pack:f32,level:f32)->
 const rockCode =
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
-   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f,ink:texture_2d<f32>,inkSampler:sampler) -> vec3f {
+   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f,stoneKey:u32,ink:texture_2d<f32>,inkSampler:sampler) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
@@ -455,23 +456,24 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   // Fractured plates above a hotter, slower-moving channel.
   // Local grain breaks the rim. It never determines the path by itself.
   let t=climate.w;
-  let fault=vec2f(.036*p.x+.021*p.z+.021*a.z,.048*p.z-.022*p.x+.017*a.z);
-  let u=fault.x;
-  let v=fault.y;
-  let strainHeat=sin(1.38*v-.47*u)+.83*sin(.7*u+.9*v);
-  let shear=sin(1.27*u+1.53*strainHeat)+.41*sin(2.27*v+.74*strainHeat);
-  let joint=sin(2.01*v+.56*strainHeat)+.37*sin(1.71*u+.033*a.z);
-  let vein=min(abs(shear),abs(joint)*1.87+.12+.122*sin(1.04*u+.87*v));
-  let flux=sin(3.1*u-.39*t+2.18*v+.61*sin(1.73*v+.66*t));
-  let aaRiver=min(.17,fwidth(vein));
+  let hotJoint=coolingJoints(p.xz,stoneKey);
+  let u=.047*p.x+.019*p.z;
+  let v=.053*p.z-.028*p.x;
+  let vein=hotJoint.x;
+  let joint=hotJoint.z;
+  let flux=sin(1.02*u-.53*t+1.24*v+3.91*joint+.61*sin(1.73*v+.36*t));
+  let aaRiver=min(.15,fwidth(vein));
   let rind=dot(surfaceGrain.xy-vec2f(.5),vec2f(.16,.21));
-  let hot=1.-smoothstep(.082,.201+aaRiver,vein+.079*wash+.09*chip+rind*close);
-  let skinLight=1.-smoothstep(.065,.39,vein);
-  let channel=hot*(.78+.18*flux+.108*wash+.163*smoothstep(-.4,.4,joint)-.62*rind*close);
-  let ember=clamp(magma*(.01+.31*skinLight+.79*channel+.06*seam),0.,1.);
-  let clinker=vec3f(.061,.048,.118)+vec3f(.35,.076,.031)*skinLight*magma;
-  let baked=mix(vec3f(.135,.076,.152),vec3f(.652,.215,.106),.92*crisp);
-  let basalt=mix(baked,clinker,magma)+.16*slip+.113*dry+.065*chip;
+  let scum=vein+.146*wash+.175*chip+.67*rind*close+.087*slip+.039*flux;
+  let hot=1.-smoothstep(.056,.175+aaRiver,scum);
+  let skinLight=1.-smoothstep(.0,.326,vein);
+  let channel=hot*(.68+.21*flux+.129*wash+.187*smoothstep(-.4,.4,joint)-.62*rind*close);
+  let ember=clamp(magma*(.027+.396*skinLight+.86*channel+.087*seam),0.,1.);
+  let clinker=vec3f(.041,.045,.112)+vec3f(.34,.051,.041)*skinLight*magma;
+  let iron=clamp(.19+.26*direct+.31*crisp+.17*smoothstep(-.13,.53,direct+.14*wash+.09*chip),0.,1.);
+  let baked=mix(vec3f(.19,.109,.203),vec3f(.69,.215,.105),iron);
+  let cold=mix(vec3f(.087,.06,.153),vec3f(.282,.169,.207),crisp*.83+.14*joint);
+  let basalt=mix(mix(cold,baked,smoothstep(3.,39.,p.y)),clinker,magma)+.16*slip+.113*dry+.065*chip;
   c=mix(c,basalt+vec3f(.25,.056,.039)*splits+.13*floorBand*wall,heat*.98);
   let overcast=smoothstep(.56,.62,clouds.r+.16*(clouds.g-.5));
   c*=mix(1.,.81,overcast*(.35+.65*loom));
@@ -662,7 +664,9 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   if (debug.y>.5) { c=mix(c,.5+.48*cos(log2(pitch)*2.+vec3f(0,2,4)),.44)+phase*.19; }
   return toLinear(c);
 }
-` + skyLight
+` +
+  skyLight +
+  fractureField
 
 export class Pigments {
   readonly print = paper()
@@ -884,6 +888,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       arch ? vec2(mark.a, mark.g) : mark.rg,
       localUV,
       this.optics,
+      uniform(s.seed, 'uint'),
       paperMap,
       sampler(paperMap),
     )

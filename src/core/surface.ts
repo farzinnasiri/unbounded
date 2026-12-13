@@ -1,6 +1,5 @@
 import type { Signature } from './config'
-import { sin } from './numeric'
-import { clamp, dot, mix, smooth, type V3 } from './math'
+import { cell, clamp, dot, mix, smooth, type V3 } from './math'
 
 // A contact is a mixture. The name is only for diagnostics. Steering,
 // drag, footsteps and pigment all use the continuous amounts.
@@ -16,17 +15,32 @@ export function substance(m: Surface) {
   return 'Rock'
 }
 
-// Extension and shear split a hot basin into a slower cooling crust
-// and connected runs of exposed melt. The bed includes the depth of
-// the buried basin, so moving a ridge bends both the cracks and vents.
-// Kept in step with the two fault coordinates in printRock.
-export function fissure(x: number, z: number, bed: number) {
-  const u = 0.036 * x + 0.021 * z + 0.021 * bed
-  const v = 0.048 * z - 0.022 * x + 0.017 * bed
-  const slip = sin(1.38 * v - 0.47 * u) + 0.83 * sin(0.7 * u + 0.9 * v)
-  const shear = sin(1.27 * u + 1.53 * slip) + 0.41 * sin(2.27 * v + 0.74 * slip)
-  const joint = sin(2.01 * v + 0.56 * slip) + 0.37 * sin(1.71 * u + 0.033 * bed)
-  return Math.min(Math.abs(shear), Math.abs(joint) * 1.87 + 0.12 + 0.122 * sin(1.04 * u + 0.87 * v))
+// Linear interpolation over a skew triangular lattice keeps the sharp
+// changes of direction where fractures cross. Two wavelengths give
+// broad runs of melt and the subsidiary cracks between pieces of crust.
+// Mirror in render/caldera.ts for the height kernel and fragment shader.
+function stress(seed: number, u: number, v: number) {
+  const x = Math.floor(u),
+    z = Math.floor(v)
+  const a = u - x,
+    b = v - z
+  const side = a > b ? cell(seed, x + 1, z) : cell(seed, x, z + 1)
+  return (
+    (cell(seed, x, z) * (1 - Math.max(a, b)) +
+      side * Math.abs(a - b) +
+      cell(seed, x + 1, z + 1) * Math.min(a, b)) /
+      2147483648 -
+    1
+  )
+}
+export function fissure(x: number, z: number, seed: number) {
+  const u = 0.0097 * x + 0.0053 * z
+  const v = 0.0141 * z - 0.0043 * x
+  const seam = stress(seed + 83, u, v)
+  const chip = stress(seed + 84, 0.0223 * x - 0.019 * z, 0.0281 * z + 0.0218 * x)
+  const cut = Math.abs(seam + 0.184 * chip)
+  const branch = 1.47 * Math.abs(chip) + 0.089 + 0.156 * Math.abs(seam)
+  return Math.min(cut, branch)
 }
 
 // Salt depresses the freezing point in the basin. Upland snow is
@@ -56,7 +70,7 @@ export function classify(
   const hold = smooth(0.68, 0.977, n.y + 0.18 * drift)
   const snow = smooth(0.18, 0.83, s.precipitation) * (1 - smooth(-2.2, 1.8, temp)) * (1 - heat)
   out.temperature = temp
-  out.melt = magma > 0 ? magma * (1 - 0.61 * smooth(0.061, 0.4, fissure(x, z, bed))) : 0
+  out.melt = magma > 0 ? magma * (1 - 0.61 * smooth(0.061, 0.4, fissure(x, z, s.seed))) : 0
   out.brine = wet * (1 - frozen)
   out.powder = (1 - pool) * snow * hold * smooth(0.036, 1.25, alt)
   out.ice = wet * frozen + (1 - pool) * snow * (1 - hold) * smooth(0.37, 0.68, n.y) * 0.86

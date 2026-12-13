@@ -1,3 +1,4 @@
+import { fractureField } from './caldera'
 import { StorageBufferAttribute, Vector4, type WebGPURenderer, type Node } from 'three/webgpu'
 import {
   Fn,
@@ -65,7 +66,7 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle
  if(raw<=0.){
    let old=resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);
    let base=scale*faultBlock(offset,seed,mantle.z,hardness,erosion,fluting,fine,old,mantle.w);
-   return packIce(xz,wind,seed,ice,rock.w,base,fluting,fine,region);
+   return formShelf(xz,wind,seed,ice,rock.w,base,fluting,fine,region,mantle.y);
  }
  let bank=raw*raw/(.44+raw);
  let stratum=smoothstep(.17,.57,raw);
@@ -80,7 +81,7 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle
  let tip=max(0.,strata-1.12);
  let old=resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
  let base=scale*faultBlock(offset,seed,mantle.z,hardness,erosion,fluting,fine,old,mantle.w);
- return packIce(xz,wind,seed,ice,rock.w,base,fluting,fine,region);
+ return formShelf(xz,wind,seed,ice,rock.w,base,fluting,fine,region,mantle.y);
 }
 // Mirrored in core/province.ts. 'offset' is aligned to the prevailing shear.
 fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,grain:f32,base:f32,datum:f32)->f32{
@@ -127,7 +128,15 @@ fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,gr
  return mix(base,max(base,rock),blend);
 }
 // Keep the bevel, submerged heel and freeboard in sync with World.shelf.
-fn packIce(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:f32,fine:f32,region:f32)->f32{
+fn formShelf(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:f32,fine:f32,region:f32,heat:f32)->f32{
+ if(bed < 0. && heat > .61){
+   let depth=-bed;
+   let skin=coolingJoints(xz,seed).x;
+   let cool=smoothstep(.61,.93,heat)*smoothstep(0.,3.8,depth);
+   let ledge=.76+3.68*smoothstep(-.59,.48,flute+.23*fine+.23*region);
+   let lift=depth*smoothstep(.031,.28,skin)+ledge*smoothstep(.223,.51,skin);
+   return bed+cool*lift;
+ }
  let pack=ice.x;
  let sea=ice.y;
  if(pack<=0. || bed>=sea+2.){return bed;}
@@ -247,7 +256,7 @@ export class HeightAtlas {
     const mantle = uniform(new Vector4(s.uplift, s.geothermal, w.stress, w.faultLine))
     const ice = vec2(uniform(w.pack), uniform(w.sea))
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
-    const deposit = wgslFn<Node[]>(bedCode)
+    const deposit = wgslFn<Node[]>(bedCode + fractureField)
     const bed = (coords: Node<'vec2'>) =>
       deposit(coords, seed, laws, strata, scale, remaining, mantle, ice, ...waves) as Node<'float'>
     this.sunlight = new Sunlight(w, bed)

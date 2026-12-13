@@ -58,7 +58,9 @@ describe('shore streaming', () => {
     const seen = new Set<number>()
     for (const spec of [defaults.salt, defaults.wind, synthesize(5), synthesize(6), synthesize(47)]) {
       const world = new World(spec)
-      const start = world.launch()
+      // Caldera launches can be a hundred metres above the basin.
+      // Inspect a patch spanning the edge of a hot channel.
+      const start = spec.atlas === 6 ? { x: -470, z: -380 } : world.launch()
       const a = Math.floor(start.x / 12)
       const b = Math.floor(start.z / 12)
       for (let j = b - 3; j <= b + 3; j++) {
