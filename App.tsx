@@ -16,7 +16,15 @@ import { StatusBar } from 'expo-status-bar'
 import { useKeepAwake } from 'expo-keep-awake'
 import { defaults, type Signature } from './src/core/config'
 import { chartTitle } from './src/core/atlas'
-import { readJournal, currentSpot, storageKey, currentPage, pageFor, remember } from './src/core/journal'
+import {
+  arrival,
+  readJournal,
+  currentSpot,
+  storageKey,
+  currentPage,
+  pageFor,
+  remember,
+} from './src/core/journal'
 import { Game } from './src/runtime/game'
 import { Pad } from './src/ui/Pad'
 import { Lab, type Hud } from './src/ui/Lab'
@@ -93,9 +101,20 @@ function Play({ retry }: { retry: () => void }) {
         }
         Object.assign(session.options, book.options)
         session.resize(width, height, PixelRatio.get())
-        const page = currentPage(book)
+        const address = Platform.OS === 'web' ? new URL(window.location.href) : null
+        const world = address?.searchParams.get('world') ?? null
+        const choice = address?.searchParams.get('traveler') ?? null
+        const { page, traveler } = arrival(book, world, choice)
+        session.options.traveler = traveler
         await session.start(page.world, page.last)
         if (gone) return
+        if (address && (world !== null || choice !== null)) {
+          // Consume launch choices once. Refresh and offline reload should
+          // resume wherever the player went after opening the link.
+          address.searchParams.delete('world')
+          address.searchParams.delete('traveler')
+          window.history.replaceState(window.history.state, '', address.href)
+        }
         if (__DEV__) {
           const { attachProbe } = require('./src/runtime/probe') as typeof import('./src/runtime/probe')
           off = attachProbe(session)

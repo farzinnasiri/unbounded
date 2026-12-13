@@ -134,6 +134,7 @@ export function Wayfinder({
                 accessibilityRole="button"
                 key={f}
                 accessibilityLabel={titles[f]}
+                aria-pressed={current === f}
                 accessibilityState={{ selected: current === f }}
                 onPress={() => onWorld(journal.pages[f].world)}
                 style={({ pressed }) => [
@@ -166,6 +167,7 @@ export function Wayfinder({
                   key={id}
                   accessibilityRole="button"
                   accessibilityLabel={travelers[id]}
+                  aria-pressed={chosen}
                   accessibilityState={{ selected: chosen }}
                   onPress={() => onTraveler(id)}
                   style={({ pressed }) => [

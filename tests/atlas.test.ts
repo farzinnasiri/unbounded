@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { synthesize, chartTitle, region } from '../src/core/atlas'
 import { signature, defaults } from '../src/core/config'
-import { currentPage, remember, pageFor, readJournal, VISITS } from '../src/core/journal'
+import { arrival, currentPage, remember, pageFor, readJournal, VISITS } from '../src/core/journal'
 import { World } from '../src/core/world'
 import { Simulation, neutral, HZ } from '../src/core/sim'
 import { v3 } from '../src/core/math'
@@ -21,6 +21,24 @@ describe('discovering and revisiting worlds', () => {
       expect(() => synthesize(n)).toThrow()
       expect(() => signature({ ...defaults.salt, atlas: n })).toThrow()
     }
+  })
+  it('opens shared worlds without discarding law edits, marks, or the current stop on invalid links', () => {
+    const book = readJournal(null)
+    const home = remember(book, { ...synthesize(5), gravity: 4.71 }, spot)
+    home.mark = spot
+    remember(book, defaults.wind, spot)
+    expect(arrival(book, '5', 'kite')).toEqual({ page: home, traveler: 'kite' })
+    expect(arrival(book, 'salt', 'sirocco').page.world).toEqual(defaults.salt)
+    expect(arrival(book, '734', null).page.world).toEqual(synthesize(734))
+    expect(arrival(book, '0', 'constructor').traveler).toEqual(book.options.traveler)
+    for (const key of [null, '', '4294967296', '-1', '1e3', '1.5', 'https://invalid/'])
+      expect(arrival(book, key, '__proto__')).toEqual({
+        page: book.pages.wind,
+        traveler: book.options.traveler,
+      })
+    expect(book.current).toBe('wind')
+    expect(book.visits).toHaveLength(1)
+    expect(home.mark).toEqual(spot)
   })
   it('mixes air, cold, water and heat without selecting physical rules from the title', () => {
     const modes = new Set()

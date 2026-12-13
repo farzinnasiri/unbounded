@@ -28,7 +28,11 @@ for (const family of families) {
       sim.step(next(sim))
       const p = sim.p,
         v = speed(p)
-      if (!Number.isFinite(v) || p.y < world.height(p.x, p.z) - 0.00001)
+      if (
+        !Number.isFinite(v) ||
+        p.y < world.height(p.x, p.z) - 0.00001 ||
+        world.arches?.contains(p.x, p.y, p.z, 1.879)
+      )
         throw Error('Invalid simulation state at ' + sim.tick)
       if (p.grounded) grounded++
       if (before && !p.grounded) takeoffs++
@@ -37,7 +41,7 @@ for (const family of families) {
       streak = !p.grounded ? streak + 1 : 0
       drift = v < 1 ? drift + 1 : 0
       longest = Math.max(longest, streak)
-      maxAgl = Math.max(maxAgl, p.y - world.height(p.x, p.z))
+      maxAgl = Math.max(maxAgl, p.clearance)
       top = Math.max(top, v)
     }
     samples.push(performance.now() - start)

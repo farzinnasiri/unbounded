@@ -39,7 +39,7 @@ const html = (await readFile(file('index.html'), 'utf8'))
     `  <meta name="theme-color" content="#092534">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="description" content="Carve across salt flats. Unfold a wing in the lee of a ridge. Two worlds of motion.">
+    <meta name="description" content="Skate, swim and fly through worlds grown from wind, water, heat and stone.">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" href="/touch-192.png">
     <link rel="apple-touch-icon" href="/touch-180.png">

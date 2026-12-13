@@ -145,6 +145,7 @@ export function Destinations({ journal, visit }: Props) {
               key={s.atlas}
               accessibilityRole="button"
               accessibilityLabel={chartTitle(s)}
+              aria-pressed={selected}
               accessibilityState={{ selected }}
               onPress={() => visit(s)}
               style={({ pressed }) => [styles.choice, pressed && shared.dim]}

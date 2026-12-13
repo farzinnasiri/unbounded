@@ -880,6 +880,35 @@ const stepUI = async () => {
   assert.equal((await grabWorld()).world.seed, 412)
   console.log('Mark, lab, JSON, save, debug, HUD, capture and test camera passed')
 }
+async function testLinks() {
+  for (const [world, actor, title] of [
+    ['734', 'Sirocco', chartTitle(synthesize(734))],
+    ['wind', 'Ibis', 'Wind Loom'],
+    ['5', 'Kite', chartTitle(synthesize(5))],
+  ]) {
+    const address = new URL(url)
+    address.searchParams.set('world', world)
+    address.searchParams.set('traveler', actor.toLowerCase())
+    address.searchParams.set('check', '1')
+    await page.goto(address.href, { waitUntil: 'domcontentloaded' })
+    await controls.waitFor()
+    await page.getByText(title, { exact: true }).waitFor()
+    const result = new URL(page.url())
+    assert.equal(result.searchParams.get('check'), '1')
+    assert.ok(!result.searchParams.has('traveler') && !result.searchParams.has('world'))
+    await snapshot('link-' + world)
+    await page.getByLabel('Worlds', { exact: true }).click()
+    const selected = page.getByRole('button', { name: actor, exact: true })
+    await selected.waitFor()
+    assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+    if (!production) {
+      const current = await api('state')
+      assert.equal(current.options.traveler, actor.toLowerCase())
+      assert.equal(String(current.world.atlas ?? current.world.family), world)
+    }
+  }
+  console.log('Opened all three travelers by link, preserving other query parameters')
+}
 try {
   await open()
   console.log(
@@ -891,6 +920,7 @@ try {
   if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
+  else if (mode === 'links') await testLinks()
   else if (mode === 'discover') await discoveries()
   else if (mode === 'journey') await journey()
   else if (mode === 'arches') {
@@ -1162,6 +1192,7 @@ try {
     await controls.waitFor()
     assert.ok(await page.getByText(chartTitle(synthesize(5)), { exact: true }).isVisible())
     assert.equal(await page.evaluate(() => typeof globalThis.__unbounded), 'undefined')
+    await testLinks()
     await context.setOffline(false)
     console.log('Offline app, switching, generated sea, restart, and release API boundary passed')
   } else {

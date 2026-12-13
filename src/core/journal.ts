@@ -1,4 +1,14 @@
-import { type Family, type Signature, type Options, preferences, defaults, signature } from './config'
+import { synthesize } from './atlas'
+import {
+  travelers,
+  type Attire,
+  type Family,
+  type Signature,
+  type Options,
+  preferences,
+  defaults,
+  signature,
+} from './config'
 import type { Simulation } from './sim'
 import { clamp } from './math'
 
@@ -30,6 +40,21 @@ export function currentPage(book: Journal) {
   return typeof book.current === 'number'
     ? (book.visits.find((p) => p.world.atlas === book.current) ?? book.pages.salt)
     : book.pages[book.current]
+}
+// A web link can select a destination and a traveler. Treat them like
+// taps on the sheet so a bookmark never overwrites an edited world.
+export function arrival(book: Journal, key: string | null, traveler: string | null) {
+  let page: Page = currentPage(book)
+  if (key === 'salt' || key === 'wind') page = book.pages[key]
+  else if (key && /^\d{1,10}$/.test(key) && Number(key) <= 0xffffffff) {
+    const world = synthesize(Number(key))
+    page = pageFor(book, world) ?? { world }
+  }
+  return {
+    page,
+    traveler:
+      traveler && Object.hasOwn(travelers, traveler) ? (traveler as Attire) : book.options.traveler,
+  }
 }
 export function remember(book: Journal, s: Signature, spot: Spot) {
   const page = pageFor(book, s) ?? { world: s }
