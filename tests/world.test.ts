@@ -111,6 +111,27 @@ describe('world fields', () => {
         expect(Math.abs(w.bed(x, z + delta) - w.bed(x, z - delta))).toBeLessThan(0.009)
       }
   })
+  it('links sediment and atmospheric tint to physical laws for either world family', () => {
+    const s = {
+      ...defaults.wind,
+      precipitation: 1,
+      erosion: 0.87,
+      hardness: 0.14,
+      salinity: 0.73,
+      temperature: -17,
+      density: 0.59,
+    }
+    const { optics } = new World(s)
+    const hard = new World({ ...s, hardness: 0.98 }).optics
+    expect(optics.silt).toBeGreaterThan(hard.silt)
+    expect(hard.minerals).toBeGreaterThan(optics.minerals)
+    expect(optics.frost).toBeGreaterThan(0.9)
+    expect(new World({ ...s, temperature: 32, precipitation: 0.04 }).optics.dust).toBeGreaterThan(0.9)
+    expect(new World({ ...s, family: 'salt', seed: 543 }).optics).toEqual(optics)
+    for (const s of Object.values(defaults)) {
+      expect(new World(s).optics).toMatchObject({ frost: 0, dust: 0 })
+    }
+  })
   it('rejects invalid signatures without trusting extra fields', () => {
     for (const bad of [
       { seed: 1.55 },

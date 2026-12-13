@@ -19,6 +19,7 @@ import { PITCH } from '../core/stance'
 import { classify, surface } from '../core/surface'
 import type { Pose } from '../core/sim'
 import type { Quality } from '../core/config'
+import { waterLight } from './waterLight'
 import { noiseCode, shader, type Pigments } from './materials'
 
 // An 11 by 11 moving window. Each entry owns a small, irregular patch of
@@ -193,7 +194,7 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
 }`
 const dye =
   `
-fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:vec4f,medium:vec2f)->vec3f{
+fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:vec4f,medium:vec2f,optic:vec4f)->vec3f{
  let t=leaf.y;
  let k=local.z;
  let seed=local.w;
@@ -243,12 +244,14 @@ fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:v
  let depth=max(0.,medium.x-p.y);
  let lens=max(0.,medium.x-eye.y);
  let ray=d*clamp(max(depth,lens)/max(.01,abs(p.y-eye.y)),0.,1.);
- let visible=exp(-ray*vec3f(.061,.018,.012));
- let water=mix(vec3f(.017,.168,.321),vec3f(.067,.736,.724),clamp(.54+.83*(p.y-eye.y)/max(.01,d)-lens*.01,0.,1.));
+ let visible=transmission(ray,optic);
+ let water=returnLight(.59+.83*(p.y-eye.y)/max(.01,d)-lens*.01,optic);
  c=mix(water,c,visible);
  c+=vec3f(.21,.057,.024)*select(0.,1.,k==3.)*t*exp(-d*.031);
  return toLinear(c*(.36+.64*climate.y));
-}` + noiseCode
+}` +
+  noiseCode +
+  waterLight
 export class Littoral {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly roots = new InstancedBufferAttribute(new Float32Array(n * n * seeds * 4), 4).setUsage(
@@ -306,6 +309,7 @@ export class Littoral {
       varying(p.atlas.sunlight.at(positionWorld).x),
       p.climate,
       p.media,
+      p.optics,
     )
     this.mesh = new Mesh(g, m)
     this.mesh.frustumCulled = false

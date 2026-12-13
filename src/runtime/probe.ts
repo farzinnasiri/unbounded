@@ -222,6 +222,8 @@ export function attachProbe(game: Game) {
         normal: n,
         wind: w.windAt(x, y, z, v3()),
         sea: w.sea,
+        optics: { ...w.optics },
+        sun: { ...w.sun },
         depth: Math.max(0, w.sea - y),
         friction: contact.grip,
         surface: contact,

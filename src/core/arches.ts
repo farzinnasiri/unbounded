@@ -176,16 +176,16 @@ export class ArchField {
     const xx = x - a.x,
       zz = z - a.z
     const t = xx * a.ax + zz * a.az
-    if (Math.abs(t) > a.span + radius || Math.abs(zz * a.ax - xx * a.az) > a.reach + radius)
-      return
+    if (Math.abs(t) > a.span + radius || Math.abs(zz * a.ax - xx * a.az) > a.reach + radius) return
     // Include both ends of each ruled section the sphere can touch.
     // Traveling well under a high span shouldn't affect the chase lens.
     const start = Math.max(0, Math.floor((t - radius + a.span) / a.spacing))
     const end = Math.min(SECTIONS, Math.ceil((t + radius + a.span) / a.spacing))
-    let floor = Infinity, ceiling = -Infinity
+    let floor = Infinity,
+      ceiling = -Infinity
     for (let k = start * 3; k <= end * 3; k += 3) {
-      floor = Math.min(floor, a.sections[k+1] - a.sections[k+2])
-      ceiling = Math.max(ceiling, a.sections[k+1] + a.sections[k+2])
+      floor = Math.min(floor, a.sections[k + 1] - a.sections[k + 2])
+      ceiling = Math.max(ceiling, a.sections[k + 1] + a.sections[k + 2])
     }
     if (floor <= y + radius && ceiling >= y - radius) return a
   }

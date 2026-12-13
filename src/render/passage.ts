@@ -459,9 +459,10 @@ class Flecks {
     const drift = time * this.world.spec.wind * 0.43
     this.flow.value.set(this.world.air.x * drift + ax, ay * 0.63, this.world.air.z * drift + az, 0)
     const cloud = this.cloud,
-      volume = loom ? 38 : 29
-    for (let i = 0; i < (loom ? 228 : 82) * 4; i += 4) {
-      const offset = time * (0.2 + 0.22 * cloud[i + 3])
+      sea = this.world.sea > 0,
+      volume = sea ? 24 : loom ? 38 : 29
+    for (let i = 0; i < (loom || sea ? 228 : 82) * 4; i += 4) {
+      const offset = time * (0.2 + 0.22 * cloud[i + 3]) * (sea ? 0.41 : 1)
       const x = volume * cloud[i] + this.world.air.x * offset * this.world.spec.wind + ax - p.x
       const y = volume * cloud[i + 1] + 0.62 * Math.sin(offset * 2.73 + i) + ay - p.y
       const z = volume * cloud[i + 2] + this.world.air.z * offset * this.world.spec.wind + az - p.z
@@ -470,15 +471,18 @@ class Flecks {
         w = z - volume * Math.round(z / volume)
       const q = (u * u + v * v + w * w) / (volume * volume)
       if (q > 0.24) continue
+      const suspended = sea ? smooth(0, 1.3, this.world.sea - p.y - v) : 0
       const trans = smooth(0.001, 0.012, q) * (1 - smooth(0.07, 0.24, q))
       const pulse = 0.55 + 0.45 * Math.sin(time * (1.9 + cloud[i + 3]) + i)
       this.put(
         p.x + u,
         p.y + v,
         p.z + w,
-        mix(0.019, 0.079, cloud[i + 3]) * (0.73 + 0.27 * pulse),
-        loom,
-        trans * (0.58 + 0.42 * pulse) * (loom ? 1 : 0.6) * clamp(0.5 + Math.abs(wind.y) * 0.055),
+        mix(0.019, 0.079, cloud[i + 3]) * (0.73 + 0.27 * pulse) * (1 - 0.32 * suspended),
+        mix(loom, 0.28, suspended),
+        trans *
+          (0.58 + 0.42 * pulse) *
+          mix((loom ? 1 : 0.6) * clamp(0.5 + Math.abs(wind.y) * 0.055), 0.83, suspended),
       )
     }
     this.mesh.geometry.instanceCount = this.count

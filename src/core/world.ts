@@ -1,3 +1,4 @@
+import { optics } from './optics'
 import { ArchField } from './arches'
 import { uplift } from './province'
 import { liquidLevel } from './fluid'
@@ -33,6 +34,7 @@ export interface Environment {
 export class World implements Environment {
   readonly spec: Signature
   readonly arches?: ArchField
+  readonly optics: ReturnType<typeof optics>
   readonly sun = v3()
   readonly air = v3()
   readonly daylight: number
@@ -51,6 +53,7 @@ export class World implements Environment {
 
   constructor(input: Signature) {
     const s = (this.spec = signature(input))
+    this.optics = optics(s)
     const rng = random(s.seed)
     const theta = (s.bearing * PI) / 180
     set(this.air, Math.sin(theta), 0, -Math.cos(theta))

@@ -1,5 +1,6 @@
 import { DoubleSide, Mesh, MeshBasicNodeMaterial, PlaneGeometry } from 'three/webgpu'
 import { cameraPosition, positionWorld, texture, vec2 } from 'three/tsl'
+import { waterLight } from './waterLight'
 import { noiseCode, shader, type Pigments } from './materials'
 
 // At the surface the optically denser medium has a narrow window of sky.
@@ -7,7 +8,7 @@ import { noiseCode, shader, type Pigments } from './materials'
 // whitecaps travel with projected wind. No full-size refraction target.
 const sheet =
   `
-fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f) -> vec4f {
+fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f) -> vec4f {
   let d=normalize(p-eye);
   let ray=length(p-eye);
   let time=climate.w;
@@ -57,10 +58,14 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
     color+=crest*warm;
     opacity=(.963-.347*window)*(1.-smoothstep(27.,127.,ray));
   }
-  color=mix(vec3f(.27,.612,.673),color,near);
+  let water=returnLight(.88,optic);
+  color+=(water-vec3f(.034,.634,.636))*clamp(1.33*color.g,.09,.93);
+  color=mix(mix(vec3f(.27,.612,.673),water,.55),color,near);
   return vec4f(toLinear(color*(.42+.58*day)),opacity);
 }
-` + noiseCode
+` +
+  noiseCode +
+  waterLight
 
 export class Ocean {
   readonly mesh: Mesh<PlaneGeometry, MeshBasicNodeMaterial>
@@ -95,6 +100,7 @@ export class Ocean {
       grain,
       texture(p.print, uv.mul(vec2(0.041, 0.083)).add(grain.xy.mul(0.223)).add(bank.yx.mul(0.23))),
       p.scout,
+      p.optics,
     )
     this.mesh = new Mesh(geometry, m)
     this.mesh.position.y = p.world.sea

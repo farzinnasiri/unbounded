@@ -33,6 +33,7 @@ import type { World } from '../core/world'
 import type { DebugFlags } from '../core/config'
 import type { Impressions } from './impressions'
 import { paper } from './paper'
+import { waterLight } from './waterLight'
 import { CELLS, type HeightAtlas } from './elevation'
 
 // WGSL handles the colour equations. TSL owns the attributes, vertex
@@ -62,8 +63,9 @@ fn toLinear(c:vec3f) -> vec3f { return pow(max(c,vec3f(0)),vec3f(2.2)); }
 
 // A distant ridge dissolves into exactly the same atmospheric gradient
 // as the sky above it. At sunrise this also removes hard polygon silhouettes.
-const atmosphere = `
-fn washSky(h:f32,loom:f32,day:f32,f:f32,elev:f32)->vec3f {
+const atmosphere =
+  `
+fn washSky(h:f32,loom:f32,day:f32,f:f32,elev:f32,optic:vec4f)->vec3f {
   let sunset=1.-smoothstep(.0,.56,elev);
   let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
   let zenith=mix(vec3f(.0,.511,.908),vec3f(.016,.318,.57),loom);
@@ -72,6 +74,10 @@ fn washSky(h:f32,loom:f32,day:f32,f:f32,elev:f32)->vec3f {
   light=mix(light,zenith,smoothstep(.13,.74,h));
   light=mix(light,vec3f(.015,.237,.57),smoothstep(.54,1.,h)*.82);
   light=mix(light,vec3f(.998,.47,.3),sunset*(.37+.53*f*f)*exp(-h*4.));
+  let crystal=mix(vec3f(1.,.809,.798),vec3f(.364,.412,.803),smoothstep(.0,.32,h));
+  light=mix(light,mix(crystal,vec3f(.061,.093,.463),smoothstep(.29,.84,h)),optic.x);
+  let ochre=mix(vec3f(1.,.741,.427),vec3f(.169,.382,.461),smoothstep(.0,.52,h));
+  light=mix(light,ochre,optic.y*.92);
   return mix(mix(vec3f(.135,.244,.421),vec3f(.015,.033,.125),smoothstep(.0,.34,h)),light,day);
 }
 fn disk(d:vec3f,sun:vec3f,day:f32,f:f32)->vec3f {
@@ -83,7 +89,7 @@ fn disk(d:vec3f,sun:vec3f,day:f32,f:f32)->vec3f {
 // visible below the ocean horizon. The dome and rock converge to the
 // same light returned by a deep column. Beams converge on the refracted
 // sun, with the phase carried slowly across the ray by surface waves.
-fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f)->vec3f {
+fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f,optic:vec4f)->vec3f {
  let day=climate.y;
  let time=climate.w;
  let channel=normalize(vec3f(sun.x*.71,.74+sun.y*.22,sun.z*.71));
@@ -98,20 +104,26 @@ fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f)->vec3f {
  let beam=smoothstep(.35,1.3,stream)+.27*smoothstep(.5,.91,cos(4.2*u+.119*time));
  let direct=clamp(dot(channel,d),.0,1.);
  let air=clamp(.65+.83*d.y-.009*lens,0.,1.);
- let silt=mix(vec3f(.012,.103,.288),vec3f(.037,.706,.684),air);
- let glint=(.054+.115*beam+.28*direct)*max(.0,d.y+.58)*smoothstep(.0,16.,lens)*smoothstep(-.22,.31,cosine);
+ let silt=returnLight(air,optic);
+ // A broad silver shaft with slower, finer filaments above the
+ // refracted horizon. The two strata slide past each other on a dive.
+ let farFan=fan*43.+.06*dot(eye,across)-time*.079;
+ let seams=smoothstep(.22,1.34,.83*cos(farFan)+.62*sin(farFan*1.53+phase));
+ let bloom=(.09+.18*beam+.42*direct+.071*seams)*max(.0,d.y+.72);
+ let haze=(.38+.62*smoothstep(-.22,.31,cosine))*smoothstep(.0,11.,lens)*exp(-.009*lens);
+ let glint=bloom*haze;
  return silt*(.39+.61*day)+vec3f(.555,.969,.814)*glint*day;
 }
-`
+` + waterLight
 const skyCode =
   `
-fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:vec4f,eye:vec3f,media:vec2f) -> vec3f {
+fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:vec4f,eye:vec3f,media:vec2f,optic:vec4f) -> vec3f {
   let d=normalize(dir);
   let h=max(d.y,0.);
   let loom=climate.x;
   let day=climate.y;
   let f=clamp(dot(d,sun),0.,1.);
-  var c=washSky(h,loom,day,f,sun.y);
+  var c=washSky(h,loom,day,f,sun.y,optic);
   // A cut-paper cumulus bank with a sunlit lip, a blue underside and
   // a second transparent impression carried by the same prevailing air.
   let bulge=.82*skyTex.x+.115*skyTex.y+.063*skyTex.z;
@@ -125,17 +137,22 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   let high=smoothstep(.4,.645,skyTex.y+.39*(wisp.g-.5)+.28*f);
   let chalk=mix(vec3f(.37,.826,.947),vec3f(.76,.958,.97),high);
   let warm=mix(vec3f(1.,1.,.984),vec3f(1.,.957,.776),loom);
-  let tint=mix(chalk,warm,clamp(.65*high+.61*rim+.27*f,0.,1.));
+  let shade=chalk+optic.x*vec3f(.18,-.21,.045)+optic.y*vec3f(.34,-.131,-.33);
+  let tint=mix(shade,warm,clamp(.65*high+.61*rim+.27*f,0.,1.));
   let brume=smoothstep(.556,.661,wisp.r+.08*(skyTex.g-.5));
   c=mix(c,warm*(.18+.82*day),brume*clear*.20);
   c=mix(c,tint*(.16+.84*day),cloud*(.77+.22*loom));
   let heat=media.y;
   let copper=mix(vec3f(1.,.616,.285),vec3f(.138,.061,.17),smoothstep(.0,.59,h+.037*form));
   c=mix(c,copper+(.161*rim+.095*high)*clear+.24*sun.y+.019*skyTex.z,.83*heat);
+  // A faint ice halo blooms on cold days in the clear part of the sky.
+  let halo=abs(f-.9272);
+  let veil=1.-smoothstep(.0008,.011,halo);
+  c+=optic.x*day*(1.-cloud)*clear*veil*vec3f(.156,.121,.094);
   c+=disk(d,sun,day,f);
   let under=step(.01,media.x)*smoothstep(.0,1.08,media.x-eye.y);
   if(under>.0){
-    c=mix(c,inWater(d,eye,sun,media.x-eye.y,climate),under);
+    c=mix(c,inWater(d,eye,sun,media.x-eye.y,climate,optic),under);
   }
   let stargrid=d.xz*410./(.9+h);
   let stars=step(.994,rand2(floor(stargrid)))*(1.-smoothstep(.0,.32,length(fract(stargrid)-.5)));
@@ -178,7 +195,7 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
 const rockCode =
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
-   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f) -> vec3f {
+   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
@@ -394,16 +411,21 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   c=mix(c,vec3f(1.12,.112+.756*ember*ember,.012+.35*ember*ember*ember)+.054*flux,ember);
   c+=vec3f(.07,.012,.013)*magma+vec3f(.47,.077,.016)*ember;
   c+=print.x*vec3f(.17,.14,.026)*magma;
+  let blue=max(0.,c.b-min(c.r,c.g));
+  c+=blue*optic.x*vec3f(.248,-.124,.068);
+  c+=optic.y*(vec3f(.41,.036,-.12)*blue+vec3f(.043,.011,-.081)*mesa);
   let fogColor=mix(mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom),vec3f(.817,.251,.175),heat);
   let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
   let fog=1.-exp(-dist*climate.z*(1.+loom*mist*1.6));
   c*=mix(vec3f(1.),vec3f(.56,.71,.83),smoothstep(.0,.48,-n.y));
   let sundust=pow(f,6.)*day*(1.-.64*shadow);
-  let haze=mix(fogColor,horizon,clamp(.45*fog+sundust*.55,0.,1.));
+  let tinted=fogColor+optic.x*vec3f(.42,-.22,.017)+optic.y*vec3f(.481,.016,-.345);
+  let rimLight=horizon+optic.x*vec3f(.226,-.155,-.069)+optic.y*vec3f(.143,-.11,-.23);
+  let haze=mix(tinted,rimLight,clamp(.45*fog+sundust*.55,0.,1.));
   c=mix(c,haze*mix(vec3f(.24,.31,.52),vec3f(1.),day),fog);
   let far=smoothstep(vapor.z*.59,vapor.z*.947,dist);
   if(far>0.) {
-    let light=washSky(max(d.y,0.),loom,day,f,sun.y)+disk(d,sun,day,f);
+    let light=washSky(max(d.y,0.),loom,day,f,sun.y,optic)+disk(d,sun,day,f);
     c=mix(c,light,far);
   }
   // Absorb light over the length of the ray that is actually in liquid,
@@ -414,8 +436,8 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let depth=max(0.,sea-p.y);
     let lens=max(0.,sea-eye.y);
     let waterDist=dist*clamp(max(depth,lens)/max(.001,abs(p.y-eye.y)),0.,1.);
-    let absorption=exp(-waterDist*vec3f(.061,.018,.012));
-    let silt=inWater(d,eye,sun,lens,climate);
+    let absorption=transmission(waterDist,optic);
+    let silt=inWater(d,eye,sun,lens,climate,optic);
     let caustic=p.xz+sun.xz*depth*.72;
     let swell=sin(.48*caustic.x+.2*caustic.y+3.1*wash+.56*climate.w)+
        .69*cos(.43*caustic.y-.73*caustic.x-.79*climate.w);
@@ -451,6 +473,7 @@ export class Pigments {
   readonly climate = uniform(new Vector4())
   readonly chemistry = uniform(new Vector4())
   readonly media = uniform(new Vector2())
+  readonly optics = uniform(new Vector4())
   readonly wind = uniform(new Vector3())
   readonly vapor = uniform(new Vector3())
   readonly debug = uniform(new Vector2())
@@ -477,6 +500,7 @@ export class Pigments {
       texture(this.print, uv.mul(vec2(1.7, 5.1))),
       cameraPosition,
       this.media,
+      this.optics,
     )
     this.dome = new Mesh(new SphereGeometry(1, 36, 22), sky)
     this.dome.frustumCulled = false
@@ -486,6 +510,8 @@ export class Pigments {
     const { temperature, precipitation, salinity, geothermal } = world.spec
     this.chemistry.value.set(temperature, precipitation, salinity, geothermal)
     this.media.value.set(world.sea, smooth(0.19, 0.89, geothermal))
+    const { frost, dust, silt, minerals } = world.optics
+    this.optics.value.set(frost, dust, silt, minerals)
     this.sun.value.copy(world.sun)
     this.wind.value.copy(world.air).multiplyScalar(world.spec.wind)
   }
@@ -638,6 +664,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       phases,
       arch ? vec2(mark.a, mark.g) : mark.rg,
       localUV,
+      this.optics,
     )
     return m
   }
