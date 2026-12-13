@@ -4,7 +4,7 @@ import type { Options } from '../core/config'
 import { makeVoices } from '../core/voices'
 import type { Simulation } from '../core/sim'
 import { Soundscape } from './sound'
-import { hapticApi, hapticReadout, openSound, pulse, stopPulse } from './platform'
+import { hapticApi, hapticReadout, openSound, pulse, stopPulse, warmAudio } from './platform'
 
 // [intensity, sharpness, tail in seconds]. Continuous wind belongs in
 // sound. The hand feels changes in force, with quiet between contacts.
@@ -33,6 +33,7 @@ let waves: ReturnType<typeof makeVoices> | undefined
 export class Feedback {
   private contacts = new ContactCues()
   private sound?: Soundscape
+  private device?: ReturnType<typeof openSound>
   private motion = new Resonance()
   private counts: Partial<Record<Cue, number>> = {}
   private saved?: { counts: Partial<Record<Cue, number>>; peak: number; contacts: ContactCues }
@@ -49,6 +50,16 @@ export class Feedback {
   constructor(readonly options: Options) {}
   prepare() {
     waves ??= makeVoices()
+    // Request a silent device during boot. Sources, gain and resume
+    // are still exclusively unlocked by a deliberate user gesture.
+    if (warmAudio && this.options.volume && !this.sound && !this.device && !this.dead) {
+      try {
+        this.device = openSound()
+        if (this.device.state === 'running') void this.device.suspend().catch(() => {})
+      } catch {
+        // Some browsers require device creation in the gesture itself.
+      }
+    }
   }
   private failure = (err: unknown) => {
     this.pending = false
@@ -62,7 +73,8 @@ export class Feedback {
     }
     try {
       if (!this.sound) {
-        const context = openSound()
+        const context = this.device ?? openSound()
+        this.device = undefined
         try {
           this.sound = new Soundscape(context, (waves ??= makeVoices()))
         } catch (e) {
@@ -235,6 +247,8 @@ export class Feedback {
   dispose() {
     if (this.suspendTimer !== undefined) clearTimeout(this.suspendTimer)
     this.dead = true
+    if (this.device) void this.device.close().catch(() => {})
+    this.device = undefined
     if (this.sound) void this.sound.ctx.close().catch(() => {})
     this.sound = undefined
   }

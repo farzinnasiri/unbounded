@@ -22,6 +22,8 @@ export function pulse(intensity: number, sharpness: number, tail: number) {
 export function stopPulse() {
   tactile?.stop()
 }
+// Preserve the native audio session until the first intentional touch.
+export const warmAudio = false
 export function openSound() {
   if (!TurboModuleRegistry.get('AudioAPIModule'))
     throw Error('Install the current Unbounded development build for audio.')

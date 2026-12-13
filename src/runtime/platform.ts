@@ -1,5 +1,8 @@
 import type { AudioContext as MobileContext } from 'react-native-audio-api'
 
+// Constructing the browser audio device can block the main thread.
+export const warmAudio = true
+
 // Only use the Web Audio subset available in the native graph.
 export function openSound(): MobileContext {
   return new AudioContext({ latencyHint: 'interactive' }) as unknown as MobileContext
