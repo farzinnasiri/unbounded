@@ -1,3 +1,4 @@
+import { sin, cos, hypot } from './numeric'
 import { Marks } from './marks'
 import { clamp, smooth } from './math'
 import type { V3 } from './math'
@@ -97,9 +98,9 @@ export class Trace {
     s.melt = contact.melt
     s.rock = contact.stone
     s.bank = p.roll
-    s.speed = Math.hypot(p.vx, p.vz)
-    s.sx = Math.cos(p.yaw)
-    s.sz = Math.sin(p.yaw)
+    s.speed = hypot(p.vx, p.vz)
+    s.sx = cos(p.yaw)
+    s.sz = sin(p.yaw)
     s.dx = s.speed > 1 ? -p.vz / s.speed : s.sx
     s.dz = s.speed > 1 ? p.vx / s.speed : s.sz
     if (p.grounded) setFeet(world, p, normal, s.a, s.b)

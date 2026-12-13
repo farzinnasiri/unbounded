@@ -1,3 +1,4 @@
+import { sin, cos, hypot, atan2, exp, tanh, positivePower } from './numeric'
 import {
   add,
   angle,
@@ -176,13 +177,13 @@ export function aerodynamics(
   const accel = loading * cl * air * air
   if (horizontal > 1e-6 && accel > 0) {
     const phi = DT * Math.min(3.2, 28 / air, accel / air)
-    const cs = Math.cos(p.roll),
-      sn = Math.sin(p.roll)
+    const cs = cos(p.roll),
+      sn = sin(p.roll)
     const nx = (((-x * y) / air) * cs - z * sn) / horizontal
     const ny = (horizontal / air) * cs
     const nz = (((-z * y) / air) * cs + x * sn) / horizontal
-    const sa = air * Math.sin(phi),
-      ca = Math.cos(phi) - 1
+    const sa = air * sin(phi),
+      ca = cos(phi) - 1
     set(lift, (ca * x + sa * nx) / DT, (ca * y + sa * ny) / DT, (ca * z + sa * nz) / DT)
     add(v, lift, DT)
   }
@@ -338,9 +339,9 @@ export class Simulation {
       const footing = onFace ? smooth(0.35, 0.84, n.y) : 1
       set(
         f.jump,
-        (Math.sin(p.yaw) * step * footing + n.x * spring * weight) / DT,
+        (sin(p.yaw) * step * footing + n.x * spring * weight) / DT,
         (spring * mix(1, n.y, weight * footing)) / DT,
-        (-Math.cos(p.yaw) * step * footing + n.z * spring * weight) / DT,
+        (-cos(p.yaw) * step * footing + n.z * spring * weight) / DT,
       )
       add(v, f.jump, DT)
       p.kick = 0.45
@@ -351,7 +352,7 @@ export class Simulation {
     // separation using the incoming trajectory before steering the edge.
     if (p.grounded && (dot(v, n) > 0.25 || n.y < 0.42)) p.grounded = false
     const sp = length(v)
-    const airspeed = Math.hypot(v.x - this.wind.x, v.y - this.wind.y, v.z - this.wind.z)
+    const airspeed = hypot(v.x - this.wind.x, v.y - this.wind.y, v.z - this.wind.z)
     const tissue = smooth(0.15, 1.45, s.density * s.lift)
     const opening = p.grounded ? smooth(1.7, 7.8, sp) * smooth(2, 7, airspeed) : 1
     const catching = !p.grounded && wet < 0.26 && (input.jump || p.kick > 0)
@@ -397,7 +398,7 @@ export class Simulation {
       const response = edgeResponse(this.surface, edge, sp)
       const turnRate = mix(2.85, (0.54 + 1.01 * edge) * (0.77 + 0.23 * response), smooth(0, 18, sp))
       p.yaw = angle(p.yaw + DT * p.turn * turnRate)
-      const bearing = Math.atan2(v.x, -v.z)
+      const bearing = atan2(v.x, -v.z)
       const free = drive <= 0.01 && Math.abs(steering) < 0.01 && !input.brake
       // On a steep bank total speed can be high while the horizontal
       // bearing is undefined. Never whip the camera through a half-turn.
@@ -406,7 +407,7 @@ export class Simulation {
       // pushing up. Steering keeps priority over passive alignment.
       const slipping = smooth(0.9, 0.64, n.y) * smooth(0.12, 0.68, -v.y / (sp || 1))
       const align = free
-        ? smooth(1.35, 5, Math.hypot(v.x, v.z))
+        ? smooth(1.35, 5, hypot(v.x, v.z))
         : slipping * smooth(0.28, 2.1, sp) * (1 - smooth(0.12, 0.68, Math.abs(p.turn)))
       if (align) {
         p.yaw = angle(p.yaw + DT * align * clamp(2.35 * angle(bearing - p.yaw), -1.32, 1.32))
@@ -420,8 +421,8 @@ export class Simulation {
         // Rotate the velocity in the tangent plane. Rebuilding it from
         // a horizontal angle is singular at a wall and can reverse vy.
         const theta = carve * smooth(0.24, 0.72, n.y)
-        const ca = Math.cos(theta),
-          sa = Math.sin(theta)
+        const ca = cos(theta),
+          sa = sin(theta)
         const q = (1 - ca) * dot(n, v)
         const dir = set(
           this.d,
@@ -433,18 +434,18 @@ export class Simulation {
         if (
           Math.abs(delta) < 0.012 &&
           n.y < 0.85 &&
-          Math.abs(angle(Math.atan2(dir.x, -dir.z) - p.yaw)) > Math.abs(delta)
+          Math.abs(angle(atan2(dir.x, -dir.z) - p.yaw)) > Math.abs(delta)
         )
           set(dir, v.x, v.y, v.z)
         set(f.carve, (dir.x - v.x) / DT, (dir.y - v.y) / DT, (dir.z - v.z) / DT)
         set(v, dir.x, dir.y, dir.z)
       }
-      const d = set(this.d, Math.sin(p.yaw), 0, -Math.cos(p.yaw))
+      const d = set(this.d, sin(p.yaw), 0, -cos(p.yaw))
       d.y = -(d.x * n.x + d.z * n.z) / n.y
       unit(d)
       // Short gestures walk. Full pushes can sustain a run up a bank.
       const throttle = Math.max(0, drive)
-      const target = 3.1 * throttle + 23.1 * throttle ** 2.62
+      const target = 3.1 * throttle + 23.1 * positivePower(throttle, 2.62)
       // Walk against static resistance at light thumb pressure. The extra
       // push fades before gliding speed and is zero on release.
       const traction =
@@ -463,7 +464,7 @@ export class Simulation {
       const power = input.brake
         ? 0
         : Math.min(
-            11.8 * throttle * (1 - 0.52 * p.skate * Math.cos(2 * p.stride)) + traction,
+            11.8 * throttle * (1 - 0.52 * p.skate * cos(2 * p.stride)) + traction,
             Math.max(0, (target - dot(v, d)) * 5 + traction),
           )
       add(f.drive, d, power * purchase * (1 - wet))
@@ -473,8 +474,8 @@ export class Simulation {
       // correction. Only aerodynamic forces can turn an unsupported body.
       const ax = v.x - this.wind.x * p.spread * 0.78,
         az = v.z - this.wind.z * p.spread * 0.78
-      const confidence = smooth(1.25, 4, Math.hypot(ax, az))
-      const yawRate = clamp(6 * angle(Math.atan2(ax, -az) - p.yaw), -2.05, 2.05)
+      const confidence = smooth(1.25, 4, hypot(ax, az))
+      const yawRate = clamp(6 * angle(atan2(ax, -az) - p.yaw), -2.05, 2.05)
       p.yaw = angle(p.yaw + DT * mix(confidence * yawRate, 1.98 * p.turn, wet))
     }
 
@@ -512,7 +513,7 @@ export class Simulation {
       // A centered second difference cancels the grade. A one-sided
       // sample minus a smoothed normal can amplify tiny differences by
       // 1/dt² and cause a false takeoff, particularly on a sharp shelf.
-      const window = clamp(0.65 / Math.max(1, Math.hypot(v.x, v.z)), DT, 0.08)
+      const window = clamp(0.65 / Math.max(1, hypot(v.x, v.z)), DT, 0.08)
       const ahead = w.height(p.x + window * v.x, p.z + window * v.z, p.y)
       const behind = w.height(p.x - window * v.x, p.z - window * v.z, p.y)
       const curve = ((ahead + behind - 2 * here) * n.y) / (window * window)
@@ -634,7 +635,7 @@ export class Simulation {
       return
     }
     const vertical = support ? v.y : mix(beforeY, v.y, 0.5)
-    p.pitch = approach(p.pitch, Math.atan2(vertical, Math.max(2, Math.hypot(v.x, v.z))), 9, DT)
+    p.pitch = approach(p.pitch, atan2(vertical, Math.max(2, hypot(v.x, v.z))), 9, DT)
     // Integrate cloth phase. Multiplying elapsed time by the current
     // wind speed would turn a late gust into a discontinuous frame jump.
     p.flutter += DT * (2.76 + Math.min(airspeed, 36) * 0.192)
@@ -646,13 +647,11 @@ export class Simulation {
     const sinceContact = (this.tick - this.impactTick) * DT
     p.landing =
       sinceContact < 1
-        ? smooth(0.9, 10.5, this.impactSpeed) *
-          (Math.exp(-sinceContact * 7) - Math.exp(-sinceContact * 34)) *
-          1.89
+        ? smooth(0.9, 10.5, this.impactSpeed) * (exp(-sinceContact * 7) - exp(-sinceContact * 34)) * 1.89
         : 0
     const force = support ? f.carve : f.lift
-    const rightX = Math.cos(p.yaw),
-      rightZ = Math.sin(p.yaw)
+    const rightX = cos(p.yaw),
+      rightZ = sin(p.yaw)
     const lateral = (rightX * force.x + rightZ * force.z) / s.gravity
     const pressure =
       (support ? length(f.contact) : length(f.lift) + 0.46 * length(f.resistance)) / s.gravity
@@ -675,11 +674,11 @@ export class Simulation {
     p.load = approach(p.load, clamp(pressure, 0, 3.5), 12, DT)
     p.surge = approach(p.surge, clamp((length(v) - sp) / (s.gravity * DT), -2.5, 1.5), 7, DT)
     const breeze = (this.wind.x - v.x) * rightX + (this.wind.z - v.z) * rightZ
-    const drag = Math.tanh(0.055 * breeze - 0.53 * p.roll - 0.3 * p.lateral)
+    const drag = tanh(0.055 * breeze - 0.53 * p.roll - 0.3 * p.lateral)
     p.cloth = approach(p.cloth, drag, 5.2, DT)
     const stride = length(v) * DT
     if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
-    this.distance += Math.hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
+    this.distance += hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
     this.trace.write(w, p, this.wind, this.tick, this.distance, n, this.surface)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {
       this.anchor.x = p.x

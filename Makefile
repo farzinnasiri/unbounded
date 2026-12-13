@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-tide qa-surfaces qa-wardrobe qa-arches qa-journey qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-tide qa-surfaces qa-wardrobe qa-arches qa-motion qa-journey qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -59,6 +59,9 @@ qa-discover: ## Visit generated worlds, switch, restore a mark and re-enter a wo
 
 qa-arches: ## Check approaches, clearances and views across rock arches
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa arches
+
+qa-motion: ## Compare tick-by-tick motion in Node and a browser, without Metro
+	pnpm exec tsx scripts/qa-motion.mjs
 
 qa-journey: ## Compare the first two minutes of both presets and four generated worlds
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa journey

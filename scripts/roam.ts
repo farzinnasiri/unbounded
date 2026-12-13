@@ -1,3 +1,4 @@
+import { sin } from '../src/core/numeric'
 import { random } from '../src/core/math'
 import { HZ, Simulation, speed, neutral, type Input } from '../src/core/sim'
 import { World } from '../src/core/world'
@@ -13,7 +14,7 @@ export function makeRider(world: Signature) {
     const second = Math.floor(sim.tick / HZ),
       phase = second % 45
     if (sim.tick % HZ === 0) {
-      input.steer = second < 5 ? 0 : Math.sin(second * 0.33) * 0.41 + 0.38 * (rng() - 0.5)
+      input.steer = second < 5 ? 0 : sin(second * 0.33) * 0.41 + 0.38 * (rng() - 0.5)
       input.tune = world.family === 'wind' ? 0.64 + 0.36 * rng() : 0.1 + 0.73 * rng()
     }
     input.drive = sim.p.grounded
@@ -47,5 +48,8 @@ export function planRide(world: Signature, seconds: number, tune: number) {
     if (!s.p.grounded) flying++
   }
   if (s.recoveries) throw Error('A physics recovery interrupted the endurance route')
-  return { route, summary: { ticks, distance: s.distance, airborneSeconds: flying / HZ } }
+  return {
+    route,
+    summary: { ticks, distance: s.distance, airborneSeconds: flying / HZ, finalPose: { ...s.p } },
+  }
 }

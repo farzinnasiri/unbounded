@@ -1,3 +1,4 @@
+import { sin, cos } from './numeric'
 import { cell, clamp, hash, mix, set, smooth, unit, type V3 } from './math'
 import type { World } from './world'
 
@@ -35,8 +36,8 @@ export class Arch {
     this.x = (i + 0.308 + 0.384 * random(h, 1)) * pitch
     this.z = (j + 0.308 + 0.384 * random(h, 2)) * pitch
     const a = (random(h, 3) - 0.5) * (0.6 + 1.09 * s.hardness)
-    const cs = Math.cos(a),
-      sn = Math.sin(a)
+    const cs = cos(a),
+      sn = sin(a)
     this.ax = w.air.z * cs + w.air.x * sn
     this.az = -w.air.x * cs + w.air.z * sn
     this.span = pitch * (0.119 + 0.123 * random(h, 4))
@@ -77,14 +78,12 @@ export class Arch {
       const q = t * t
       const lobe = 1 - q * (shoulder + (1 - shoulder) * q ** 2)
       const grain =
-        0.56 * Math.sin(7.7 * t + fold) +
-        0.27 * Math.cos(17.3 * t - 1.42 * fold) +
-        0.17 * Math.sin(29.3 * t + fold)
+        0.56 * sin(7.7 * t + fold) + 0.27 * cos(17.3 * t - 1.42 * fold) + 0.17 * sin(29.3 * t + fold)
       const strata = grain * (1 - s.erosion * 0.43)
-      const shelf = ledge * smooth(-0.25, 0.36, Math.sin(9.8 * t + fold + grain))
-      const cut = (0.05 * Math.sin(5.2 * u + fold) + 0.026 * strata + 0.084 * tilt * u) * this.span
+      const shelf = ledge * smooth(-0.25, 0.36, sin(9.8 * t + fold + grain))
+      const cut = (0.05 * sin(5.2 * u + fold) + 0.026 * strata + 0.084 * tilt * u) * this.span
       const width =
-        0.773 + 0.19 * strata + 0.21 * Math.sin(6.7 * u + fold) + 0.38 * shelf + 1.24 * q + bank * t
+        0.773 + 0.19 * strata + 0.21 * sin(6.7 * u + fold) + 0.38 * shelf + 1.24 * q + bank * t
       const radius = Math.min(
         (lateralLimit - Math.abs(cut)) / this.ratio,
         thickness * Math.max(0.39, width),

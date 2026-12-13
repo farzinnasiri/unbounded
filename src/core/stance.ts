@@ -1,3 +1,4 @@
+import { sin, cos, hypot } from './numeric'
 import type { Environment } from './world'
 import type { Pose } from './sim'
 import { clamp, smooth, type V3 } from './math'
@@ -30,16 +31,16 @@ export type Print = ReturnType<typeof print>
 // Moving the heel back during the support phase keeps it planted through
 // one half of the stride. At speed the right boot takes the lead.
 export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Print) {
-  const cy = Math.cos(p.yaw),
-    sy = Math.sin(p.yaw)
-  const speed = Math.hypot(p.vx, p.vy, p.vz)
+  const cy = cos(p.yaw),
+    sy = sin(p.yaw)
+  const speed = hypot(p.vx, p.vy, p.vz)
   const ground = 1 - p.airborneBlend
   const curve = smooth(2.2, 12, speed) * ground
   const walking = smooth(0.08, 1.3, speed) * (1 - curve) * ground * smooth(0.52, 0.76, n.y)
   const weight = p.carveLoad * ground
   const blade = curve * p.skate
-  const transfer = blade * Math.sin(p.stride)
-  const recovery = Math.sin(p.stride - 0.59)
+  const transfer = blade * sin(p.stride)
+  const recovery = sin(p.stride - 0.59)
   const atRest = (1 - smooth(0.09, 1.63, speed)) * ground
   const edge = (p.tune - 0.38) * (1 - smooth(0.18, 1.4, w.spec.density * w.spec.lift)) * atRest
   const fold = Math.max(0.81 * smooth(1, 0.41, n.y), p.brace) * ground
@@ -55,7 +56,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const spread = 0.118 + (0.109 - 0.045 * fold) * curve + 0.262 * out + 0.124 * edge
     const stagger = 0.021 + 0.32 * curve + 0.126 * atRest + 0.107 * Math.abs(weight)
     const lateral =
-      sign * (spread - 0.119 * blade + sweep * (0.233 - 0.127 * sign * Math.cos(p.stride))) -
+      sign * (spread - 0.119 * blade + sweep * (0.233 - 0.127 * sign * cos(p.stride))) -
       0.024 * curve +
       0.015 * transfer
     const depth =
@@ -86,8 +87,8 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
       }
     }
     f.lift =
-      0.209 * blade * smooth(0.11, 0.92, -sign * Math.sin(p.stride - 0.95)) +
-      walking * (0.148 + 0.033 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing)
+      0.209 * blade * smooth(0.11, 0.92, -sign * sin(p.stride - 0.95)) +
+      walking * (0.148 + 0.033 * sin(2 * Math.PI * swing)) * sin(Math.PI * swing)
     f.x = p.x + dx
     f.z = p.z + dz
     f.y = p.y + ground * clamp(h - y, -0.38, 0.38) + f.lift

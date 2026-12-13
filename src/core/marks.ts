@@ -1,3 +1,4 @@
+import { sin } from './numeric'
 import { HZ } from './time'
 import { clamp, smooth } from './math'
 import type { Footprint } from './trace'
@@ -47,7 +48,7 @@ export class Marks {
           0.22 * s.load -
           0.35 * sign * s.edge +
           0.39 * impact +
-          sign * 0.33 * p.skate * Math.sin(p.stride),
+          sign * 0.33 * p.skate * sin(p.stride),
       )
       const opacity = clamp(
         0.093 + load * (0.21 * s.rock + 0.71 * s.powder + 0.75 * s.ice + 0.76 * s.melt + 0.44 * s.wet),

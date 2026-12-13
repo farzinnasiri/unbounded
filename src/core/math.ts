@@ -1,3 +1,4 @@
+import { exp } from './numeric'
 export const PI = Math.PI
 export const TAU = 2 * PI
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v))
@@ -6,9 +7,13 @@ export function smooth(a: number, b: number, v: number) {
   const t = clamp((v - a) / (b - a))
   return t * t * (3 - 2 * t)
 }
-export const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+export const angle = (a: number) => {
+  if (a >= -PI && a <= PI) return a
+  const rest = a % TAU
+  return rest > PI ? rest - TAU : rest < -PI ? rest + TAU : rest
+}
 export const approach = (a: number, b: number, rate: number, dt: number) =>
-  a + (b - a) * (1 - Math.exp(-rate * dt))
+  a + (b - a) * (1 - exp(-rate * dt))
 
 export type V3 = { x: number; y: number; z: number }
 export const v3 = (x = 0, y = 0, z = 0): V3 => ({ x, y, z })

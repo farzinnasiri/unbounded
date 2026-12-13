@@ -1,3 +1,4 @@
+import { cos, sin, exp, positivePower } from './numeric'
 import { optics } from './optics'
 import { ArchField } from './arches'
 import { uplift } from './province'
@@ -56,9 +57,9 @@ export class World implements Environment {
     this.optics = optics(s)
     const rng = random(s.seed)
     const theta = (s.bearing * PI) / 180
-    set(this.air, Math.sin(theta), 0, -Math.cos(theta))
+    set(this.air, sin(theta), 0, -cos(theta))
     const t = ((s.hour - 6) * TAU) / 24
-    unit(set(this.sun, Math.cos(t), Math.sin(t) * 0.84, -0.52))
+    unit(set(this.sun, cos(t), sin(t) * 0.84, -0.52))
     this.daylight = smooth(-0.2, 0.29, this.sun.y)
     // The paint, reflection pass and streamlines follow physical fields,
     // so a dense glacial world can have both mirrors and rising currents.
@@ -75,13 +76,17 @@ export class World implements Environment {
     this.wing = smooth(0.25, 1.65, s.density * s.lift)
     this.inv = 1 / s.wavelength
     this.heightScale =
-      s.relief * Math.pow(9.81 / s.gravity, 0.29 - 0.18 * s.hardness) * (1.12 - 0.36 * s.erosion)
+      s.relief * positivePower(9.81 / s.gravity, 0.29 - 0.18 * s.hardness) * (1.12 - 0.36 * s.erosion)
     this.remnants = (1 - smooth(0.22, 0.72, s.hardness)) * smooth(0.08, 0.43, s.erosion)
     this.shear = clamp(s.wind * s.density * 0.012, 0, 0.38)
+    let frequency = 1,
+      amplitude = 0.46
     for (let i = 0; i < 6; i++) {
       const dir = rng() * TAU
-      const k = (2.1 + rng() * 1.25) * 1.57 ** i
-      this.waves.set([Math.cos(dir) * k, Math.sin(dir) * k, rng() * TAU, 0.46 * 0.64 ** i], i * 4)
+      const k = (2.1 + rng() * 1.25) * frequency
+      this.waves.set([cos(dir) * k, sin(dir) * k, rng() * TAU, amplitude], i * 4)
+      frequency *= 1.57
+      amplitude *= 0.64
     }
   }
 
@@ -129,12 +134,10 @@ export class World implements Environment {
     const down = this.shear * (u * this.air.x + v * this.air.z)
     u -= down * this.air.x
     v -= down * this.air.z
-    const a =
-      u + s.warp * (0.19 * noise(u * 1.65, v * 1.65, s.seed + 2) + 0.085 * Math.sin(v * 4.3 + w[2]))
-    const b =
-      v + s.warp * (0.17 * noise(v * 1.88, -u * 1.88, s.seed + 3) + 0.077 * Math.sin(u * 4.9 + w[6]))
+    const a = u + s.warp * (0.19 * noise(u * 1.65, v * 1.65, s.seed + 2) + 0.085 * sin(v * 4.3 + w[2]))
+    const b = v + s.warp * (0.17 * noise(v * 1.88, -u * 1.88, s.seed + 3) + 0.077 * sin(u * 4.9 + w[6]))
     let p = 0
-    for (let i = 0; i < 24; i += 4) p += Math.sin(a * w[i] + b * w[i + 1] + w[i + 2]) * w[i + 3]
+    for (let i = 0; i < 24; i += 4) p += sin(a * w[i] + b * w[i + 1] + w[i + 2]) * w[i + 3]
     const long = noise(u * 0.77, v * 0.77, s.seed + 4)
     const fluting = noise(a * 5.2, b * 5.2, s.seed + 5)
     const fine = noise(a * 14.3, b * 14.3, s.seed + 6)
@@ -223,8 +226,7 @@ export class World implements Environment {
         const q = dx * dx + dz * dz
         if (q > 0.65) continue
         const r = q * (10 + ((h >>> 20) & 63) * 0.21)
-        up +=
-          (0.66 + (h >>> 26) / 120) * (Math.exp(-r) - 0.255 * Math.exp(-0.32 * r)) * smooth(0.65, 0.39, q)
+        up += (0.66 + (h >>> 26) / 120) * (exp(-r) - 0.255 * exp(-0.32 * r)) * smooth(0.65, 0.39, q)
       }
     return up * this.heating
   }
@@ -235,8 +237,8 @@ export class World implements Environment {
     const u = x * this.inv,
       v = z * this.inv
     const altitude = Math.max(0, y - this.height(x, z))
-    const wave = Math.sin(6.7 * u + 3.1 * v + 0.009 * y + this.waves[2])
-    const cross = Math.sin(9.2 * v - 4.1 * u + 0.014 * y + this.waves[6])
+    const wave = sin(6.7 * u + 3.1 * v + 0.009 * y + this.waves[2])
+    const cross = sin(9.2 * v - 4.1 * u + 0.014 * y + this.waves[6])
     const h = 9 + altitude * 0.16
     const dx = (this.height(x + h, z) - this.height(x - h, z)) / (2 * h)
     const dz = (this.height(x, z + h) - this.height(x, z - h)) / (2 * h)
@@ -321,8 +323,8 @@ export class World implements Environment {
       this.windAt(x, y + 3, z, wind)
       for (let j = 0; j < 10; j++) {
         const yaw = ((j + rng() * 0.4) * TAU) / 10
-        const fx = Math.sin(yaw),
-          fz = -Math.cos(yaw)
+        const fx = sin(yaw),
+          fz = -cos(yaw)
         const sample = (d: number, q = 0) => this.height(x + d * fx - q * fz, z + d * fz + q * fx)
         const left = sample(105, -63),
           right = sample(105, 63),

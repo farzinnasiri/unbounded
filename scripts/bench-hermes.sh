@@ -12,7 +12,13 @@ compiler=$(node -p "require('path').join(require('path').dirname(require('module
 pnpm exec esbuild scripts/bench-scene.ts --bundle --platform=browser --target=es2019 --minify \
   --banner:js='var self=globalThis,performance={now:timer},console={warn:print,error:print,log:print},navigator={userAgent:"react-native"};' \
   --outfile="$scratch/perf.js"
+# The very same rider has to take the same path in native release bytecode.
+QA_SECONDS=120 pnpm exec tsx scripts/qa-motion.mjs --reference > "$scratch/expected"
+pnpm exec esbuild scripts/trajectories.ts --bundle --platform=browser --target=es2019 --minify \
+  --global-name=Motion --footer:js='var tracks=Motion.trajectories(120);Object.keys(tracks).forEach(function(k){print(k+" "+tracks[k].join(","))});' \
+  --outfile="$scratch/verify.js"
 cd "$scratch"
+"$compiler" -O -w -emit-binary verify.js -out verify.hbc
 "$compiler" -O -w -emit-binary perf.js -out perf.hbc
 url="https://repo.maven.apache.org/maven2/com/facebook/hermes/hermes-ios/$version/hermes-ios-$version-hermes-ios-release.tar.gz"
 curl -fsSL --max-filesize 30000000 "$url" -o release.tar.gz
@@ -24,3 +30,6 @@ clang++ -O2 -std=c++20 "$root/scripts/bench-host.cpp" -I destroot/include \
   "-Wl,-rpath,$scratch/destroot/Library/Frameworks/macosx" -o runner
 echo "Hermes $version · count / p50 / p95 / p99 / max in ms"
 ./runner perf.hbc
+./runner verify.hbc > actual
+cmp expected actual
+echo 'Hermes and Node agreed on every second of seven two-minute rides.'
