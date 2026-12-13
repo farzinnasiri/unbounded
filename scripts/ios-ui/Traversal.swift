@@ -130,6 +130,26 @@ final class Traversal: XCTestCase {
                 brake.press(forDuration: 1.35)
                 XCTAssertTrue(element("Worlds").exists)
             }
+            // Exercise the non-heightfield shader on Metal, then follow a
+            // natural ice arch under a single held thumb. Keep these out
+            // of the measured rides. A slow simulator may need more real
+            // time to reach the opening than a phone.
+            tap("Worlds")
+            tap("Remel Lattice")
+            tap("Worlds")
+            tap("Return to start")
+            push(0.219, 0.755, 2.4)
+            observe("remel")
+            tap("Worlds")
+            tap("Sanaï Ice")
+            tap("Worlds")
+            tap("Return to start")
+            XCTAssertTrue(element("Worlds").waitForExistence(timeout: 45))
+            let surge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.716, dy: 0.717))
+            observe("sanai")
+            surge.press(forDuration: 7.2)
+            observe("after-surge")
+            XCTAssertTrue(element("Worlds").exists)
             return
         }
         if wind {
