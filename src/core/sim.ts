@@ -87,6 +87,7 @@ export type Pose = {
   palmZ: number
   cloth: number
   touchdown: number
+  pace: number
   legRoom: number
   skimStance: number
   wetness: number
@@ -150,6 +151,7 @@ function pose(spawn: Launch, tune: number): Pose {
     palmZ: 0,
     cloth: 0,
     touchdown: 0,
+    pace: 0,
     legRoom: 0,
     skimStance: 0,
     wetness: 0,
@@ -214,6 +216,7 @@ const poseKeys = [
   'palmZ',
   'cloth',
   'touchdown',
+  'pace',
   'legRoom',
   'skimStance',
   'wetness',
@@ -383,6 +386,7 @@ export class Simulation {
       initial.airborneBlend = 1
       initial.spread = 0.59
     }
+    initial.pace = length(velocity)
     initial.vx = velocity.x
     initial.vy = velocity.y
     initial.vz = velocity.z
@@ -821,6 +825,9 @@ export class Simulation {
     p.bracing = approach(p.bracing, smooth(0, 0.098, p.plant), p.plant > 0 ? 14 : 11, DT)
     // The force boundary is instantaneous. Let the cloth drain and the
     // camera and sound settle a fraction later as they cross it.
+    // A cliff can stop the traveler in a tick. The torso takes some
+    // of that load before the sprint settles or a swimmer treads water.
+    p.pace = approach(p.pace, length(v), 16, DT)
     p.immersion = approach(p.immersion, immersed(this.sea, p.y), 17, DT)
     // Remember a breach until the mantle drains. Merely passing over
     // a channel high above the water cannot start a swimming gesture.
@@ -861,7 +868,7 @@ export class Simulation {
     const rushed = smooth(8, 24, sp)
     let room = smooth(0, 0.48, p.clearance)
     let intercept = 0
-    if (!support && rushed > 0 && p.clearance < 14 && p.airTime > 0.015) {
+    if (!support && rushed > 0 && p.clearance < 11 + 0.37 * sp && p.airTime > 0.015) {
       const t = 0.137
       const x = p.x + t * v.x
       const z = p.z + t * v.z

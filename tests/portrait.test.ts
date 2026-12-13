@@ -9,29 +9,68 @@ import { Simulation, DT, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
 import { Landscape } from '../src/render/scene'
 import { ChaseCamera } from '../src/render/camera'
-import { makeRider, makeMotionProbe } from '../scripts/roam'
+import { makeRider } from '../scripts/roam'
 import { v3 } from '../src/core/math'
 
 describe('portrait view on steep approaches', () => {
   it('unfolds before fast impacts and slides free limbs across the rock without flipping a joint', () => {
     // These are contacts found by the scripted motion audit. Each
     // window used to turn a knee or elbow over in a single tick.
-    for (const [code, tick] of [
-      [7882, 7974],
-      [7882, 12583],
-      [40, 13402],
-      [47, 13912],
-    ]) {
+    // Start 38 ticks before each contact. A distant change to the launch
+    // site or currents should not steer the rider out of these test cases.
+    for (const { code, from, velocity, tune, steer, airTime, burst } of [
+      {
+        code: 7882,
+        from: { x: 137.033, y: 29.093, z: -206.97, yaw: 0.326 },
+        velocity: { x: 13.027, y: 6.342, z: -38.574 },
+        tune: 0.758,
+        steer: 0.188,
+        airTime: 0.208,
+        burst: true,
+      },
+      {
+        code: 7882,
+        from: { x: -168.89, y: 25.141, z: -265.414, yaw: 2.437 },
+        velocity: { x: 3.133, y: -0.708, z: 1.461 },
+        tune: 0.62,
+        steer: 0.122,
+        airTime: 5.617,
+        burst: false,
+      },
+      {
+        code: 40,
+        from: { x: 716.752, y: 2.441, z: -459.488, yaw: 0.574 },
+        velocity: { x: 35.627, y: 4.161, z: -54.335 },
+        tune: 0.148,
+        steer: -0.507,
+        airTime: 0.442,
+        burst: true,
+      },
+      {
+        code: 47,
+        from: { x: -649.562, y: 4.393, z: 239.806, yaw: 0.109 },
+        velocity: { x: 4.962, y: 31.44, z: -37.366 },
+        tune: 0.596,
+        steer: 0.191,
+        airTime: 0.1,
+        burst: false,
+      },
+    ] as const) {
       const world = new World(synthesize(code))
-      const s = new Simulation(world, world.launch(), 0.38)
-      const ride = makeMotionProbe(world.spec)
+      const s = new Simulation(world, from, tune)
+      s.place(from, velocity)
+      s.p.airTime = airTime
+      s.p.turn = steer
+      const brake = s.p.immersion > 0.9
+      const input = { ...neutral(tune), drive: 0.02, steer, jump: !brake, brake, burst }
+      const tick = 38
       const camera = new ChaseCamera()
       let rig = new Rig(),
         prev = new Rig(),
         peak = 0,
         guard = 0
       while (s.tick < tick + 8) {
-        s.step(ride(s))
+        s.step(input)
         if (s.tick < tick - 6) continue
         camera.update(world, s.p, preferences, DT, 0.46)
         rig.pose(world, s.p, s.wind, s.n, s.tick * DT, camera.lens, 'sirocco')
@@ -54,6 +93,33 @@ describe('portrait view on steep approaches', () => {
       expect(peak).toBeLessThan(0.24)
     }
   })
+  it('decelerates the swimmer into a scull when an ice wall arrests a stroke', () => {
+    const w = new World(synthesize(28062))
+    const pos = { x: 40.783, y: 25.17, z: -319.755, yaw: 1 }
+    const s = new Simulation(w, pos, 0.677)
+    s.place(pos, { x: 4.474, y: -2.817, z: -4.429 })
+    Object.assign(s.p, { pitch: -0.408, turn: 0.282, airTime: 26.767, guard: 0.205 })
+    const camera = new ChaseCamera(),
+      rig = new Rig(),
+      before = new Vector3()
+    let hit = false,
+      peak = 0
+    for (let i = 0; i < 70; ++i) {
+      s.step({ ...neutral(0.701), steer: 0.276 })
+      camera.update(w, s.p, preferences, DT, 0.46)
+      before.copy(rig.chest)
+      rig.pose(w, s.p, s.wind, s.n, s.tick * DT, camera.lens, 'sirocco')
+      if (s.p.plant > 0 && !hit) {
+        expect(rig.action.scull).toBeLessThan(0.12)
+        hit = true
+      }
+      if (i > 20) peak = Math.max(peak, before.distanceTo(rig.chest))
+    }
+    expect(hit).toBe(true)
+    expect(peak).toBeLessThan(0.084)
+    expect(rig.action.scull).toBeGreaterThan(0.46)
+  })
+
   it('turns the knee out of a bridge pier when a steep bank pins the other side', () => {
     const w = new World(synthesize(40))
     const sim = new Simulation(w, w.launch(), 0.38)

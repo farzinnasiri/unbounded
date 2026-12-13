@@ -57,18 +57,27 @@ class ContactPlane {
         pole.x += side * weight * 0.78 * smooth(1.08, 0.08, Math.abs(this.n.x))
         pole.z -= 1.4 * weight
       } else {
-        pole.addScaledVector(this.n, 0.61 * weight)
-        pole.y -= 1.52 * weight
+        pole.addScaledVector(this.n, 0.27 * weight)
+        pole.y -= 0.54 * weight
       }
     }
   }
   // A free hand may slide. Keeping both ends of a folded arm fixed
   // would leave two elbow solutions that exchange sides near a wall.
   // Constrain the upper arm on its sphere, then refit the wrist.
-  private sweep(q: Vector3, pin: Vector3, margin: number, radius: number) {
+  private sweep(q: Vector3, pin: Vector3, margin: number, radius: number, elbow = false) {
     if (this.offset >= 3 || this.offset + this.n.dot(q) >= margin) return false
     const reach = clamp(margin - this.offset - this.n.dot(pin), -radius, radius)
     q.sub(pin)
+    const normal = this.n.dot(q)
+    if (elbow && normal < -0.13) {
+      // If the upper arm points straight into the rock, its projection
+      // onto the wall has no stable direction. Carry the elbow down
+      // along the wall before it reaches that pole.
+      const bend = smooth(0, 0.14, reach - normal) * smooth(0.13, 0.267, -normal)
+      q.y -= 0.46 * bend
+      q.z += 0.21 * bend
+    }
     q.addScaledVector(this.n, -this.n.dot(q))
     if (q.lengthSq() < 1e-10) {
       if (Math.abs(this.n.y) < 0.94) q.set(0, -1, 0).addScaledVector(this.n, this.n.y)
@@ -79,8 +88,8 @@ class ContactPlane {
       .addScaledVector(this.n, reach)
     return true
   }
-  slideLimb(root: Vector3, joint: Vector3, end: Vector3, margin: number, radius: number) {
-    if (this.sweep(joint, root, margin, radius)) {
+  slideLimb(root: Vector3, joint: Vector3, end: Vector3, margin: number, radius: number, elbow = false) {
+    if (this.sweep(joint, root, margin, radius, elbow)) {
       end.sub(joint)
       if (end.lengthSq() < 1e-10) end.subVectors(joint, root)
       end.setLength(radius).add(joint)
@@ -230,11 +239,16 @@ export class Rig {
     const press = vault * smooth(-0.24, 0.47, fingerY)
     const vaultKnee = vault * smooth(1.71, 0.35, fingerY)
     const slopeBrace = wallFold(p, under, room) * (1 - 0.76 * vault)
-    const cushion = smooth(0.008, 0.55, room) * smooth(2, 27, velocity)
+    const cushion = smooth(2, 27, velocity) * Math.max(smooth(0.01, 0.46, room), smooth(14, 32, p.pace))
     const gatherWall = mix(slopeBrace, p.guard, 0.93 * cushion)
     const plant = p.bracing * (1 - vault) * (1 - 0.7 * p.immersion)
-    const palmX = p.wallX * cy + p.wallZ * sy
-    const palmZ = p.wallZ * cy - p.wallX * sy
+    // Keep pushing against the first contact while passing a corner.
+    // The true normal still directs the physical kick immediately.
+    const follow = smooth(0.13, 0.72, p.bracing)
+    const normalX = mix(p.wallX, p.yieldX, follow)
+    const normalZ = mix(p.wallZ, p.yieldZ, follow)
+    const palmX = normalX * cy + normalZ * sy
+    const palmZ = normalZ * cy - normalX * sy
     const wall = (this.wall = Math.max(
       gatherWall,
       mix(pressure, p.guard, caution * 0.91),
@@ -250,14 +264,14 @@ export class Rig {
     // Wing loading limits actual lift. It should not limit how far a
     // person can tuck and pitch into a plunge over deep water.
     const crest = smooth(0.08, 0.51, p.wetness)
-    const drop = smooth(1.11, 2.4, p.airTime) * smooth(-0.93, -10, p.vy)
+    const drop = smooth(1.11, 2.4, p.airTime) * smooth(-0.93, -10, Math.sin(p.pitch) * p.pace)
     const plungeRoom = Math.max(drop, crest) * smooth(0.4, 1.35, p.airTime) * smooth(0.11, 1.6, room)
     const glide = (this.glide =
       flight *
       (1 - vault) *
       mix(world.wing, 1, Math.max(supported, plungeRoom)) *
       (1 - wall * (0.87 - 0.54 * buoyant)))
-    const fast = (this.fast = smooth(2, 14, velocity))
+    const fast = (this.fast = smooth(2, 14, Math.max(velocity, 0.85 * p.pace)))
     const stride =
       Math.max(p.run, smooth(0.16, 1.58, velocity) * (1 - smooth(2.4, 6.6, velocity))) *
       (1 - flight) *
@@ -300,7 +314,14 @@ export class Rig {
     // cannot snap a fully extended line back into a crouch.
     const arrival = mix(-p.vy, closing, smooth(0.34, 0.88, under.y))
     const edgeSpeed = smooth(10, 26, Math.hypot(p.vx, p.vz)) * smooth(-0.79, -0.23, p.pitch)
-    const free = mix(smooth(0, 0.15, room / Math.max(1.8, arrival)), p.legRoom, edgeSpeed)
+    // A bridge deck has its own support surface. Use the smaller of
+    // the space to the bed and the actual clearance above the arch.
+    const shoeGap = Math.min(room, p.clearance)
+    const free = mix(
+      smooth(0, 0.15, shoeGap / Math.max(1.8, arrival)),
+      smooth(0, 1, p.legRoom),
+      edgeSpeed,
+    )
     const act = this.action
     act.update(p, style, free, glide, slope, closing, edgeSpeed)
     const { push, reach, dive, recovery, run, skim } = act
@@ -342,18 +363,22 @@ export class Rig {
       (1 - wall)
     const { crawl, scull, coil, stroke } = act
     const cycle = Math.sin(stroke)
-    const longAxis = 1.51 - 0.91 * mix(Math.max(-0.1, slope), slope, free)
+    // Current-relative velocity can reverse in a single contact. Near
+    // stone, let the shoulders follow the inertial pitch before committing
+    // to the new streamline. Keep the chin raised above the seabed.
+    const swimSlope = mix(slope, clamp(p.pitch, -1.02, 1.14), smooth(0.06, 0.58, p.guard))
+    const longAxis = 1.51 - 0.91 * mix(Math.max(-0.1, swimSlope), swimSlope, p.legRoom)
     const swimTip = mix(
       longAxis - 0.26 * act.pull * (1 - crawl) - (0.67 - 0.4 * surface) * skim + 0.234 * coil * cycle,
       0.25 + 0.098 * cycle,
       scull,
     )
-    const trailing = Math.max(free * (1 - 0.66 * wall), buoyant * (1 - wall)) * glide
+    const trailing = Math.max(free * (1 - 0.66 * wall * wall), buoyant * (1 - wall)) * glide
     const loaded = (1 - p.flare * 0.86) * smooth(0.012, 0.27, p.clearance / Math.max(3, -p.vy))
     const stretch = loaded * clamp(0.27 + 0.38 * streaming + 0.111 * runner - 0.102 * ibis)
     // Commit the spine and both feet to the line of a dive. The head
     // leads the shoulders below the hips, then lifts out first on flare.
-    const race = act.race * (1 - wall)
+    const race = act.race * (1 - p.guard) * (1 - run)
     const cup = act.cup
     const divePitch = 1.67 + 0.71 * clamp(-slope) - 0.118 * ibis + 0.115 * kite
     const flightTip = mix(
@@ -418,7 +443,7 @@ export class Rig {
         ? Math.min(gatherWall, slopeBrace) *
           smooth(1.45, 0.12, world.height(p.x + 0.54 * under.x, p.z + 0.54 * under.z) - p.y)
         : 0
-    const carried = smooth(2, 29, velocity)
+    const carried = Math.max(smooth(2, 25, p.pace), p.bracing)
     const repelX = mix(recoil * under.x + pressure * facingRock.x, p.yieldX, carried)
     const repelZ = mix(recoil * under.z + pressure * facingRock.z, p.yieldZ, carried)
     const braceX = repelX * cy + repelZ * sy,
@@ -463,7 +488,12 @@ export class Rig {
     // Keep room for the knees when landing into a rising face. A deep
     // squat with the soles pinned would force one knee to turn backwards.
     if (this.nearRock || p.guard > 0.04) {
-      const steep = Math.max(this.floor.uphill(), this.pier.uphill(), smooth(0.04, 0.71, p.guard))
+      const steep = Math.max(
+        this.floor.uphill(),
+        this.pier.uphill(),
+        smooth(0.04, 0.71, p.guard),
+        0.84 * smooth(0.14, 0.66, p.brace),
+      )
       hy += Math.max(0, 0.965 - hy) * steep * (1 - duck)
     }
     // A hand vault rolls the pelvis over the pivot, with the free
@@ -984,7 +1014,7 @@ export class Rig {
         0.29 * p.landing -
         0.32 * run
       roll = mix(roll, -0.24, plant)
-      roll = mix(roll, 1.35 + 0.26 * axis.z, swim)
+      roll = mix(roll, 1.35 + 0.26 * axis.z - wall * 1.65, swim)
       roll = mix(roll, 1.87, tie)
       roll = mix(roll, -1.59, hat)
       const lateralRoll = Math.sin(roll),
@@ -999,13 +1029,6 @@ export class Rig {
       )
       if (this.nearRock) {
         this.floor.guard(elbow, shoulder, hand, 0.109, 0)
-        if (plant > 0) {
-          // A palm against the rock points the elbow back and down,
-          // keeping it on the outside of the wall through the push.
-          elbow.x = mix(elbow.x, 0.83 * palmX + 0.21 * side, plant)
-          elbow.y = mix(elbow.y, -1.17, plant)
-          elbow.z = mix(elbow.z, 0.57 * palmZ + 0.27, plant)
-        }
         this.pier.guard(elbow, shoulder, hand, 0.061, 0)
       }
       elbow
@@ -1020,8 +1043,8 @@ export class Rig {
           this.floor.bend(elbow, axis, shoulder, elbowDistance, 0.109)
           this.pier.bend(elbow, axis, shoulder, elbowDistance, 0.061)
         } else {
-          this.floor.slideLimb(shoulder, elbow, hand, 0.109, 0.356)
-          this.pier.slideLimb(shoulder, elbow, hand, 0.061, 0.356)
+          this.floor.slideLimb(shoulder, elbow, hand, 0.109, 0.356, true)
+          this.pier.slideLimb(shoulder, elbow, hand, 0.061, 0.356, true)
         }
       }
       this.project(l.hand, hand.x, hand.y, hand.z)

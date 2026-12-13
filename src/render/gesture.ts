@@ -93,7 +93,7 @@ export class Gesture {
     // Speed changes the line of action even after the walking cycle
     // has ended. The grounded compression gives way to a swept wing.
     // On a loaded pullout the wrists lead the rising tips.
-    const speed = Math.hypot(p.vx, p.vy, p.vz)
+    const speed = p.pace
     const pressure = clamp(0.55 * p.burst * smooth(0, 7, speed) + 0.57 * smooth(18, 54, speed))
     this.race =
       pressure *

@@ -139,7 +139,7 @@ fn formShelf(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:
  }
  let pack=ice.x;
  let sea=ice.y;
- if(pack<=0. || bed>=sea+2.){return bed;}
+ if(pack<=0. || bed>=sea+6.){return bed;}
  let unit=43.+.076/frequency;
  let u=dot(xz,wind)*.89/unit+.094*flute+.067*fine;
  let v=dot(xz,vec2f(-wind.y,wind.x))*1.21/unit+.24*region-.058*fine;
@@ -166,7 +166,10 @@ fn formShelf(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:
  let face=smoothstep(-1.59+.99*lip,1.53-.94*lip,edge);
  let base=smoothstep(-6.1,-.53,edge);
  let heel=1.-smoothstep(-.53,1.69,edge);
- return max(bed,mix(bed,sea+face*cap-.74*heel,base));
+ let delta=sea+face*cap-.74*heel-bed;
+ let width=0.68+0.77*pack;
+ let pressure=max(0.,width-abs(delta));
+ return bed+base*(max(0.,delta)+pressure*pressure*(.25/width));
 }
 fn regional(ab:vec2f,laws:vec2f,seed:u32,flute:f32,age:f32)->f32{
  if (laws.x==0.){return 0.;}

@@ -561,12 +561,22 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     // Carved blue-green edge, translucent ledge and a warm, dry crust.
     let z=p.y-waterLevel;
     let scarp=1.-smoothstep(.76,.97,n.y);
-    let shelf=pack*smoothstep(-5.-49.*scarp,-.2,z)*(1.-smoothstep(1.51,2.4,z));
-    let cleft=smoothstep(.57,.65,plates.r+.31*(plates.g-.5));
+    // The thin pack rises against the stone in scales. Stress lines
+    // wrap across the blue face and end in white chips at the crest.
+    let splinter=slip+.68*knot+.4*brush+.52*stone;
+    let rift=dot(p.xz,vec2f(-.421,.618))+.182*z+.192*slip+.13*knot+.21*brush+1.6*pigment;
+    let riftAA=min(.25,fwidth(rift));
+    let cut=fract(rift)-.5;
+    let shell=smoothstep(.15,.23+riftAA,splinter+.61*cut);
+    let cleft=(1.-smoothstep(.007,.032+riftAA,abs(cut)))*(1.-smoothstep(.012,.19,riftAA));
+    let roof=1.48+scarp*(.59*stone+1.12*slip+.18*shell);
+    let shelf=pack*smoothstep(-5.-49.*scarp,-.2,z)*(1.-smoothstep(roof,roof+.91,z));
     let chalk=vec3f(1.06,1.022,.961)+.076*(wash+.62*brush+.3*dry)+.21*fractures;
     let polish=mix(vec3f(.77,.89,1.),chalk,.59+.36*crisp);
-    let blueIce=mix(vec3f(.044,.439,.586),vec3f(.371,.811,.827),soleil*.81+.19*cleft);
-    let lip=mix(blueIce,polish,smoothstep(.071,.33,z+.081*brush)*(1.-scarp));
+    let blueIce=mix(vec3f(.018,.317,.482),vec3f(.47,.885,.856),.087+.58*soleil+.148*shell+.43*stone+.14*gouge);
+    let enamel=smoothstep(-.05,.34,z+.11*brush-.067*shell);
+    let face=blueIce+.22*cleft*shell+.093*splinter-.081*recess+.116*fresh;
+    let lip=mix(face,polish,enamel*(1.-scarp+.086*scarp*shell));
     let glacier=lip*mix(vec3f(.71,.851,.993),vec3f(1.),clearSun)+.064*print.x;
     c=mix(c,glacier,shelf*(.948-.11*scarp));
   }

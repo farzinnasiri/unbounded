@@ -170,7 +170,7 @@ export class World implements Environment {
       return bed + cool * lift
     }
     const pack = this.pack
-    if (!pack || bed >= this.sea + 2) return bed
+    if (!pack || bed >= this.sea + 6) return bed
     const a = this.air
     const scale = 43 + this.spec.wavelength * 0.076
     const u = ((x * a.x + z * a.z) * 0.89) / scale + 0.094 * flute + 0.067 * fine
@@ -205,7 +205,13 @@ export class World implements Environment {
     const base = smooth(-6.1, -0.53, edge)
     const heel = 1 - smooth(-0.53, 1.69, edge)
     const height = face * cap - 0.74 * heel
-    return Math.max(bed, mix(bed, this.sea + height, base))
+    // A pressure ridge piles up where pack meets stone. Blend the
+    // two profiles before taking their derivatives. Keep the outside
+    // edges of floes and the submerged heel unchanged.
+    const delta = this.sea + height - bed
+    const width = 0.68 + 0.77 * pack
+    const pressure = Math.max(0, width - Math.abs(delta))
+    return bed + base * (Math.max(0, delta) + pressure * pressure * (0.25 / width))
   }
 
   private raise(u: number, v: number, raw: number, flute: number, fine: number, base: number) {
