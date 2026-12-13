@@ -1195,6 +1195,17 @@ try {
     await testLinks()
     await context.setOffline(false)
     console.log('Offline app, switching, generated sea, restart, and release API boundary passed')
+  } else if (mode === 'film' && process.env.QA_TAKE === 'voyage') {
+    await api('pause')
+    const codes = process.env.QA_CODES?.split(',') ?? ['734', 'wind', '5', 'salt', '40', '47', '6']
+    for (const id of codes) {
+      const spec = id === 'wind' || id === 'salt' ? defaults[id] : synthesize(Number(id))
+      const traveler =
+        id === '5' || id === '47' ? 'kite' : id === 'wind' || id === '40' ? 'ibis' : 'sirocco'
+      await api('load', spec)
+      await api('options', { traveler })
+      await takeFilm({ page, api, family: spec.family, code: spec.atlas, output, json })
+    }
   } else {
     for (const family of ['salt', 'wind']) {
       if (family === 'wind') await choose('Wind Loom')

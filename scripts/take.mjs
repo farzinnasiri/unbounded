@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 // game code. Each output frame spans four fixed ticks. This is for visual
 // comparison, not a way to measure frame rate.
 const fps = 30
-function gesture(family, take, frame) {
+function gesture(family, take, frame, code, initialTune) {
   const t = frame / fps
   const salt = family === 'salt'
   if (take === 'walk')
@@ -20,6 +20,33 @@ function gesture(family, take, frame) {
     }
   const arc = (start, end) =>
     t < start || t > end ? 0 : Math.sin((Math.PI * (t - start)) / (end - start)) ** 2
+  if (take === 'voyage') {
+    if (code === 734 || code === 480 || code === 421)
+      return { drive: 1, tune: initialTune, steer: 0.55 * arc(12.55, 14.4) - 0.68 * arc(14.55, 17.1) }
+    if (code === 5) {
+      if (t < 3.4) return { drive: 1, tune: 0.5 }
+      if (t < 6) return { drive: 1, tune: 0.16, steer: 0.49 }
+      if (t < 9.3) return { drive: 0.84, tune: 0.73, jump: true }
+      if (t < 10.25) return { drive: 0.32, tune: 0.52 }
+      if (t < 11.1) return { drive: 0.84, tune: 0.5 }
+      return { drive: 0.93, tune: 0.42 + 0.18 * arc(14, 18), steer: -0.76 * arc(11.25, 15.2) }
+    }
+    if (!salt)
+      return {
+        drive: t < 6 ? 1 : t < 7.24 ? -1 : t < 11 ? 0.03 : t < 14.2 ? 0.98 : -0.46,
+        jump: t < 1.38,
+        steer: 0.59 * arc(8.42, 11.44) - 0.78 * arc(11.95, 15.55),
+        tune: initialTune,
+      }
+    if (code === 40 || code === 47)
+      return {
+        drive: 1,
+        steer: -0.69 * arc(2.4, 4) + 0.74 * arc(5, 7.3) - 0.68 * arc(8, 10.4),
+        tune: 0.68,
+        jump: t > 10.9 && t < 11.32,
+        brake: t > 15.44,
+      }
+  }
   if (salt)
     return {
       steer: -0.59 * arc(7.5, 10.8) + 0.93 * arc(10, 12.2) - 0.76 * arc(12.3, 15.7),
@@ -83,23 +110,25 @@ function encoder(file, soundtrack) {
   )
   return process
 }
-export async function takeFilm({ page, api, family, output, json, report }) {
+export async function takeFilm({ page, api, family, output, json, report, code }) {
   const take = report ? 'replay' : (process.env.QA_TAKE ?? 'ride')
-  assert.ok(report || ['walk', 'ride'].includes(take))
+  assert.ok(report || ['walk', 'ride', 'voyage'].includes(take))
   const stills = process.env.QA_STILLS?.split(',').map(Number)
   const shots = new Set(
     stills ??
       (report
         ? [0, Math.ceil(report.replay.ticks / 4)]
-        : take === 'ride'
-          ? [0, 94, 152, 211, 256, 378, 498]
-          : [0, 50, 62, 81, 104, 121, 186]),
+        : take === 'voyage'
+          ? [0, 83, 166, 210, 270, 321, 353, 412, 489]
+          : take === 'ride'
+            ? [0, 94, 152, 211, 256, 378, 498]
+            : [0, 50, 62, 81, 104, 121, 186]),
   )
-  const total = report ? 1 + Math.ceil(report.replay.ticks / 4) : fps * (take === 'ride' ? 18 : 7)
+  const total = report ? 1 + Math.ceil(report.replay.ticks / 4) : fps * (take === 'walk' ? 7 : 18)
   for (const shot of shots)
     assert.ok(Number.isInteger(shot) && shot >= 0 && shot < total, 'Frame out of bounds')
   const count = stills ? Math.max(...shots) + 1 : total
-  const file = family + '-' + take
+  const file = (code ?? family) + '-' + take
   const route = [],
     samples = []
   if (report) {
@@ -111,8 +140,9 @@ export async function takeFilm({ page, api, family, output, json, report }) {
   } else {
     await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
     await api('reset')
+    const { pose } = await api('state')
     for (let i = 1; i <= count; i++) {
-      const input = gesture(family, take, i)
+      const input = gesture(family, take, i, code, pose.tune)
       const last = route[route.length - 1]
       if (last && ['drive', 'tune', 'steer', 'brake', 'jump'].every((k) => last.input[k] === input[k]))
         last.ticks += 4

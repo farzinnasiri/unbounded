@@ -64,9 +64,22 @@ if [[ "${RECORD:-false}" == true ]]; then
     tail -10 "$work/record.log"
     exit 1
   fi
-  # Keep the full-size PNG observations. Downsample only the optional
-  # movie on the runner before transfer. A codec failure keeps the raw file.
-  if avconvert -s "$out/traversal.mp4" -o "$work/traversal-small.mp4" -p Preset1280x720 --replace \
+  # Cold XCUITest startup can cost minutes of idle video. Keep the
+  # actual test plus a generous margin. A missing duration keeps all
+  # footage, and a codec failure preserves the original movie.
+  start=0
+  keep=$(awk '/Test Case.*testRecording.*passed \([0-9.]+ seconds/ {
+    sub(/.*passed \(/,""); print int($1)+25; exit
+  }' "$work/video.log")
+  if [[ "$keep" =~ ^[0-9]+$ ]] && duration=$(xcrun swift -e '
+      import AVFoundation
+      let movie = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+      let seconds = try await movie.load(.duration)
+      print(Int(CMTimeGetSeconds(seconds)))
+    ' "$out/traversal.mp4") && [[ "$duration" =~ ^[0-9]+$ ]] && (( duration > keep )); then
+    start=$((duration-keep))
+  fi
+  if avconvert -s "$out/traversal.mp4" -o "$work/traversal-small.mp4" -p Preset1280x720 --start "$start" --replace \
      && [[ -s "$work/traversal-small.mp4" ]]; then
     mv "$work/traversal-small.mp4" "$out/traversal.mp4"
   fi
