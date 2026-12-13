@@ -57,9 +57,9 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let tuck=smoothstep(.52,.54,u*.61+t*.38+toothy)*smoothstep(.59,.87,t);
    let shadow=smoothstep(.73,.75,-u-.14*flare+.09*ridge+toothy)*smoothstep(.18,.86,t);
    cloth=mix(cloth,wine,.74*max(shadow,tuck));
-   let folded=1.-smoothstep(.021,.036,lip-(.083+.132*kite)*smoothstep(.06,.68,-ridge+.3)*(.5+.5*flare)-.051*kite+toothy);
+   let folded=1.-smoothstep(.021,.036,lip-(.083+.169*kite)*smoothstep(.06,.68,-ridge+.3)*(.5+.5*flare)-.051*kite+toothy);
    let raw=vec3f(.984,.725,.353)+.107*ridge;
-   let saffronHem=mix(raw,vec3f(1.,.895,.634),smoothstep(.2,.8,sin(5.3*u-1.6*t+.161*breeze))*.86);
+   let saffronHem=mix(raw,vec3f(1.,.941,.74),.23+smoothstep(.2,.8,sin(5.3*u-1.6*t+.161*breeze))*.62);
    cloth=mix(cloth,mix(wine,saffronHem,kite),folded);
    // Dye follows the warp. Broad planes carry to play scale and shorter
    // breaks of brush texture emerge on the near side of a crease.
@@ -77,16 +77,16 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let underwing=wing*clamp(.065*drop+.37*vane*ibis+.24*vane*rider,0.,.59);
    cloth=mix(cloth,vec3f(.286,.082,.159),underwing);
    cloth=mix(cloth,vec3f(.472,.058,.151),.31*(1.-smoothstep(.0,.25,t)));
-   let gold=vec3f(1.,.794,.366);
+   let gold=mix(vec3f(1.,.81,.402),vec3f(1.,.691,.269),rider);
    let seam=1.-smoothstep(.001,.009,abs(t-.46+.41*u-.025*flare)+toothy*.38);
    let heel=1.-smoothstep(.0,.009,abs(lip-.033)+toothy);
    // Eclipse and trailing beads on Sirocco, a tilted crescent on Ibis.
-   let centre=vec2f(-.076*rider+.003,.322+.089*rider);
-   let r=vec2f(mix(.353,.076,wing),mix(.155,.217,wing)+.043*rider);
+   let centre=vec2f(mix(-.11,.087,rider)*(1.-wing),.302+.054*rider);
+   let r=vec2f(mix(.351,.078,wing),mix(.139,.21,wing)+.034*rider);
    let moon=(vec2f(u-.159*(t-.217),t-(.109-.065*wing)*u)-centre)/r;
    let arc=length(moon);
-   let rim=length(moon+vec2f(.077,.143+.153*ibis));
-   let moonInk=(1.-smoothstep(.966,1.04,arc+toothy*2.7))*smoothstep(.83,.924,rim+toothy*1.7);
+   let rim=length(moon+vec2f(.063+.067*ibis,.057+.23*ibis));
+   let moonInk=(1.-smoothstep(.966,1.04,arc+toothy*2.7))*smoothstep(.775,.863,rim+toothy*1.7);
    let bead= min(length(moon-vec2f(-.64,1.21))-.177,
        min(length(moon-vec2f(-.99,1.57))-.118,length(moon-vec2f(-1.29,1.893))-.076));
    let paint=max(moonInk,rider*(1.-smoothstep(-.03,.024,bead+toothy)));

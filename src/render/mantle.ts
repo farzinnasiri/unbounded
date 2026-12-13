@@ -21,9 +21,9 @@ const cut = Array.from({ length: bands + 1 }, (_, i) => {
     a2,
     blade,
     curl,
-    ibis: 0.996 + 0.382 * blade - 0.234 * u - 0.101 * a2,
-    sirocco: 0.903 + 0.361 * blade + 0.113 * curl - 0.2 * u - 0.165 * a2,
-    kite: 0.794 + 0.108 * curl + 0.072 * a2 + 0.077 * u,
+    ibis: 1.073 + 0.506 * blade - 0.316 * u - 0.149 * a2,
+    sirocco: 1.042 + 0.264 * blade + 0.078 * curl - 0.153 * u - 0.138 * a2,
+    kite: 0.767 + 0.133 * curl + 0.183 * a2 + 0.017 * u,
     toe: Math.sin(a * Math.PI),
     fan: Math.sin(2 * a * Math.PI),
     edge: Math.cos(u * Math.PI * 1.6),
@@ -32,9 +32,9 @@ const cut = Array.from({ length: bands + 1 }, (_, i) => {
     dist: Math.cos(u * 1.17),
     // The span is pinned at the hands. Each pattern has its own edge.
     onHand: smooth(0.176, 0.011, Math.abs(a - 0.401)),
-    ibisWing: 0.415 - 0.348 * a2 + 0.052 * Math.sin(6.91 * u - 0.8),
-    siroccoWing: 0.561 + 0.137 * Math.sin(3.92 * Math.PI * a + 0.14) - 0.48 * a2 + 0.18 * blade,
-    kiteWing: 0.404 + 0.129 * Math.sin(Math.PI * a) - 0.362 * a2,
+    ibisWing: 0.464 - 0.441 * a2 + 0.053 * Math.sin(6.91 * u - 0.8),
+    siroccoWing: 0.577 + 0.169 * Math.sin(3.92 * Math.PI * a + 0.14) - 0.454 * a2 + 0.17 * blade,
+    kiteWing: 0.373 + 0.22 * Math.sin(Math.PI * a) - 0.34 * a2,
   }
 })
 const hems = Array.from({ length: rows + 1 }, (_, j) => {
@@ -67,7 +67,7 @@ export class Mantle {
     // Release the loose corner on the downwind side. Most of the
     // momentum stays behind the traveler when the edge changes.
     const draw =
-      -0.245 - 0.149 * runner + 0.19 * kite + (0.32 + 0.17 * speed) * breeze + 0.152 * Math.sin(0.63 * t0)
+      -0.164 - 0.127 * runner + 0.11 * kite + (0.32 + 0.17 * speed) * breeze + 0.152 * Math.sin(0.63 * t0)
     const train = (0.14 + 0.58 * active + 0.153 * r.gust) * (1 - 0.68 * r.wall)
     const feedback = 0.058 * Math.sin(t0 * 1.16) + 0.112 * Math.sin(t0 * 0.63 + 1.12)
     const foil = mix(1.9, r.span * 0.958, wing)
@@ -85,7 +85,14 @@ export class Mantle {
         lower = Math.cos(5.81 * t - 1.58 * t0)
       const fall = smooth(0.0, 0.48, t)
       const width =
-        0.245 + 0.144 * fall + 0.191 * kite * t + 0.091 * h - 0.03 * t + 0.261 * active * t + billow * t
+        0.245 +
+        0.144 * fall +
+        0.224 * kite * t +
+        0.076 * runner * h +
+        0.091 * h -
+        0.03 * t +
+        0.261 * active * t +
+        billow * t
       const side = swing * (draw + feedback + 0.14 * crest * (0.39 + r.gust)) - 0.086 * h
       for (let i = 0; i <= bands; i++) {
         const { u, a: e, a2, x, dist, wing: tip, edge, toe, blade } = cut[i]
@@ -130,13 +137,13 @@ export class Mantle {
           style === 'ibis' ? pattern.ibisWing : style === 'kite' ? pattern.kiteWing : pattern.siroccoWing
         const wy =
           -0.075 +
-          tip * (0.171 + feedback * 0.4 + 0.16 * kite) +
+          tip * (0.141 + feedback * 0.4 + 0.271 * kite - 0.1 * runner) +
           0.08 * p.flare -
           0.09 * toe * (1 - t) -
           t * hem +
           0.052 * h +
           waveY * (0.37 + 0.54 * p.flare) +
-          0.157 * tip * crest * t +
+          0.157 * tip * crest * t * (0.65 + 0.54 * runner + 0.28 * kite) +
           0.073 * runner * pattern.fan * drag -
           0.024 * wave * t
         const wz =

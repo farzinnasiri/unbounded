@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type BufferAttribute, Quaternion, Vector3 } from 'three/webgpu'
+import { Rig } from '../src/render/rig'
+import { synthesize } from '../src/core/atlas'
 import { Traveler } from '../src/render/traveler'
 import { debugFlags, defaults, preferences } from '../src/core/config'
 import { rideInput } from '../src/core/ride'
@@ -259,4 +261,47 @@ it('reuses ink through a pose change and repaints after a change of foot or heel
   expect(repainted).toBeGreaterThan(2)
   expect(reused).toBeGreaterThan(800)
   scene.dispose()
+})
+
+it('keeps the sleeves attached at every reach without changing foot contact between travelers', () => {
+  const rig = new Rig()
+  for (const spec of [defaults.salt, defaults.wind, synthesize(5), synthesize(40)]) {
+    const world = new World(spec)
+    const s = new Simulation(world, world.launch(), world.sea ? 0.5 : 0.79)
+    const camera = new Landscape(world)
+    let error = 0,
+      planted = 0,
+      stretch = 0
+    for (let i = 0; i < 600; i++) {
+      const input = rideInput(spec.family, Math.floor(i / 30))
+      input.jump = i > 260 && i < 335
+      s.step(input)
+      s.step(input)
+      camera.camera.update(world, s.p, preferences, 1 / 60, 402 / 874)
+      for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+        rig.pose(world, s.p, s.wind, s.n, s.tick * DT, camera.camera.lens, style)
+        for (const limb of rig.limbs) {
+          error = Math.max(
+            error,
+            Math.abs(limb.elbow3.distanceTo(limb.hand3) - 0.356),
+            Math.abs(limb.elbow3.distanceTo(limb.shoulder3) - 0.356),
+          )
+          stretch = Math.max(stretch, limb.hand3.distanceTo(limb.shoulder3))
+          if (s.p.grounded) {
+            const target = limb === rig.limbs[0] ? s.trace.ago(0).a : s.trace.ago(0).b
+            planted = Math.max(
+              planted,
+              Math.abs(limb.foot.y - target.y),
+              Math.abs(limb.foot.x - target.x),
+              Math.abs(limb.foot.z - target.z),
+            )
+          }
+        }
+      }
+    }
+    expect(error).toBeLessThan(1e-6)
+    expect(stretch).toBeLessThan(0.708)
+    expect(planted).toBeLessThan(1e-6)
+    camera.dispose()
+  }
 })

@@ -20,6 +20,7 @@ class Limb {
   readonly ankle3 = new Vector3()
   readonly knee3 = new Vector3()
   readonly hand3 = new Vector3()
+  readonly elbow3 = new Vector3()
   readonly shoulder3 = new Vector3()
 }
 
@@ -42,6 +43,10 @@ export class Rig {
   sy = 0
   side = 0
   view = 1
+  faceSide = 0
+  faceView = 1
+  blink = 0
+  glance = 0
   backView = 1
   lean = 0
   glide = 0
@@ -154,7 +159,20 @@ export class Rig {
     const bend = Math.sin(lean)
     const turning = Math.abs(bend)
     const rest = (1 - fast) * (1 - stride) * (1 - flight)
-    const sway = 0.013 * Math.sin(1.73 * time) + 0.041 * step + 0.064 * transfer
+    // A held edge leads with the gaze. At rest the head turns a little
+    // into the wind while the weight stays on the planted foot.
+    const gaze = 0.3 * Math.sin(time * 0.69 + 1.4 * runner) + 0.145 * Math.sin(time * 1.43) + 0.17 * wind
+    const glance = (this.glance = rest * gaze + 0.41 * p.turn + 0.102 * p.carveLoad)
+    const sn = Math.sin(glance),
+      cs = Math.cos(glance)
+    this.faceSide = this.side * cs + this.view * sn
+    this.faceView = this.view * cs - this.side * sn
+    this.blink = smooth(0.093, 0.016, Math.abs(((time + 1.23) % 4.8) - 2.4))
+    const sway =
+      0.013 * Math.sin(1.73 * time) +
+      0.041 * step +
+      0.064 * transfer +
+      rest * 0.011 * Math.sin(time * 0.77 + runner)
     const bank = lean * (0.32 + 0.34 * sprint + 0.47 * glide)
     const braceX = wall * (n.x * cy + n.z * sy),
       braceZ = wall * (n.z * cy - n.x * sy)
@@ -247,6 +265,8 @@ export class Rig {
     this.head.copy(neck).addScaledVector(spine, 0.175)
     this.head.y += 0.073 + 0.117 * stretch * glide + 0.045 * swim
     this.head.z -= 0.043 + 0.045 * fast
+    this.head.x += 0.075 * sn
+    this.head.y -= 0.029 * Math.abs(sn) + 0.018 * runner * rest
     this.project(this.brow, this.head.x, this.head.y, this.head.z)
     this.project(this.pin, this.head.x + 0.022 * bend, this.head.y + 0.175, this.head.z)
     for (let k = 0; k < 2; k++) {
@@ -278,15 +298,34 @@ export class Rig {
       this.project(l.knee, knee.x, knee.y, knee.z)
       const shoulder = l.shoulder3.set(
         neck.x + side * 0.208 * Math.cos(bank),
-        neck.y - 0.068 - side * 0.202 * Math.sin(bank),
-        neck.z + side * (0.107 * step + 0.13 * sprint + 0.068 * wind),
+        neck.y - 0.068 - side * (0.202 * Math.sin(bank) + rest * (0.024 + 0.012 * runner - 0.02 * kite)),
+        neck.z + side * (0.103 * step + 0.108 * sprint + 0.068 * wind + 0.049 * rest + 0.018 * sn),
       )
       this.project(l.shoulder, shoulder.x, shoulder.y, shoulder.z)
       const inside = Math.max(0, side * p.carveLoad),
         outside = Math.max(0, -side * p.carveLoad)
       const spread = width * 0.98 + 0.13 * (1 - width) * p.spread
-      const arm = 0.085 + 0.263 * sprint - 0.149 * blade + 0.228 * outside + 0.11 * reach + 0.067 * inside
-      const low = 0.628 - 0.127 * sprint - 0.282 * outside + 0.142 * inside - 0.271 * reach
+      // Sirocco hooks one thumb into the sash. Ibis lets the wide
+      // sleeves fall. Kite keeps both wrists under the flared hem.
+      const tucked = rest * (k ? 0.65 * kite : 0.79 * runner + 0.43 + 0.25 * kite)
+      const arm =
+        0.085 +
+        0.263 * sprint -
+        0.149 * blade +
+        0.228 * outside +
+        0.11 * reach +
+        0.067 * inside -
+        0.103 * tucked +
+        0.033 * runner * rest
+      const low =
+        0.657 -
+        0.174 * sprint -
+        0.282 * outside +
+        0.142 * inside -
+        0.271 * reach -
+        0.153 * tucked -
+        0.049 * runner * rest -
+        0.084 * stride
       const reachX =
         neck.x + side * (0.91 - 0.054 * runner - swim * (0.07 + 0.33 * sweep)) * Math.cos(bank)
       const reachY =
@@ -302,18 +341,39 @@ export class Rig {
         mix(shoulder.x + side * arm + 0.19 * braceX, reachX, spread),
         mix(shoulder.y - low + 0.183 * wall - 0.025 * side * Math.sin(p.flutter), reachY, spread),
         mix(
-          shoulder.z + side * 0.407 * step + 0.04 + 0.161 * sprint + 0.171 * outside - 0.298 * inside,
+          shoulder.z +
+            side * 0.39 * step -
+            0.017 +
+            0.221 * sprint +
+            0.171 * outside -
+            0.298 * inside -
+            0.126 * tucked -
+            0.062 * rest,
           neck.z + 0.074 + 0.173 * stretch + swim * (0.091 - 0.685 * sweep),
           spread,
         ),
       )
-      this.project(l.hand, hand.x, hand.y, hand.z)
-      this.project(
-        l.elbow,
-        (hand.x + shoulder.x) * 0.5 + side * (0.052 + 0.04 * sprint),
-        (hand.y + shoulder.y) * 0.5 + 0.026 - 0.124 * spread - 0.02 * inside,
-        (hand.z + shoulder.z) * 0.5 + 0.128 + 0.08 * outside,
+      // Keep the wrist pin inside arm's reach even at full extension.
+      // Bend two equal bones into a plane behind the upper arm. Bias the
+      // elbow down as the sail takes tension, and out to brace on landing.
+      axis.subVectors(hand, shoulder)
+      const reach3 = Math.max(0.001, axis.length())
+      const extension = Math.min(0.707, reach3)
+      axis.multiplyScalar(1 / reach3)
+      if (reach3 > extension) hand.copy(shoulder).addScaledVector(axis, extension)
+      const elbow = l.elbow3.set(
+        side * (0.33 + 0.59 * tucked + 0.32 * p.landing),
+        -0.19 - 0.92 * spread - 0.22 * outside,
+        0.87 - 0.32 * spread,
       )
+      elbow
+        .addScaledVector(axis, -elbow.dot(axis))
+        .normalize()
+        .multiplyScalar(Math.sqrt(0.356 ** 2 - 0.25 * extension * extension))
+        .addScaledVector(shoulder, 0.5)
+        .addScaledVector(hand, 0.5)
+      this.project(l.hand, hand.x, hand.y, hand.z)
+      this.project(l.elbow, elbow.x, elbow.y, elbow.z)
     }
     this.wind = clamp(wind + 0.215 * Math.tanh(cross * 0.082), -1, 1)
   }
