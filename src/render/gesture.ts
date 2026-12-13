@@ -8,7 +8,9 @@ export function afloat(p: Pose) {
   // A fast passage through the waterline already changes the displaced
   // fraction rapidly. Keep the legs aligned through the pierce.
   const buoyed = Math.max(0, smooth(0.046, 0.61, p.immersion) - p.immersion)
-  return p.immersion + buoyed * smooth(5.2, 1.65, Math.abs(p.vy))
+  return (
+    p.immersion + buoyed * smooth(0.69, 0.14, Math.abs(p.pitch)) * smooth(16, 8.5, Math.hypot(p.vx, p.vz))
+  )
 }
 
 // When the feet break the surface, lead with a single arm and let the
@@ -17,6 +19,9 @@ export function breach(p: Pose, level = 0) {
   if (level <= 0 || p.vy <= 1.65) return 0
   const above = p.y - level
   return (
+    // A pop from the skim has dry shoulders. Only a swimmer throws a
+    // high hand and knee out of the pool.
+    smooth(0.046, 0.43, p.wetness) *
     smooth(1.65, 5.9, p.vy) *
     smooth(-1.07, -0.08, above) *
     (1 - smooth(0.35, 2.82 + 0.12 * Math.min(p.vy, 12), above)) *
@@ -54,10 +59,20 @@ export class Gesture {
   sweepBack = 0
   sink = 0
   drop = 0
-  update(p: Pose, style: Attire, free: number, glide: number, slope: number, closing: number) {
+  update(
+    p: Pose,
+    style: Attire,
+    free: number,
+    glide: number,
+    slope: number,
+    closing: number,
+    edgeSpeed: number,
+  ) {
     const kite = +(style === 'kite')
     const runner = +(style === 'sirocco')
-    const land = smooth(0, 0.34, p.clearance / Math.max(2, closing))
+    const land =
+      (1 - edgeSpeed) * smooth(0, 0.34, p.clearance / Math.max(2, closing)) +
+      edgeSpeed * Math.min(1, p.legRoom * 1.53)
     const swimming = afloat(p)
     const flying = glide * (1 - swimming)
     const open = flying * smooth(0.06, 0.68, p.spread)
@@ -67,6 +82,7 @@ export class Gesture {
     this.tuck =
       loose *
       (1 - glide) *
+      (1 - p.guard) *
       smooth(0.026, 0.191 - 0.056 * runner - 0.027 * kite, time) *
       (1 - smooth(0.49, 1.17 + 0.15 * kite, time) * 0.65) *
       land

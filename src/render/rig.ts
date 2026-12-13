@@ -54,12 +54,37 @@ class ContactPlane {
     const weight = smooth(0.37, 0.048, d)
     if (weight > 0) {
       if (side) {
-        pole.x += side * weight * 0.44 * smooth(0.48, 0.05, Math.abs(this.n.x))
+        pole.x += side * weight * 0.78 * smooth(1.08, 0.08, Math.abs(this.n.x))
         pole.z -= 1.4 * weight
       } else {
         pole.addScaledVector(this.n, 0.61 * weight)
         pole.y -= 1.52 * weight
       }
+    }
+  }
+  // A free hand may slide. Keeping both ends of a folded arm fixed
+  // would leave two elbow solutions that exchange sides near a wall.
+  // Constrain the upper arm on its sphere, then refit the wrist.
+  private sweep(q: Vector3, pin: Vector3, margin: number, radius: number) {
+    if (this.offset >= 3 || this.offset + this.n.dot(q) >= margin) return false
+    const reach = clamp(margin - this.offset - this.n.dot(pin), -radius, radius)
+    q.sub(pin)
+    q.addScaledVector(this.n, -this.n.dot(q))
+    if (q.lengthSq() < 1e-10) {
+      if (Math.abs(this.n.y) < 0.94) q.set(0, -1, 0).addScaledVector(this.n, this.n.y)
+      else q.set(0, 0, 1).addScaledVector(this.n, -this.n.z)
+    }
+    q.setLength(Math.sqrt(Math.max(0, radius * radius - reach * reach)))
+      .add(pin)
+      .addScaledVector(this.n, reach)
+    return true
+  }
+  slideLimb(root: Vector3, joint: Vector3, end: Vector3, margin: number, radius: number) {
+    if (this.sweep(joint, root, margin, radius)) {
+      end.sub(joint)
+      if (end.lengthSq() < 1e-10) end.subVectors(joint, root)
+      end.setLength(radius).add(joint)
+      this.sweep(end, joint, 0.055, radius)
     }
   }
   // The joint may rotate on the circle perpendicular to the limb axis.
@@ -205,7 +230,7 @@ export class Rig {
     const press = vault * smooth(-0.24, 0.47, fingerY)
     const vaultKnee = vault * smooth(1.71, 0.35, fingerY)
     const slopeBrace = wallFold(p, under, room) * (1 - 0.76 * vault)
-    const cushion = smooth(0.008, 0.67, room) * smooth(2, 27, velocity)
+    const cushion = smooth(0.008, 0.55, room) * smooth(2, 27, velocity)
     const gatherWall = mix(slopeBrace, p.guard, 0.93 * cushion)
     const plant = p.bracing * (1 - vault) * (1 - 0.7 * p.immersion)
     const palmX = p.wallX * cy + p.wallZ * sy
@@ -274,9 +299,10 @@ export class Rig {
     // vertical speed to gather the legs so that a changing face angle
     // cannot snap a fully extended line back into a crouch.
     const arrival = mix(-p.vy, closing, smooth(0.34, 0.88, under.y))
-    const free = smooth(0, 0.15, room / Math.max(1.8, arrival))
+    const edgeSpeed = smooth(10, 26, Math.hypot(p.vx, p.vz)) * smooth(-0.79, -0.23, p.pitch)
+    const free = mix(smooth(0, 0.15, room / Math.max(1.8, arrival)), p.legRoom, edgeSpeed)
     const act = this.action
-    act.update(p, style, free, glide, slope, closing)
+    act.update(p, style, free, glide, slope, closing, edgeSpeed)
     const { push, reach, dive, recovery, run, skim } = act
     // Pass the leading knee across the flight line as gravity takes
     // the jump. A loaded wing, a shallow skim or a flare opens it again.
@@ -510,7 +536,15 @@ export class Rig {
       // close to the surface and under the opposite pressing hand.
       if (plant > 0.0001 && !p.grounded) {
         const a = l.ankle3
-        const pinch = plant * smooth(0, 0.35, p.airborneBlend) * smooth(-0.2, 0.25, sign * (palmX + 0.12))
+        // On a descending wall, lower the free sole as the rock
+        // bends into a slope that can support both feet.
+        const lower =
+          smooth(0.31, 0.44, under.y) * smooth(0.24, 0.02, space) * smooth(-0.13, -0.65, p.pitch)
+        const pinch =
+          plant *
+          (1 - lower) *
+          smooth(0, 0.35, p.airborneBlend) *
+          smooth(-0.2, 0.25, sign * (palmX + 0.12))
         a.x = mix(a.x, 0.115 * sign + 0.02 * palmX, pinch)
         a.z = mix(a.z, 0.062 * palmZ, pinch)
         a.y = mix(a.y, 0.415, pinch)
@@ -633,8 +667,15 @@ export class Rig {
       knee.z += (hipZ + a.z) * 0.5
       if (this.nearRock) {
         const socket = this.hipSocket.set(hipX, hipY, hipZ)
-        this.floor.bend(knee, axis, socket, length * 0.5, 0.071)
-        this.pier.bend(knee, axis, socket, length * 0.5, 0.071)
+        if (!p.grounded && p.airborneBlend > 0.9) {
+          this.floor.slideLimb(socket, knee, l.socket3, 0.071, legSegment)
+          this.pier.slideLimb(socket, knee, l.socket3, 0.071, legSegment)
+          a.copy(l.socket3)
+          a.y -= 0.058
+        } else {
+          this.floor.bend(knee, axis, socket, length * 0.5, 0.071)
+          this.pier.bend(knee, axis, socket, length * 0.5, 0.071)
+        }
       }
       // A planted shoe follows the heading. In the air the toes
       // point along the actual shin, even when the knee folds sharply.
@@ -975,8 +1016,13 @@ export class Rig {
         .addScaledVector(axis, elbowDistance)
       if (palm > 0) hand.lerp(elbow, palm / (0.356 + palm))
       if (this.nearRock) {
-        this.floor.bend(elbow, axis, shoulder, extension * 0.5, 0.109)
-        this.pier.bend(elbow, axis, shoulder, extension * 0.5, 0.061)
+        if (palm > 0 || vault > 0) {
+          this.floor.bend(elbow, axis, shoulder, elbowDistance, 0.109)
+          this.pier.bend(elbow, axis, shoulder, elbowDistance, 0.061)
+        } else {
+          this.floor.slideLimb(shoulder, elbow, hand, 0.109, 0.356)
+          this.pier.slideLimb(shoulder, elbow, hand, 0.061, 0.356)
+        }
       }
       this.project(l.hand, hand.x, hand.y, hand.z)
       this.project(l.elbow, elbow.x, elbow.y, elbow.z)

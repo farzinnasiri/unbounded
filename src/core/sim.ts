@@ -87,6 +87,7 @@ export type Pose = {
   palmZ: number
   cloth: number
   touchdown: number
+  legRoom: number
   skimStance: number
   wetness: number
   settled: number
@@ -149,6 +150,7 @@ function pose(spawn: Launch, tune: number): Pose {
     palmZ: 0,
     cloth: 0,
     touchdown: 0,
+    legRoom: 0,
     skimStance: 0,
     wetness: 0,
     settled: 0,
@@ -212,6 +214,7 @@ const poseKeys = [
   'palmZ',
   'cloth',
   'touchdown',
+  'legRoom',
   'skimStance',
   'wetness',
   'settled',
@@ -374,6 +377,7 @@ export class Simulation {
     initial.grounded = initial.y <= y + 0.0001 && velocity.y <= 0
     initial.clearance = initial.y - y
     initial.load = +initial.grounded
+    initial.legRoom = smooth(0.08, 0.68, initial.clearance)
     initial.immersion = immersed(this.sea, initial.y)
     if (!initial.grounded && initial.immersion > 0.5) {
       initial.airborneBlend = 1
@@ -851,6 +855,24 @@ export class Simulation {
       (1 - p.planing) *
       smooth(0.58, 0.93, n.y)
     p.touchdown = approach(p.touchdown, strideOut, strideOut > p.touchdown ? 22 : support ? 7 : 14, DT)
+    // A boot travelling at 45 m/s can clear an entire facet in a
+    // display frame. Read a landing ahead of the feet, so neither the
+    // tuck nor its release depends on one abrupt change of normal.
+    const rushed = smooth(8, 24, sp)
+    let room = smooth(0, 0.48, p.clearance)
+    let intercept = 0
+    if (!support && rushed > 0 && p.clearance < 14 && p.airTime > 0.015) {
+      const t = 0.137
+      const x = p.x + t * v.x
+      const z = p.z + t * v.z
+      const arc = p.y + t * (v.y - 0.5 * t * s.gravity)
+      const gap = arc - w.height(x, z, p.y)
+      room = Math.min(room, 1 - rushed * smooth(0.49, -0.09, gap))
+      // If the bank rises to chest height, lead with the shoulder
+      // before contact. A level landing only needs the boots.
+      intercept = rushed * smooth(0.29, 1.64, -gap + Math.min(0, v.y * t)) * smooth(-0.84, -0.23, p.pitch)
+    }
+    p.legRoom = support ? 0 : approach(p.legRoom, room, room < p.legRoom ? 19 : 14, DT)
     const sinceContact = (this.tick - this.impactTick) * DT
     p.landing =
       sinceContact < 1
@@ -881,14 +903,16 @@ export class Simulation {
     // the same two shoulder clearances even on ticks with no rendering.
     const cave = w.arches?.gap(p.x, p.y + 1.63, p.z, this.d) ?? Infinity
     const face = wallFold(p, n, faceGap(w, p, n))
-    const cover = Math.max(face, smooth(1.47 + clamp(0.06 * sp, 0, 2.1), 0.38, cave))
+    const cover = Math.max(face, intercept, smooth(1.47 + clamp(0.06 * sp, 0, 2.1), 0.38, cave))
     // Yield to a pier as a body, not a compass needle. At high speed
     // adjacent faces may have opposing normals only a tick apart.
     const give = smooth(0.98 + Math.min(1.47, sp * 0.026), 0.27, cave)
     const bankPressure = face * (1 - give)
-    p.yieldX = approach(p.yieldX, give * this.d.x + bankPressure * n.x, 24, DT)
-    p.yieldZ = approach(p.yieldZ, give * this.d.z + bankPressure * n.z, 24, DT)
-    p.guard = approach(p.guard, cover, cover > p.guard ? 32 : 9, DT)
+    const ahead = (intercept * (1 - face) * (1 - give)) / Math.max(1, sp)
+    p.yieldX = approach(p.yieldX, give * this.d.x + bankPressure * n.x - v.x * ahead, 24, DT)
+    p.yieldZ = approach(p.yieldZ, give * this.d.z + bankPressure * n.z - v.z * ahead, 24, DT)
+    const foldRate = intercept > face && cave > 2 ? 12 : 32
+    p.guard = approach(p.guard, cover, cover > p.guard ? foldRate : 9, DT)
     p.brace = approach(p.brace, tuck, tuck > p.brace ? 33 : 9, DT)
     p.carveLoad = approach(p.carveLoad, bite, support ? 7.7 : 12, DT)
     p.load = approach(p.load, clamp(pressure, 0, 3.5), 12, DT)

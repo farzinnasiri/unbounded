@@ -32,6 +32,7 @@ const defaultsForOlderRuns: Partial<Pose> = {
   brace: 0,
   immersion: 0,
   touchdown: 0,
+  legRoom: 0,
   settled: 0,
   run: 0,
   stride: 0,

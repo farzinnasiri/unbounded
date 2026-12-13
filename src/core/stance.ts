@@ -83,7 +83,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
   const recovery = sin(p.stride - 0.59)
   const atRest = (1 - smooth(0.09, 1.63, speed)) * ground
   const edge = (p.tune - 0.38) * (1 - smooth(0.18, 1.4, w.spec.density * w.spec.lift)) * atRest
-  const fold = Math.max(0.81 * smooth(1, 0.41, n.y), p.brace) * ground
+  const fold = Math.max(0.81 * smooth(1, 0.41, n.y), p.brace, p.guard) * ground
   const strideLength = gaitLength(p.run)
   for (let k = 0; k < 2; k++) {
     const f = k ? right : left
@@ -138,13 +138,15 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const tilt = (dx * n.x + dz * n.z) / (1 + n.y)
     dx -= n.x * tilt
     dz -= n.z * tilt
+    // Once unsupported the boots leave the lip with the body. A
+    // receding bed cannot pull a trailing foot back under the pelvis.
     const y = p.y - p.clearance
     let h = y
     if (ground > 0.001) {
       h = skin(w, p.x + dx, p.z + dz, p.y)
       // A sharp lip may be taller than a shin. Retract this foot
       // along the support plane instead of stretching it up the wall.
-      const reach = 0.21 - 0.135 * curve + 0.017 * fold
+      const reach = 0.21 - 0.135 * curve + 0.017 * fold + p.clearance
       for (let j = 0; j < 2 && Math.abs(h - y) > reach + 0.006; j++) {
         const retreat = reach / Math.abs(h - y)
         dx *= retreat
@@ -158,6 +160,6 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
       walking * (0.148 + 0.033 * sin(2 * Math.PI * swing)) * sin(Math.PI * swing)
     f.x = p.x + dx
     f.z = p.z + dz
-    f.y = p.y + ground * clamp(h - y, -0.38, 0.38) + f.lift
+    f.y = p.y + ground * smooth(0.32, 0, p.clearance) * clamp(h - y, -0.38, 0.38) + f.lift
   }
 }

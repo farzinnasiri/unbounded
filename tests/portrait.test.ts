@@ -9,10 +9,51 @@ import { Simulation, DT, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
 import { Landscape } from '../src/render/scene'
 import { ChaseCamera } from '../src/render/camera'
-import { makeRider } from '../scripts/roam'
+import { makeRider, makeMotionProbe } from '../scripts/roam'
 import { v3 } from '../src/core/math'
 
 describe('portrait view on steep approaches', () => {
+  it('unfolds before fast impacts and slides free limbs across the rock without flipping a joint', () => {
+    // These are contacts found by the scripted motion audit. Each
+    // window used to turn a knee or elbow over in a single tick.
+    for (const [code, tick] of [
+      [7882, 7974],
+      [7882, 12583],
+      [40, 13402],
+      [47, 13912],
+    ]) {
+      const world = new World(synthesize(code))
+      const s = new Simulation(world, world.launch(), 0.38)
+      const ride = makeMotionProbe(world.spec)
+      const camera = new ChaseCamera()
+      let rig = new Rig(),
+        prev = new Rig(),
+        peak = 0,
+        guard = 0
+      while (s.tick < tick + 8) {
+        s.step(ride(s))
+        if (s.tick < tick - 6) continue
+        camera.update(world, s.p, preferences, DT, 0.46)
+        rig.pose(world, s.p, s.wind, s.n, s.tick * DT, camera.lens, 'sirocco')
+        guard = Math.max(guard, s.p.guard)
+        for (let i = 0; i < 2; ++i) {
+          const l = rig.limbs[i]
+          expect(l.elbow3.distanceTo(l.hand3)).toBeCloseTo(0.356, 5)
+          expect(l.elbow3.distanceTo(l.shoulder3)).toBeCloseTo(0.356, 5)
+          expect(l.knee3.distanceTo(l.hip3)).toBeCloseTo(0.49, 5)
+          expect(l.knee3.distanceTo(l.socket3)).toBeCloseTo(0.49, 5)
+          if (s.tick > tick - 6)
+            for (const joint of ['knee3', 'elbow3', 'hand3', 'ankle3'] as const)
+              peak = Math.max(peak, l[joint].distanceTo(prev.limbs[i][joint]))
+        }
+        const tmp = prev
+        prev = rig
+        rig = tmp
+      }
+      expect(guard).toBeGreaterThan(0.67)
+      expect(peak).toBeLessThan(0.24)
+    }
+  })
   it('turns the knee out of a bridge pier when a steep bank pins the other side', () => {
     const w = new World(synthesize(40))
     const sim = new Simulation(w, w.launch(), 0.38)
