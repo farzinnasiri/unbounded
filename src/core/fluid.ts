@@ -21,6 +21,14 @@ export function immersed(level: number, y: number) {
   return level > 0 ? smooth(0.045, 1.61, level - y) : 0
 }
 
+// The forward pull and the kick run on the same clock as shoulders and
+// feet. The harmonics average to one cycle of the former steady thrust.
+// Neutral trim never swims on its own and tapping Kick is immediate.
+export function strokeLoad(phase: number) {
+  const pulse = cos(2 * phase - 2.37)
+  return 1 + 0.57 * pulse + 0.213 * cos(phase - 1.11) + 0.144 * (2 * pulse * pulse - 1)
+}
+
 // In water the traveler displaces fluid. The trim opens an air pocket
 // inside the mantle. A closed pocket sinks slowly, a held kick drives
 // the body upward, a neutral, unloaded blade drifts with the current.
@@ -37,6 +45,7 @@ export function swim(
   buoyancy: V3,
   stroke: V3,
   resistance: V3,
+  phase: number,
 ) {
   const pitch = clamp((tune - 0.5) * 2.12, -1, 1)
   const trim = Math.sign(pitch) * smooth(0.05, 1, Math.abs(pitch))
@@ -45,7 +54,8 @@ export function swim(
   const displaced = 0.985 + 0.156 * trim
   set(buoyancy, 0, wet * relativeDensity * displaced * s.gravity, 0)
   const dive = kick ? 0.904 : 0.923 * trim
-  const power = braking ? 0 : wet * (Math.max(0, drive) * 9.4 + (kick ? 2.45 : 0))
+  const pulse = mix(1, strokeLoad(phase), smooth(0.24, 0.94, wet))
+  const power = braking ? 0 : wet * (Math.max(0, drive) * 9.4 * pulse + (kick ? 2.45 : 0))
   const along = power * Math.sqrt(1 - dive * dive)
   set(stroke, along * sin(yaw), power * dive + (braking || !kick ? 0 : wet * 8.1), -along * cos(yaw))
   // Centre pressure drag between the two buoyancy and gravity kicks.

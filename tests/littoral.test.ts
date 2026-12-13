@@ -24,6 +24,35 @@ describe('shore streaming', () => {
       } else expect(patch.count).toBe(0)
     }
   })
+  it('shows the leading edge of a channel at depth, consistently through seeks', () => {
+    const w = new World(synthesize(5))
+    const site = w.launch()
+    const sim = new Simulation(w, site, 0.5)
+    const land = new Landscape(w)
+    const sample = (t: number, reducedMotion = false) => {
+      land.prepare(sim.p, sim, t, { ...preferences, reducedMotion }, debugFlags, 402 / 874, -1)
+      const g = land.passage.flecks.mesh.geometry
+      const style = g.getAttribute('style'),
+        particle = g.getAttribute('particle')
+      const markers = []
+      expect(g.instanceCount).toBeLessThanOrEqual(particle.count)
+      for (let j = 0; j < g.instanceCount; j++) {
+        if (style.getX(j) > -12) continue
+        expect(particle.getY(j)).toBeLessThan(w.sea - 0.4)
+        markers.push([particle.getX(j), particle.getY(j), particle.getZ(j), style.getX(j)])
+      }
+      return markers
+    }
+    const before = sample(1)
+    expect(before.length).toBeGreaterThan(8)
+    expect(sample(1.7)).not.toEqual(before)
+    expect(sample(1, true)).toHaveLength(0)
+    sim.place({ ...site, x: site.x + 420, y: w.sea + 9 })
+    expect(sample(2)).toHaveLength(0)
+    sim.place(site)
+    expect(sample(1)).toEqual(before)
+    land.dispose()
+  })
   it('advects nearby seed heads from the meadow, bounded and repeatable on a seek', () => {
     const world = new World(defaults.wind),
       x = -1773,

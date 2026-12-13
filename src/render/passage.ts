@@ -261,6 +261,22 @@ fn drifting(local:vec3f,instance:vec4f,style:vec2f,basis:mat4x4f,velocity:vec4f,
   let right=basis[0].xyz;
   let up=basis[1].xyz;
   let back=basis[2].xyz;
+  if(style.x< -11.5){
+    // A folded scale, its long axis aligned to the current in world
+    // space. Pitch and azimuth share the negative style range.
+    let key=-style.x-12.;
+    let turn=floor(key)*.0245436926;
+    let pitch=3.*(fract(key)-.5);
+    let tangent=normalize(vec3f(sin(turn),pitch,cos(turn)));
+    let across=cross(back,tangent);
+    let span=length(across);
+    let flat=across/max(span,.01);
+    let bill=cross(flat,back);
+    let along=(bill*max(.48,span)+tangent*dot(tangent,back)*.18)*local.x+flat*local.y;
+    let flicker=.93+.07*abs(dot(tangent,back));
+    let point=instance.xyz+instance.w*along;
+    return vec4f(point,style.y*flicker);
+  }
   if (style.x<1.5) {
     return vec4f(instance.xyz+(local.x*right+local.y*up)*instance.w,style.y);
   }
@@ -286,6 +302,22 @@ const dustCode = `
 fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
   let streak=step(1.5,style.x);
   let fire=clamp(style.x-2.*streak,0.,1.);
+  if(style.x< -11.5){
+    let axis=q.y-.067*sin(q.x*4.+style.x*3.1);
+    let lengthwise=abs(q.x-.19);
+    let thickness=.249-.357*lengthwise+.034*sin(3.77*q.x);
+    let mid=abs(axis)-thickness;
+    let fin=abs(abs(axis)-.59*(-.5-q.x))-.079;
+    let silhouette=min(mid,max(fin,max(-.95-q.x,q.x+.45)));
+    let mark=1.-smoothstep(-.046,.043,silhouette);
+    let light=smoothstep(-.09,.035,axis-.092*q.x);
+    let hot=.5+.5*cos(style.x*1.7);
+    let gold=mix(vec3f(.963,.392,.028),vec3f(.97,.967,.58),hot);
+    let pearl=mix(vec3f(.016,.145,.284),gold,light);
+    let rim=vec3f(1.3,1.43,1.04)*step(.098,axis+q.x*.117);
+    let fleck=mix(pearl,rim,.72*smoothstep(.03,.16,axis+.08*q.x));
+    return vec4f(fleck*max(.31,climate.y),alpha*mark);
+  }
   if(style.x< -7.5) {
     // A curled husk, broad on the sunlit fold and split at the end.
     let hot=step(style.x,-9.5);
@@ -534,12 +566,66 @@ class Flecks {
       }
     }
   }
+  // A flock of folded scales gathers in the swept part of a channel.
+  // Centred on two measured velocities, they describe the turn before
+  // you reach it. They never pull, steer, or collide with the player.
+  private shoals(p: Pose, time: number, patches: readonly DriftPatch[]) {
+    const sea = this.world.sea
+    const below = smooth(1.3, 3.4, sea - p.y)
+    if (!below) return
+    for (let i = 0; i < patches.length; i++) {
+      const patch = patches[i]
+      const { source, drift, aloft, shoal } = patch
+      if (!shoal) continue
+      const dx = source.x - p.x,
+        dz = source.z - p.z
+      const range = dx * dx + dz * dz
+      if (range >= 31 * 31 || Math.abs(source.y - p.y) > 30) continue
+      const key = hash(this.world.spec.seed ^ Math.imul(patch.x, 719) ^ Math.imul(patch.z, 13877))
+      const phase = time / shoal + ((key >>> 16) & 1023) / 1024
+      const strength =
+        below * (1 - smooth(24 * 24, 31 * 31, range)) * smooth(2.42, 6.35, Math.hypot(drift.x, drift.z))
+      for (let k = 0; k < liftSeeds; k++) {
+        const bits = hash(key + 0x3da1 * k)
+        const offset = (bits & 1023) / 1024
+        const r = ((bits >>> 10) & 1023) / 1024
+        const y = (bits >>> 20) / 4096
+        const cycle = phase + 0.32 * offset
+        const t = cycle - Math.floor(cycle)
+        const age = t * shoal
+        const pulse = 4.46 * time + 0.76 * k + offset
+        const vx = mix(drift.x, aloft.x, t),
+          vz = mix(drift.z, aloft.z, t),
+          vy = mix(drift.y, aloft.y, t)
+        const u = Math.max(0.31, Math.hypot(vx, vz))
+        const s = (r - 0.5) * 5.31 + 0.46 * Math.cos(time * 2.64 + y * 2.41)
+        const xx = source.x + 0.5 * age * (vx + drift.x) + (s * vz) / u
+        const zz = source.z + 0.5 * age * (vz + drift.z) - (s * vx) / u
+        const yy = source.y + 0.5 * age * (vy + drift.y) + (y - 0.5) * 2.12 + 0.14 * Math.sin(pulse)
+        const ex = xx - p.x,
+          ey = yy - p.y,
+          ez = zz - p.z
+        const d = ex * ex + ey * ey + ez * ez
+        const window =
+          smooth(0, 0.14, t) *
+          smooth(1, 0.79, t) *
+          smooth(3.1, 17, d) *
+          smooth(1090, 390, d) *
+          smooth(0.44, 1.71, sea - yy)
+        if (window < 0.001) continue
+        const turn = Math.round((Math.atan2(vx, vz) + 0.12 * Math.sin(pulse)) * (128 / Math.PI)) & 255
+        const slope = clamp(0.5 + (vy / u + 0.105 * Math.cos(pulse)) / 3, 0.03, 0.97)
+        this.put(xx, yy, zz, 0.312 + 0.356 * offset, -12 - turn - slope, strength * window)
+      }
+    }
+  }
   update(p: Pose, sim: Simulation, time: number, reducedMotion: boolean, patches: readonly DriftPatch[]) {
     const { trace, wind } = sim
     this.count = nearCount
     this.scatter(sim, time, reducedMotion)
     this.spray(trace, time, reducedMotion)
     if (!reducedMotion && p.immersion < 0.02 && p.clearance < 76) this.loft(p, time, patches)
+    else if (!reducedMotion && p.immersion > 0.5) this.shoals(p, time, patches)
     const loom = 1 - this.world.glacial
     const seed = this.world.spec.seed
     for (let i = 0; i < Math.min(trace.count, 26); i++) {

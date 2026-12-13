@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { synthesize } from '../src/core/atlas'
+import { strokeLoad } from '../src/core/fluid'
+import { HZ, neutral, Simulation } from '../src/core/sim'
+import { draft, recoverCharge } from '../src/core/charge'
+import { ContactCues } from '../src/core/feedback'
 import { World } from '../src/core/world'
 import { dot, length, v3 } from '../src/core/math'
 import { Reef } from '../src/core/reef'
@@ -69,6 +73,56 @@ describe('currents and drowned relief', () => {
     expect(new Reef({ ...w.spec, relief: 0 }, w.sea, w.air).mineral).toBe(0)
   })
 
+  it('pulses the pull and kick without altering the mean thrust per full stroke', () => {
+    let min = 2,
+      max = 0,
+      sum = 0
+    for (let i = 0; i < 720; i++) {
+      const load = strokeLoad((i * Math.PI) / 360)
+      min = Math.min(min, load)
+      max = Math.max(max, load)
+      sum += load
+    }
+    expect(min).toBeGreaterThan(0)
+    expect(min).toBeLessThan(0.58)
+    expect(max).toBeGreaterThan(1.63)
+    expect(sum / 720).toBeCloseTo(1, 11)
+  })
+  it('turns the cloak gold only for travel with the flow, without applying thrust', () => {
+    const s = new Simulation(w, w.launch(), 0.5)
+    const p = { ...s.p, vx: 12, vz: 0, vy: 0, immersion: 1, reserve: 0 }
+    const wind = v3(10, 0, 0)
+    const withStream = draft(p, wind)
+    expect(withStream).toBe(1)
+    expect(draft({ ...p, vx: -12 }, wind)).toBe(0)
+    expect(draft({ ...p, immersion: 0.49 }, wind)).toBe(0)
+    expect(draft({ ...p, vx: 0 }, wind)).toBe(0)
+    const upstream = { ...p, vx: -p.vx }
+    for (let i = 0; i < 3 * HZ; i++) {
+      recoverCharge(p, wind, 12, 0.87)
+      recoverCharge(upstream, wind, 12, 0.87)
+    }
+    expect(p.reserve).toBeGreaterThan(0.67)
+    expect(upstream.reserve).toBeLessThan(0.14)
+    expect([p.vx, p.vy, p.vz]).toEqual([12, 0, 0])
+  })
+  it('signals each inlet once and keeps silent while riding the same bend', () => {
+    const s = new Simulation(w, w.launch(), 0.5)
+    s.p.reserve = 0
+    const cue = new ContactCues(),
+      ticks: number[] = []
+    for (let i = 0; i < 1200; i++) {
+      s.step({ ...neutral(0.49), drive: 0.84 })
+      cue.update(s, (kind, _, tick) => {
+        if (kind === 'lift') ticks.push(tick)
+      })
+      if (i === 240) expect(s.p.reserve).toBeGreaterThan(0.28)
+    }
+    expect(ticks).toHaveLength(2)
+    expect(ticks[0]).toBeLessThan(HZ)
+    expect(ticks[1]).toBeGreaterThan(6 * HZ)
+    expect(s.p.immersion).toBeGreaterThan(0.93)
+  })
   it('keeps both sides of mineral cells continuous even across the origin', () => {
     const s = { ...w.spec, temperature: -10 }
     const r = new Reef(s, w.sea, v3(1, 0, 0))

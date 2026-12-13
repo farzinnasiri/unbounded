@@ -52,6 +52,22 @@ export function releaseCharge(
   add(v, force, DT)
 }
 
+// A stream recharges the mantle only when the swimmer actually rides
+// with it. Fighting upstream, treading water or brushing the free surface
+// gives nothing. Use velocity in world space for this alignment test.
+export function draft(p: Pose, wind: V3) {
+  if (p.immersion < 0.67) return 0
+  const flow = hypot(wind.x, wind.z)
+  const speed = hypot(p.vx, p.vz)
+  const travel = (p.vx * wind.x + p.vz * wind.z) / Math.max(0.001, flow * speed)
+  return (
+    smooth(0.67, 1, p.immersion) *
+    smooth(2.67, 9.43, flow) *
+    smooth(2.43, 8, speed) *
+    smooth(0.46, 0.93, travel)
+  )
+}
+
 // Recovery is a play rule, like stamina. It never directly changes the
 // rider's velocity and can't feed the same burst while the button is down.
 export function recoverCharge(p: Pose, wind: V3, speed: number, wing: number) {
@@ -60,6 +76,10 @@ export function recoverCharge(p: Pose, wind: V3, speed: number, wing: number) {
   const cut = p.grounded ? Math.abs(p.carveLoad) : 0
   const dive = (1 - +p.grounded) * smooth(4, 17, -p.vy) * smooth(0.12, 0.83, p.trim)
   const column = smooth(1.6, 9, wind.y) * wing * p.spread
-  const restore = Math.max(0.28 * column, flow * (0.044 + 0.21 * cut + 0.13 * p.planing + 0.149 * dive))
+  const restore = Math.max(
+    0.234 * draft(p, wind),
+    0.28 * column,
+    flow * (0.044 + 0.21 * cut + 0.13 * p.planing + 0.149 * dive),
+  )
   p.reserve = clamp(p.reserve + restore * DT)
 }

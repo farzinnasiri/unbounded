@@ -1,3 +1,4 @@
+import { draft } from './charge'
 import { footfall } from './stance'
 import { plantTime } from './vault'
 import { substance, surface as makeSurface } from './surface'
@@ -37,6 +38,8 @@ export class ContactCues {
   private skating = false
   private planing = false
   private submerged = false
+  private riding = false
+  private inlet = -HZ
   private layer = ''
   private changed = -HZ
   private stride = 0
@@ -60,6 +63,8 @@ export class ContactCues {
     if (tick !== this.last + 1 || this.last < 0) {
       this.opening = this.landed = this.lastEdge = -HZ
       this.loaded = this.diving = this.rising = false
+      this.riding = draft(p, wind) > 0.43
+      this.inlet = tick - 2 * HZ
       this.turn = 0
       this.skating = wet
       this.planing = p.planing >= 0.41
@@ -100,7 +105,16 @@ export class ContactCues {
       }
     }
     if (p.planing < 0.14) this.planing = false
+    if (!this.submerged) this.riding = false
     if (this.submerged) {
+      const current = draft(p, wind)
+      if (!this.riding && current > 0.49) {
+        this.riding = true
+        if (tick - this.inlet > HZ * 1.6 && tick - this.landed > HZ * 0.41) {
+          play('lift', 0.51, tick)
+          this.inlet = tick
+        }
+      } else if (current < 0.13) this.riding = false
       this.rising = this.diving = this.loaded = false
       this.layer = layer
       this.stride = step
@@ -216,6 +230,7 @@ export class Resonance {
   flow = 0
   water = 0
   stroke = 0
+  draft = 0
   sample(s: Simulation) {
     const { wind, p, surface } = s
     const relX = wind.x - p.vx,
@@ -228,8 +243,10 @@ export class Resonance {
     this.high = smooth(27, 85, airspeed)
     this.release = p.burst
     this.water = p.immersion
+    this.draft = draft(p, wind)
     this.stroke =
-      p.immersion * smooth(0.06, 9.3, Math.hypot(s.forces.stroke.x, s.forces.stroke.y, s.forces.stroke.z))
+      p.immersion *
+      smooth(0.06, 13.3, Math.hypot(s.forces.stroke.x, s.forces.stroke.y, s.forces.stroke.z))
     this.flow = smooth(0, 20, Math.hypot(wind.x, wind.y, wind.z))
     this.wing = p.airborneBlend * p.spread
     this.turn = clamp(p.lateral * 0.67, -1, 1)

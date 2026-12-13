@@ -132,8 +132,8 @@ export class Gesture {
       (this.swim - this.scull) * smooth(0.82, 0.39, Math.abs(p.pitch)) * smooth(14, 6, Math.abs(p.vy))
     this.crawl = runner * swimmingForward
     this.coil = kite * swimmingForward
-    this.stroke = p.flutter * 1.28
-    const t = (p.flutter * (0.157 + 0.009 * runner)) % 1
+    this.stroke = p.flutter + 0.272
+    const t = (p.flutter / (2 * Math.PI)) % 1
     this.pull = smooth(0.03, 0.34, t) * smooth(0.71, 0.38, t)
     this.sweep = smooth(0, 0.18, t) * smooth(0.41, 0.19, t)
     this.kick = smooth(0.22, 0.49, t) * smooth(0.68, 0.51, t)

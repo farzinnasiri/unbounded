@@ -42,6 +42,8 @@ export class DriftPatch {
   readonly source = v3()
   readonly aloft = v3()
   flight = 0
+  shoal = 0
+  readonly drift = v3()
   private readonly normal = v3()
   private readonly deposit = surface()
   x = Infinity
@@ -64,6 +66,28 @@ export class DriftPatch {
       const t = clamp(21 / wind.y, 1.17, 3.8)
       w.windAt(midX + t * wind.x, this.source.y + t * wind.y, midZ + t * wind.z, this.aloft)
       this.flight = t
+    }
+    // Sample a streamline once as the patch comes into range. Roots can
+    // be many metres below the jet, so take a second measurement here.
+    this.shoal = 0
+    const water = w.sea - h
+    if (water > 5.7 && w.reef.tide > 0 && w.reef.channel(midX, midZ) > 0.28) {
+      const frac = (cell(s.seed + 1187, i, j) & 255) / 255
+      const depth = Math.min(water - 2.2, 3.8 + frac * Math.min(water * 0.67, 19.5))
+      const here = w.windAt(midX, w.sea - depth, midZ, this.drift)
+      const u = Math.hypot(here.x, here.z)
+      if (u > 2.42) {
+        set(this.source, midX, w.sea - depth, midZ)
+        const t = Math.min(3.9, 17.4 / u)
+        const x = midX + t * here.x,
+          z = midZ + t * here.z
+        const rise = clamp(here.y * t, -water * 0.28, depth - 2)
+        const endY = this.source.y + rise
+        w.windAt(x, endY, z, this.aloft)
+        this.aloft.y = Math.max(this.aloft.y, ((w.height(x, z) + 1.4 - this.source.y) * 2) / t - here.y)
+        this.aloft.y = Math.min(this.aloft.y, ((depth - 1.6) * 2) / t - here.y)
+        this.shoal = t
+      }
     }
     const heat = smooth(0.41, 0.89, s.geothermal)
     const dry = 1 - w.glacial

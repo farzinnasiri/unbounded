@@ -695,6 +695,7 @@ export class Simulation {
         f.buoyancy,
         f.stroke,
         f.resistance,
+        p.flutter,
       )
     let support = false
     if (p.grounded || wall) {
@@ -844,7 +845,10 @@ export class Simulation {
     p.pitch = approach(p.pitch, atan2(vertical, Math.max(2, hypot(v.x, v.z))), 9, DT)
     // Integrate cloth phase. Multiplying elapsed time by the current
     // wind speed would turn a late gust into a discontinuous frame jump.
-    p.flutter += DT * (2.76 + Math.min(airspeed, 36) * 0.192)
+    const gust = 2.76 + Math.min(airspeed, 36) * 0.192
+    const tempo =
+      3.12 + Math.min(airspeed, 14) * 0.124 + 1.07 * Math.max(0.0, drive) + 0.62 * (input.jump ? 1 : 0)
+    p.flutter += DT * mix(gust, tempo, p.immersion)
     // A one-centimetre break in support isn't a jump. Conversely, stay
     // in the flying pose until real contact after a long descent.
     const release = smooth(0.025, 0.22, p.clearance) * smooth(0.042, 0.19, p.airTime)

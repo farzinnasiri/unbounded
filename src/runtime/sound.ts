@@ -228,7 +228,8 @@ export class Soundscape {
         0.14 * loaded +
         0.16 * f.melt * f.ground +
         0.185 * f.water +
-        0.16 * f.stroke * chop) *
+        0.17 * f.stroke +
+        0.077 * f.draft) *
         gust,
       -0.18 * f.turn,
       0.075,
@@ -277,9 +278,13 @@ export class Soundscape {
       0.031 * loaded +
       0.018 * f.lift +
       0.022 * f.water +
-      0.018 * f.stroke * thread
+      0.024 * f.stroke
     this.reed.play(t, tonic, body)
-    this.fifth.play(t, tonic * 1.501, 0.34 * body + 0.021 * f.lift * (0.63 + 0.37 * slow))
+    this.fifth.play(
+      t,
+      tonic * 1.501,
+      0.34 * body + 0.027 * f.draft + 0.021 * f.lift * (0.63 + 0.37 * slow),
+    )
   }
   samplePeak() {
     this.meter.getFloatTimeDomainData(this.wave)
