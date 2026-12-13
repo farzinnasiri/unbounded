@@ -107,11 +107,14 @@ export class ChaseCamera {
     // the head. Rise above the flight line on a committed plunge, then
     // unfold behind the shoulders as the canopy catches. Close to a
     // racing surface keep the longer view needed to read the next lip.
-    const tip = smooth(0.13, 0.79, p.trim) * smooth(3, 13, -p.vy)
-    const free = smooth(0.48, 1.94, p.clearance / Math.max(4, -p.vy))
+    // The wrists tip forward at the crest, well before gravity has
+    // built up descent speed. Start clearing the ankles on that input.
+    // Wait for the flight to level out when still climbing steeply.
+    const tip = smooth(0.15, 0.78, p.trim) * smooth(0.56, 0.015, p.pitch)
+    const free = smooth(0.19, 1.09, p.clearance / Math.max(6, -p.vy))
     const plunge = flight * (1 - p.immersion) * tip * free
     const swim = p.immersion * (1 - p.planing) * smooth(0.1, 0.95, p.airborneBlend)
-    this.crest = follow(this.crest, reduced ? 0 : plunge, 4.1)
+    this.crest = follow(this.crest, reduced ? 0 : plunge, 5.2)
     const rush = reduced ? 0 : clamp(p.surge, -1, 1)
     const heading = Math.atan2(p.vx, -p.vz)
     const drift = clamp(angle(heading - p.yaw), -0.8, 0.8) * smooth(1, 10, Math.hypot(p.vx, p.vz))
@@ -124,7 +127,7 @@ export class ChaseCamera {
       aheadYaw,
       Math.abs(aheadYaw) > Math.abs(this.sidelong) ? 8.5 : 1.65,
     )
-    const shoulder = reduced ? 0 : swim * 0.331 + this.crest * 0.151
+    const shoulder = reduced ? 0 : swim * 0.331 + this.crest * 0.293
     const desired = trailYaw + this.sidelong + shoulder
     const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
     const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
@@ -151,7 +154,7 @@ export class ChaseCamera {
         2.63 * wing +
         0.4 * rush +
         0.22 * Math.max(0, this.dive) -
-        2.26 * this.crest -
+        2.555 * this.crest -
         2.93 * swim,
       7.2,
     )
@@ -174,7 +177,7 @@ export class ChaseCamera {
         trail +
         wing * 0.058 +
         overlook +
-        0.512 * this.crest -
+        0.578 * this.crest -
         this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
       5,
     )

@@ -136,8 +136,11 @@ export async function takeFilm({ page, api, family, output, json, report, code }
     await api('replayReport', report, 0)
     // The phone stores already-normalized controls. Boundaries can fall
     // inside one video frame, including a one-tick brake or change of edge.
-    for (const [ticks, steer, drive, tune, brake] of report.replay.runs)
-      route.push({ ticks, input: { steer, drive, tune, brake: !!(brake & 1), jump: !!(brake & 2) } })
+    for (const [ticks, steer, drive, tune, mask] of report.replay.runs)
+      route.push({
+        ticks,
+        input: { steer, drive, tune, brake: !!(mask & 1), jump: !!(mask & 2), burst: !!(mask & 4) },
+      })
   } else {
     await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
     await api('reset')
@@ -145,7 +148,10 @@ export async function takeFilm({ page, api, family, output, json, report, code }
     for (let i = 1; i <= count; i++) {
       const input = gesture(family, take, i, code, pose.tune)
       const last = route[route.length - 1]
-      if (last && ['drive', 'tune', 'steer', 'brake', 'jump'].every((k) => last.input[k] === input[k]))
+      if (
+        last &&
+        ['drive', 'tune', 'steer', 'brake', 'jump', 'burst'].every((k) => last.input[k] === input[k])
+      )
         last.ticks += 4
       else route.push({ ticks: 4, input })
     }

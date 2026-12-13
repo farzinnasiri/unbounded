@@ -92,6 +92,43 @@ it('changes the actual line of action in a dive without moving the pilot on orbi
   }
 })
 
+it('clears the trailing ankles before a steep chase dive hides the shoulders', () => {
+  const w = new World(defaults.wind)
+  const sim = new Simulation(w, w.launch(), 0.79)
+  const c = new ChaseCamera(),
+    r = new Rig()
+  const input = { ...neutral(0.79), jump: true, drive: 1 }
+  const screen = r.brow.clone()
+  let shortest = 874,
+    maxRate = 0
+  let previous = 0
+  for (let frame = 0; frame <= 345; ++frame) {
+    if (frame) {
+      sim.step(input)
+      sim.step(input)
+    }
+    const p = sim.p
+    c.update(w, p, preferences, 1 / 60, 402 / 874)
+    const pitch = Math.asin(screen.subVectors(c.lens.position, c.target).normalize().y)
+    if (frame > 0) maxRate = Math.max(maxRate, 60 * Math.abs(pitch - previous))
+    previous = pitch
+    if (frame < 79) continue
+    for (const style of ['sirocco', 'kite', 'ibis'] as const) {
+      r.pose(w, p, sim.wind, sim.n, sim.tick * DT, c.lens, style)
+      const point = (q: typeof r.head) => r.worldPoint(screen, p, q.x, q.y, q.z).project(c.lens)
+      const { x, y } = point(r.head)
+      let span = 0
+      for (const leg of r.limbs) {
+        const ankle = point(leg.ankle3)
+        span = Math.max(span, Math.hypot((ankle.x - x) * 201, (ankle.y - y) * 437))
+      }
+      shortest = Math.min(shortest, span)
+    }
+  }
+  expect(shortest).toBeGreaterThan(63)
+  expect(maxRate).toBeLessThan(1.7)
+})
+
 it('draws a swift pull and an extended glide underwater with a furled mantle', () => {
   const { sim, rig, draw } = stage(new World({ ...defaults.wind, ...flat, tide: 65 }), 27, 7)
   const forward = { ...neutral(0.5), drive: 1 }
