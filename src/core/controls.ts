@@ -44,6 +44,8 @@ export class Controls {
   private eyeX = 0
   private eyeY = 0
   private lastY = 0
+  private pressX = 0
+  private railTap: number | null = null
   private notch = 0
   private stickX = 0
   private stickY = 0
@@ -103,6 +105,7 @@ export class Controls {
     this.stickX = this.stickY = 0
     this.keys.clear()
     this.tap = false
+    this.railTap = null
     Object.assign(this.input, neutral(this.input.tune))
     this.changed()
   }
@@ -148,6 +151,11 @@ export class Controls {
       if (this.slider !== -1) return
       this.slider = id
       this.lastY = y
+      this.pressX = x
+      // A touch on the handle grabs it immediately. On the track, a
+      // tap selects the indicated level or a drag adjusts it relatively.
+      const level = 0.5 + (p.center - y) / p.rail
+      this.railTap = Math.abs(level - this.input.tune) * p.rail > 13 ? clamp(level) : null
       this.notch = Math.round(6 * this.input.tune)
       this.touch('tune')
     } else if (Math.hypot(x - p.action, y - (above ? p.jump : p.brake)) < p.button + 9) {
@@ -177,6 +185,10 @@ export class Controls {
       this.stickY = axis((this.oy - y) / p.radius, 0.088)
       this.changed()
     } else if (id === this.slider) {
+      if (this.railTap !== null) {
+        if (Math.hypot(x - this.pressX, y - this.lastY) < 5) return
+        this.railTap = null
+      }
       this.wheel((this.lastY - y) / p.rail)
       this.lastY = y
     } else if (id === this.eye) {
@@ -191,12 +203,19 @@ export class Controls {
       this.eyeY = y
     }
   }
-  release(id: number) {
+  release(id: number, commit = true) {
     if (id === this.move) {
       this.move = -1
       this.stickX = this.stickY = 0
-    } else if (id === this.slider) this.slider = -1
-    else if (id === this.jump) this.jump = -1
+    } else if (id === this.slider) {
+      this.slider = -1
+      const level = this.railTap
+      this.railTap = null
+      if (commit && level !== null && level !== this.input.tune) {
+        this.wheel(level - this.input.tune)
+        return
+      }
+    } else if (id === this.jump) this.jump = -1
     else if (id === this.stop) this.stop = -1
     else if (id === this.eye) {
       this.eye = -1

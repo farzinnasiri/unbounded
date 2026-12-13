@@ -115,9 +115,16 @@ fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f,optic:vec4f)->vec3
  return silt*(.39+.61*day)+vec3f(.555,.969,.814)*glint*day;
 }
 ` + waterLight
-const skyCode =
+const skyUV = `
+fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
+  let d=normalize(dir);
+  let coords=eye.xz+d.xz*(635.-min(eye.y,430.))/(.08+max(d.y,.0))-wind.xz*t.w;
+  return coords*vec2f(.00020,.00038);
+}`
+
+const skyLight =
   `
-fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:vec4f,eye:vec3f,media:vec2f,optic:vec4f) -> vec3f {
+fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,optic:vec4f,ink:texture_2d<f32>,s:sampler,uv:vec2f,dx:vec2f,dy:vec2f) -> vec3f {
   let d=normalize(dir);
   let h=max(d.y,0.);
   let loom=climate.x;
@@ -126,11 +133,20 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   var c=washSky(h,loom,day,f,sun.y,optic);
   // A cut-paper cumulus bank with a sunlit lip, a blue underside and
   // a second transparent impression carried by the same prevailing air.
+  // A single wash crosses from the outer terrain rings to the dome.
+  // Gradients are taken by the caller before branching at the horizon.
+  var skyTex=vec4f(.5);
+  var wisp=vec4f(.5);
+  if(h>.024) {
+    let zoom=vec2f(1.7,5.1);
+    skyTex=textureSampleGrad(ink,s,uv,dx,dy);
+    wisp=textureSampleGrad(ink,s,uv*zoom,dx*zoom,dy*zoom);
+  }
   let bulge=.82*skyTex.x+.115*skyTex.y+.063*skyTex.z;
   let moisture=bulge+.2*(wisp.r-.5)-.08*smoothstep(.03,.54,h);
   let threshold=.625-.053*loom;
   let form=moisture-threshold;
-  let aw=min(.045,fwidth(form))+.002;
+  let aw=min(.045,2.1*length(abs(dx)+abs(dy)))+.002;
   let clear=smoothstep(.024,.135,h);
   let cloud=smoothstep(-aw,aw,form)*clear;
   let rim=1.-smoothstep(.001,.036,form);
@@ -143,8 +159,8 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   c=mix(c,warm*(.18+.82*day),brume*clear*.20);
   c=mix(c,tint*(.16+.84*day),cloud*(.77+.22*loom));
   let heat=media.y;
-  let copper=mix(vec3f(1.,.616,.285),vec3f(.138,.061,.17),smoothstep(.0,.59,h+.037*form));
-  c=mix(c,copper+(.161*rim+.095*high)*clear+.24*sun.y+.019*skyTex.z,.83*heat);
+  let copper=mix(vec3f(1.,.616,.285),vec3f(.138,.061,.17),smoothstep(.0,.59,h+.037*form*clear));
+  c=mix(c,copper+(.161*rim+.095*high)*clear+.24*sun.y+.019*(.5+clear*(skyTex.z-.5)),.83*heat);
   // A faint ice halo blooms on cold days in the clear part of the sky.
   let halo=abs(f-.9272);
   let veil=1.-smoothstep(.0008,.011,halo);
@@ -157,19 +173,21 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   let stargrid=d.xz*410./(.9+h);
   let stars=step(.994,rand2(floor(stargrid)))*(1.-smoothstep(.0,.32,length(fract(stargrid)-.5)));
   c+=(1.-day)*stars*smoothstep(.04,.31,h)*(1.-cloud);
-  c+=(rand2(screen*vec2f(1130.,2030.))-.5)*.032+(skyTex.b-.5)*.03;
-  return toLinear(c);
+  c+=(rand2(screen*vec2f(1130.,2030.))-.5)*.032+(skyTex.b-.5)*.03*clear;
+  return c;
 }
 ` +
+  skyUV +
   noiseCode +
   atmosphere
 
-const skyUV = `
-fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
-  let d=normalize(dir);
-  let coords=eye.xz+d.xz*(635.-min(eye.y,430.))/(.08+max(d.y,.0))-wind.xz*t.w;
-  return coords*vec2f(.00020,.00038);
-}`
+const skyCode =
+  `
+fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,wind:vec3f,eye:vec3f,media:vec2f,optic:vec4f,ink:texture_2d<f32>,s:sampler) -> vec3f {
+  let uv=cloudUV(dir,eye,wind,climate);
+  return toLinear(skyWash(dir,sun,climate,screen,eye,media,optic,ink,s,uv,dpdx(uv),dpdy(uv)));
+}
+` + skyLight
 
 // Temperature, slope and wind packing mirror classify() in core/surface.
 // Evaluate at shared surface vertices so a moving contact never chases
@@ -195,7 +213,7 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
 const rockCode =
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
-   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f) -> vec3f {
+   patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f,ink:texture_2d<f32>,inkSampler:sampler) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
   let d=normalize(dir);
@@ -423,11 +441,6 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let rimLight=horizon+optic.x*vec3f(.226,-.155,-.069)+optic.y*vec3f(.143,-.11,-.23);
   let haze=mix(tinted,rimLight,clamp(.45*fog+sundust*.55,0.,1.));
   c=mix(c,haze*mix(vec3f(.24,.31,.52),vec3f(1.),day),fog);
-  let far=smoothstep(vapor.z*.59,vapor.z*.947,dist);
-  if(far>0.) {
-    let light=washSky(max(d.y,0.),loom,day,f,sun.y,optic)+disk(d,sun,day,f);
-    c=mix(c,light,far);
-  }
   // Absorb light over the length of the ray that is actually in liquid,
   // then add light returned from particles along it. A submerged canyon
   // viewed from its rim and the same canyon seen by a diver share this path.
@@ -451,16 +464,24 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let surf=(1.-smoothstep(.0,.24,abs(p.y-sea)+.15*wash))*(1.-smoothstep(62.,168.,dist));
     c=mix(c,vec3f(.87,1.,.91),.54*surf);
   }
-  c+=grain*.047;
+  // Air is between the eye and the water. Applying absorption after
+  // this fade painted silhouettes of the submerged tiles in the sky.
+  let far=mapEdge(dir.xz,vapor.z);
+  let uv=cloudUV(dir,eye,vec3f(vapor.x,0.,vapor.y),climate);
+  let dx=dpdx(uv);
+  let dy=dpdy(uv);
+  if(far>0.) {
+    let light=skyWash(dir,sun,climate,screen,eye,vec2f(sea,heat),optic,ink,inkSampler,uv,dx,dy);
+    c=mix(c,light,far);
+  }
+  c+=grain*.047*(1.-far);
   let cell=fract(p.xz/(${CELLS}.*pitch));
   let cellEdge=min(cell,1.-cell);
   if (debug.x>.5 && min(cellEdge.x,cellEdge.y)<.009) { c=vec3f(1.,.19,.1); }
   if (debug.y>.5) { c=mix(c,.5+.48*cos(log2(pitch)*2.+vec3f(0,2,4)),.44)+phase*.19; }
   return toLinear(c);
 }
-` +
-  noiseCode +
-  atmosphere
+` + skyLight
 
 export class Pigments {
   readonly print = paper()
@@ -489,18 +510,19 @@ export class Pigments {
   ) {
     const sky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false })
     const sight = positionWorld.sub(cameraPosition)
-    const uv = shader<'vec2'>(skyUV, sight, cameraPosition, this.wind, this.climate)
+    const paperMap = texture(this.print)
     sky.colorNode = shader<'vec3'>(
       skyCode,
       sight,
       this.sun,
       this.climate,
       screenUV,
-      texture(this.print, uv),
-      texture(this.print, uv.mul(vec2(1.7, 5.1))),
+      this.wind,
       cameraPosition,
       this.media,
       this.optics,
+      paperMap,
+      sampler(paperMap),
     )
     this.dome = new Mesh(new SphereGeometry(1, 36, 22), sky)
     this.dome.frustumCulled = false
@@ -593,6 +615,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
     // The plate only covers a 36 m square. Keep the four penumbra
     // taps inside the receiver and use explicit LOD away from derivatives.
     const plate = texture(this.impressions.plate.texture)
+    const paperMap = texture(this.print)
     const mark = shader<'vec4'>(
       `
 fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3f) -> vec4f {
@@ -665,6 +688,8 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       arch ? vec2(mark.a, mark.g) : mark.rg,
       localUV,
       this.optics,
+      paperMap,
+      sampler(paperMap),
     )
     return m
   }

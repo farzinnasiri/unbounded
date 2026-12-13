@@ -32,9 +32,9 @@ const cut = Array.from({ length: bands + 1 }, (_, i) => {
     dist: Math.cos(u * 1.17),
     // The span is pinned at the hands. Each pattern has its own edge.
     onHand: smooth(0.176, 0.011, Math.abs(a - 0.401)),
-    ibisWing: 0.464 - 0.441 * a2 + 0.053 * Math.sin(6.91 * u - 0.8),
-    siroccoWing: 0.577 + 0.169 * Math.sin(3.92 * Math.PI * a + 0.14) - 0.454 * a2 + 0.17 * blade,
-    kiteWing: 0.373 + 0.22 * Math.sin(Math.PI * a) - 0.34 * a2,
+    ibisWing: 0.523 - 0.332 * a2 + 0.053 * Math.sin(6.91 * u - 0.8),
+    siroccoWing: 0.593 + 0.169 * Math.sin(3.92 * Math.PI * a + 0.14) - 0.416 * a2 + 0.17 * blade,
+    kiteWing: 0.432 + 0.245 * Math.sin(Math.PI * a) - 0.211 * a2,
   }
 })
 const hems = Array.from({ length: rows + 1 }, (_, j) => {
@@ -93,6 +93,7 @@ export class Mantle {
         0.03 * t +
         0.261 * active * t +
         billow * t
+      const taper = 1 - (0.16 + 0.135 * kite) * t - (0.146 + 0.088 * runner) * t2
       const side = swing * (draw + feedback + 0.14 * crest * (0.39 + r.gust)) - 0.086 * h
       for (let i = 0; i <= bands; i++) {
         const { u, a: e, a2, x, dist, wing: tip, edge, toe, blade } = cut[i]
@@ -130,20 +131,23 @@ export class Mantle {
           0.105 * kite * e * (1 - drag)
         // Span grows from the wrists past the hands. The leading edge
         // straightens under load, the leeward panels twist and spill air.
-        const reach = foil * (1 - (0.16 + 0.135 * kite) * t - (0.146 + 0.088 * runner) * t2)
+        // Camber follows the physical span. Carrying a tip's full rise
+        // down a taper lifts its hem through the middle of the sail.
+        const reach = foil * taper
+        const rise = smooth(0.38, 1, e * taper)
         const wx = reach * u + 0.27 * drag * breeze + 0.044 * wave * t
         const pattern = cut[i]
         const hem =
           style === 'ibis' ? pattern.ibisWing : style === 'kite' ? pattern.kiteWing : pattern.siroccoWing
         const wy =
           -0.075 +
-          tip * (0.141 + feedback * 0.4 + 0.271 * kite - 0.1 * runner) +
+          rise * (0.167 + feedback * 0.4 + 0.177 * kite - 0.14 * runner) +
           0.08 * p.flare -
           0.09 * toe * (1 - t) -
           t * hem +
           0.052 * h +
           waveY * (0.37 + 0.54 * p.flare) +
-          0.157 * tip * crest * t * (0.65 + 0.54 * runner + 0.28 * kite) +
+          0.101 * tip * crest * t * (0.65 + 0.54 * runner + 0.28 * kite) +
           0.073 * runner * pattern.fan * drag -
           0.024 * wave * t
         const wz =

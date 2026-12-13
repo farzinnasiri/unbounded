@@ -97,7 +97,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       } else if (e.type === 'pointermove') {
         if (el.hasPointerCapture(e.pointerId)) c.drag(e.pointerId, x, y)
       } else {
-        c.release(e.pointerId)
+        c.release(e.pointerId, e.type === 'pointerup')
         if (e.type === 'pointerup') game.feedback.unlock()
       }
     }
@@ -144,8 +144,12 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       window.removeEventListener('blur', stop)
     }
   }, [c, game, onLab, onWorld])
-  const touch = (action: 'down' | 'drag' | 'release') => (e: GestureResponderEvent) => {
-    for (const t of e.nativeEvent.changedTouches) c[action](Number(t.identifier), t.pageX, t.pageY)
+  const touch = (action: 'down' | 'drag' | 'release' | 'cancel') => (e: GestureResponderEvent) => {
+    for (const t of e.nativeEvent.changedTouches) {
+      const id = Number(t.identifier)
+      if (action === 'down' || action === 'drag') c[action](id, t.pageX, t.pageY)
+      else c.release(id, action === 'release')
+    }
   }
   const native =
     Platform.OS === 'web'
@@ -154,7 +158,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
           onTouchStart: touch('down'),
           onTouchMove: touch('drag'),
           onTouchEnd: touch('release'),
-          onTouchCancel: touch('release'),
+          onTouchCancel: touch('cancel'),
         }
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)

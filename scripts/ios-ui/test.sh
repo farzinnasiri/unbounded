@@ -79,8 +79,19 @@ if [[ "${RECORD:-false}" == true ]]; then
     ' "$out/traversal.mp4") && [[ "$duration" =~ ^[0-9]+$ ]] && (( duration > keep )); then
     start=$((duration-keep))
   fi
-  if avconvert -s "$out/traversal.mp4" -o "$work/traversal-small.mp4" -p Preset1280x720 --start "$start" --replace \
-     && [[ -s "$work/traversal-small.mp4" ]]; then
-    mv "$work/traversal-small.mp4" "$out/traversal.mp4"
+  # Seeking into a long Simulator GOP during a transcode can produce
+  # "Cannot Decode" on virtual Macs. Cut the container without decoding
+  # first, then transcode from the start of that self-contained clip.
+  movie="$out/traversal.mp4"
+  if (( start > 0 )) && avconvert -s "$movie" -o "$work/tail.mp4" -p PresetPassthrough \
+      --start "$start" --replace && [[ -s "$work/tail.mp4" ]]; then
+    movie="$work/tail.mp4"
+  fi
+  if avconvert -s "$movie" -o "$work/traversal-small.mp4" -p Preset1280x720 --replace \
+      && [[ -s "$work/traversal-small.mp4" ]]; then
+    movie="$work/traversal-small.mp4"
+  fi
+  if [[ "$movie" != "$out/traversal.mp4" ]]; then
+    mv "$movie" "$out/traversal.mp4"
   fi
 fi

@@ -8,7 +8,7 @@ import { noiseCode, shader, type Pigments } from './materials'
 // whitecaps travel with projected wind. No full-size refraction target.
 const sheet =
   `
-fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f) -> vec4f {
+fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f,rangeM:f32) -> vec4f {
   let d=normalize(p-eye);
   let ray=length(p-eye);
   let time=climate.w;
@@ -46,7 +46,7 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
     color=high+vec3f(.08,.14,.12)*(1.5*g+.8*fiber+.19*lip+.82*swell.y)+spume*warm;
     opacity=clamp(.19+.79*fresnel+.26*spume,.0,.98);
     color=mix(color,vec3f(.98,.981,.875),splash*.92);
-    opacity=max(opacity,splash);
+    opacity=max(opacity,splash)*(1.-mapEdge(p.xz-eye.xz,rangeM));
   }else{
     // At sin(theta)=1/1.33 the refracted world meets its reflection.
     let window=smoothstep(.614,.709,facing+.17*g+.12*fiber);
@@ -101,6 +101,7 @@ export class Ocean {
       texture(p.print, uv.mul(vec2(0.041, 0.083)).add(grain.xy.mul(0.223)).add(bank.yx.mul(0.23))),
       p.scout,
       p.optics,
+      p.vapor.z,
     )
     this.mesh = new Mesh(geometry, m)
     this.mesh.position.y = p.world.sea

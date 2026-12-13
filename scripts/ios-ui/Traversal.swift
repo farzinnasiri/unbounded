@@ -48,6 +48,7 @@ final class Traversal: XCTestCase {
             let jump = app.coordinate(withNormalizedOffset: CGVector(dx: 0.716, dy: 0.806))
             let slider = app.coordinate(withNormalizedOffset: CGVector(dx: 0.891, dy: 0.874))
             let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.891, dy: 0.769))
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.891, dy: 0.928))
             let panorama = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.49))
             let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.47))
             for (world, traveler) in [("Salt Print", "Sirocco"), ("Wind Loom", "Ibis"), ("Amlis Sea", "Kite")] {
@@ -58,6 +59,10 @@ final class Traversal: XCTestCase {
                 tap("Worlds")
                 tap("Return to start")
                 if world == "Salt Print" {
+                    low.tap()
+                    observe("salt-drift")
+                    full.tap()
+                    observe("salt-grip")
                     panorama.press(forDuration: 0.15, thenDragTo: right, withVelocity: .slow, thenHoldForDuration: 0.5)
                     slider.press(forDuration: 0.15, thenDragTo: full)
                     push(0.219, 0.755, 2.45)

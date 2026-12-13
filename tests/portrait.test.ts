@@ -263,9 +263,9 @@ it('reuses ink through a pose change and repaints after a change of foot or heel
   scene.dispose()
 })
 
-it('keeps the sleeves attached at every reach without changing foot contact between travelers', () => {
+it('keeps joint lengths and ground contact consistent across turns, dives and costumes', () => {
   const rig = new Rig()
-  for (const spec of [defaults.salt, defaults.wind, synthesize(5), synthesize(40)]) {
+  for (const spec of [defaults.salt, defaults.wind, synthesize(5), synthesize(6), synthesize(40)]) {
     const world = new World(spec)
     const s = new Simulation(world, world.launch(), world.sea ? 0.5 : 0.79)
     const camera = new Landscape(world)
@@ -280,9 +280,18 @@ it('keeps the sleeves attached at every reach without changing foot contact betw
       camera.camera.update(world, s.p, preferences, 1 / 60, 402 / 874)
       for (const style of ['sirocco', 'ibis', 'kite'] as const) {
         rig.pose(world, s.p, s.wind, s.n, s.tick * DT, camera.camera.lens, style)
+        error = Math.max(error, Math.abs(rig.head.distanceTo(rig.chest) - 0.184))
         for (const limb of rig.limbs) {
+          const side = limb === rig.limbs[0] ? -1 : 1
+          const hip = rig.pelvis
+            .clone()
+            .add(new Vector3(0.083, Math.sin(rig.lean) * 0.035, -0.019).multiplyScalar(side))
+          const ankle = limb.ankle3.clone()
+          ankle.y += 0.058
           error = Math.max(
             error,
+            Math.abs(limb.knee3.distanceTo(hip) - 0.49),
+            Math.abs(limb.knee3.distanceTo(ankle) - 0.49),
             Math.abs(limb.elbow3.distanceTo(limb.hand3) - 0.356),
             Math.abs(limb.elbow3.distanceTo(limb.shoulder3) - 0.356),
           )
@@ -291,6 +300,9 @@ it('keeps the sleeves attached at every reach without changing foot contact betw
             const target = limb === rig.limbs[0] ? s.trace.ago(0).a : s.trace.ago(0).b
             planted = Math.max(
               planted,
+              Math.abs(s.p.x + ankle.x * rig.cy - ankle.z * rig.sy - target.x),
+              Math.abs(s.p.y + ankle.y - 0.098 - target.y),
+              Math.abs(s.p.z + ankle.x * rig.sy + ankle.z * rig.cy - target.z),
               Math.abs(limb.foot.y - target.y),
               Math.abs(limb.foot.x - target.x),
               Math.abs(limb.foot.z - target.z),

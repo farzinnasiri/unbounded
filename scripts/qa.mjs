@@ -90,7 +90,12 @@ if (mode === 'check') {
 }
 const controls = page.getByTestId('controls')
 const open = async () => {
-  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  const launch = new URL(url)
+  if (recording && process.env.QA_TAKE === 'ascent') {
+    launch.searchParams.set('world', '6534')
+    launch.searchParams.set('traveler', 'kite')
+  }
+  await page.goto(launch.toString(), { waitUntil: 'domcontentloaded' })
   await Promise.race([
     controls.waitFor({ timeout: 30000 }),
     page
@@ -282,6 +287,64 @@ async function recordRun() {
     if (!production) await json(family + '-touch', { frames, metrics: await api('metrics') })
   }
   await page.waitForTimeout(750)
+  if (process.env.QA_TAKE === 'ascent') {
+    // All input goes through the on-screen controls. Holding the kick
+    // should stay latched while the action changes and a second finger
+    // sweeps across the scene. The release page has no debug controller.
+    await page.getByText('KICK', { exact: true }).waitFor()
+    await sound.start()
+    const leap = { x: action, y: jump, id: 2 }
+    const start = Date.now()
+    const until = (ms) => page.waitForTimeout(Math.max(0, start + ms - Date.now()))
+    const tap = async (target) => {
+      await send('touchStart', [target])
+      await page.waitForTimeout(70)
+      await send('touchEnd', [])
+    }
+    await send('touchStart', [leap])
+    await page.getByText('JUMP', { exact: true }).waitFor({ timeout: 8000 })
+    await until(5100)
+    const orbit = (v) => ({
+      x: viewport.width * (0.25 + 0.39 * v),
+      y: viewport.height * (0.56 - 0.24 * v),
+      id: 4,
+    })
+    await send('touchStart', [leap, orbit(0)])
+    while (Date.now() - start < 17700) {
+      const t = (Date.now() - start - 5100) / 12600
+      await send('touchMove', [leap, orbit(Math.sin(Math.PI * t) ** 2)])
+      await page.waitForTimeout(24)
+    }
+    await until(18000)
+    if (!production) {
+      const state = await api('state')
+      assert.ok(state.input.jump && state.pose.y - state.world.tide > 135)
+      await json('above', state)
+    }
+    await send('touchEnd', [])
+    await tap(dial(-0.16))
+    await send('touchStart', [stick(0, 1)])
+    await until(26000)
+    if (!production) {
+      const state = await api('state')
+      assert.ok(state.input.tune === 0 && state.pose.vy < -15)
+      await json('dive', state)
+    }
+    await send('touchEnd', [])
+    await tap(dial(1.16))
+    await send('touchStart', [stick(0, -0.85)])
+    await until(28100)
+    await send('touchEnd', [])
+    await until(31500)
+    if (!production) {
+      const state = await api('state')
+      assert.ok(state.input.tune === 1 && state.pose.immersion < 0.01 && state.recoveries === 0)
+      await json('recovery', state)
+    }
+    await sound.stop('ascent')
+    await pointer.detach()
+    return
+  }
   await gestures('salt', 18)
   await page.waitForTimeout(500)
   await choose('Wind Loom')
@@ -712,6 +775,19 @@ const stepUI = async () => {
       return !i.drive && !i.steer && !i.brake
     })
     await api('reset')
+    // The top and bottom labels also work as one-tap extremes. A
+    // cancelled pointer must release its claim without selecting a level.
+    const top = { x: slider, y: center - rail / 2 - 17, id: 17 }
+    await send('touchStart', [top])
+    await send('touchEnd', [])
+    await waitInput(() => globalThis.__unbounded.state().input.tune === 1)
+    await send('touchStart', [right])
+    await send('touchCancel', [])
+    assert.equal((await api('state')).input.tune, 1)
+    await send('touchStart', [{ ...top, y: center + rail / 2 + 17 }])
+    await send('touchEnd', [])
+    await waitInput(() => globalThis.__unbounded.state().input.tune === 0)
+    await api('reset')
     const cameraDrag = { x: 34, y: 229, id: 4 }
     await send('touchStart', [cameraDrag])
     await send('touchMove', [{ ...cameraDrag, x: viewport.width * 0.85 }])
@@ -1102,6 +1178,30 @@ try {
       await api('camera', { eye, target })
       await snapshot(name)
     }
+    // Hold the same physical pointer across the liquid boundary. The
+    // action label changes under it without cancelling the finger.
+    await api('camera', null)
+    await api('discover', 6534)
+    await api('reset')
+    const { pose: below } = await api('state')
+    const { action, jump } = pads(viewport.width, viewport.height)
+    await page.getByText('KICK', { exact: true }).waitFor()
+    await snapshot('12-neki-reef')
+    await page.mouse.move(action, jump)
+    await page.mouse.down()
+    try {
+      await api('resume')
+      await page.getByText('JUMP', { exact: true }).waitFor({ timeout: 8000 })
+      await page.waitForFunction(() => globalThis.__unbounded.state().tick >= 480)
+      const above = await api('state')
+      assert.equal(above.input.jump, true)
+      assert.ok(above.pose.y > below.y + 24 && above.pose.immersion < 0.001)
+      await snapshot('13-neki-air')
+    } finally {
+      await page.mouse.up()
+    }
+    await page.waitForFunction(() => !globalThis.__unbounded.state().input.jump)
+    await api('pause')
   } else if (mode === 'surfaces') {
     await api('pause')
     const { world: spec, pose: open } = await api('state')
@@ -1225,7 +1325,11 @@ try {
     for (const id of codes) {
       const spec = id === 'wind' || id === 'salt' ? defaults[id] : synthesize(Number(id))
       const traveler =
-        id === '5' || id === '47' ? 'kite' : id === 'wind' || id === '40' ? 'ibis' : 'sirocco'
+        id === '5' || id === '47' || id === '6534'
+          ? 'kite'
+          : id === 'wind' || id === '40'
+            ? 'ibis'
+            : 'sirocco'
       await api('load', spec)
       await api('options', { traveler })
       await takeFilm({ page, api, family: spec.family, code: spec.atlas, output, json })

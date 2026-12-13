@@ -21,6 +21,7 @@ function gesture(family, take, frame, code, initialTune) {
   const arc = (start, end) =>
     t < start || t > end ? 0 : Math.sin((Math.PI * (t - start)) / (end - start)) ** 2
   if (take === 'voyage') {
+    if (code === 6534) return { tune: initialTune, jump: true }
     if (code === 734 || code === 480 || code === 421)
       return { drive: 1, tune: initialTune, steer: 0.55 * arc(12.55, 14.4) - 0.68 * arc(14.55, 17.1) }
     if (code === 5) {

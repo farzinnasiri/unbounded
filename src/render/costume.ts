@@ -610,8 +610,6 @@ function face(b: Ink, r: Rig, hidden: boolean) {
   const turn = -r.faceSide,
     t = turn * 0.081
   const color = hidden ? 0x51202b : skin
-  b.layer(r.neck, h)
-  b.line(r.neck.x, r.neck.y, r.neck.x + 0.018, r.neck.y + 0.078, x, y - 0.02, 0.088, 0.079, 0.084, deep)
   b.layer(h)
   b.oval(x, y + 0.002, 0.112, 0.127, 0x51202b, 10)
   b.quad(
@@ -990,7 +988,57 @@ function hood(b: Ink, r: Rig) {
   b.oval(haloX, haloY, 0.064, 0.029, 0xa84c1b, 12)
   b.oval(haloX, haloY, 0.05, 0.017, white, 12)
 }
+// Draw the neck along the projected joint, including the cloth inside
+// Kite's hood. A dark cut and a warm edge keep the silhouette connected
+// against both the sunlit salt and iron-red rock.
+function nape(b: Ink, r: Rig, style: Attire) {
+  const a = r.neck,
+    h = r.brow
+  const dx = h.x - a.x,
+    dy = h.y - a.y
+  const k = 1 / Math.max(0.06, Math.hypot(dx, dy))
+  const u = dy * k,
+    v = -dx * k
+  const cloth = style === 'kite'
+  const w = cloth ? 0.116 : 0.087
+  const t = cloth ? 0.094 : 0.071
+  const shadow = cloth ? ash : style === 'ibis' ? ink : 0x401927
+  b.layer(a, h)
+  b.quad(
+    shadow,
+    a.x - u * w,
+    a.y - v * w,
+    h.x - u * t,
+    h.y - v * t,
+    h.x + u * t,
+    h.y + v * t,
+    a.x + u * w,
+    a.y + v * w,
+  )
+  b.quad(
+    cloth ? garnet : style === 'ibis' ? 0x52202c : deep,
+    a.x - 0.54 * u * w,
+    a.y - 0.54 * v * w,
+    h.x + 0.21 * u * t,
+    h.y + 0.21 * v * t,
+    h.x + u * t,
+    h.y + v * t,
+    a.x + u * w,
+    a.y + v * w,
+  )
+  b.quad(
+    cloth ? hot : style === 'ibis' ? hide : amber,
+    a.x + 0.38 * u * w,
+    a.y + 0.38 * v * w,
+    h.x + u * t,
+    h.y + v * t,
+    a.x + u * w,
+    a.y + v * w,
+  )
+}
+
 export function portrait(b: Ink, r: Rig, style: Attire) {
+  nape(b, r, style)
   if (style === 'kite') return hood(b, r)
   face(b, r, style === 'ibis')
   if (style === 'ibis') hat(b, r)

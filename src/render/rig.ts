@@ -8,6 +8,10 @@ import { print, setFeet } from '../core/stance'
 // Positions in the rig are in metres, relative to the rider. X is right,
 // Y is up, and Z is aft. Project once per joint to place the brush strokes.
 // Keep their distance to the viewing plane for occlusion and reflections.
+const legSegment = 0.49
+// A slight bend keeps the knee facing forward at full extension.
+const legReach = 2 * legSegment - 0.002
+
 class Limb {
   readonly foot = print()
   readonly ankle = new Vector3()
@@ -146,6 +150,11 @@ export class Rig {
     const streaming = smooth(2.2, 19, along) * smooth(0.1, 0.62, p.airTime)
     const plunge = smooth(0.08, 0.84, 0.35 * p.trim - 0.77 * p.pitch - 0.16 * slope)
     const clear = smooth(0.035, 0.39, p.clearance / Math.max(3, -p.vy))
+    // Cloth follows through a landing. The soles have to hit the marks
+    // on contact, including when a rising slope catches a level glide.
+    const closing = -(p.vx * n.x + p.vy * n.y + p.vz * n.z)
+    const free = smooth(0, 0.18, p.clearance / Math.max(2, closing / Math.max(0.35, n.y)))
+    const trailing = free * glide
     const loaded = (1 - p.flare * 0.91) * clear
     const stretch =
       loaded * clamp(0.14 + 0.48 * streaming + 0.51 * plunge + 0.044 * runner - 0.066 * kite)
@@ -209,7 +218,7 @@ export class Rig {
           sign * (0.086 - stretch * 0.041 + 0.011 * Math.sin(time * 3.1)) -
           0.19 * bend +
           0.034 * wind * loaded,
-        glide,
+        trailing,
       )
       const fz = mix(
         z * cy - x * sy,
@@ -218,7 +227,7 @@ export class Rig {
           hz + 0.786 * Math.sin(swimTip) + 0.11 * sign * Math.cos(beat * 2),
           p.immersion,
         ),
-        glide,
+        trailing,
       )
       const fy =
         mix(
@@ -228,13 +237,17 @@ export class Rig {
             0.936 - 0.793 * Math.cos(swimTip) + 0.142 * sign * Math.sin(beat * 2),
             p.immersion,
           ),
-          glide,
+          trailing,
         ) +
         reach * (0.186 - 0.115 * sign) +
-        wall * (0.078 + 0.047 * sign)
+        free * wall * (0.078 + 0.047 * sign)
       l.ankle3.set(fx, fy, fz)
-      const span = (hx + sign * 0.083 - fx) ** 2 + (hz - fz) ** 2
-      hy = Math.min(hy, fy + Math.sqrt(Math.max(0.26, 1.056 ** 2 - span)) + 0.114 * glide)
+      const span = (hx + sign * 0.083 - fx) ** 2 + (hz - sign * 0.019 - fz) ** 2
+      // A planted foot limits hip height. In flight the pelvis leads,
+      // and the free ankle can follow without pulling the spine down.
+      const support = fy + 0.058 - 0.035 * bend * sign
+      const ceiling = support + Math.sqrt(Math.max(0, legReach ** 2 - span))
+      hy = Math.min(hy, mix(ceiling, hy, trailing))
     }
     const pelvis = this.pelvis.set(hx, hy, hz)
     this.project(this.hip, hx, hy, hz)
@@ -262,11 +275,14 @@ export class Rig {
     this.backView = mix(this.view, facing, glide)
     const neck = this.chest.copy(pelvis).add(spine)
     this.project(this.neck, neck.x, neck.y, neck.z)
-    this.head.copy(neck).addScaledVector(spine, 0.175)
+    // The gaze follows the dive, but a change of heading must not
+    // lengthen the joint between the shoulder line and the brow.
+    this.head.copy(spine).multiplyScalar(0.175)
     this.head.y += 0.073 + 0.117 * stretch * glide + 0.045 * swim
     this.head.z -= 0.043 + 0.045 * fast
     this.head.x += 0.075 * sn
     this.head.y -= 0.029 * Math.abs(sn) + 0.018 * runner * rest
+    this.head.setLength(0.184).add(neck)
     this.project(this.brow, this.head.x, this.head.y, this.head.z)
     this.project(this.pin, this.head.x + 0.022 * bend, this.head.y + 0.175, this.head.z)
     for (let k = 0; k < 2; k++) {
@@ -276,21 +292,26 @@ export class Rig {
         hipY = hy + 0.035 * bend * side,
         hipZ = hz - 0.019 * side
       const a = l.ankle3
+      const axis = this.delta.set(a.x - hipX, a.y + 0.058 - hipY, a.z - hipZ)
+      let length = axis.length()
+      if (length > legReach) {
+        axis.multiplyScalar(legReach / length)
+        length = legReach
+        a.set(hipX + axis.x, hipY + axis.y - 0.058, hipZ + axis.z)
+      }
       this.project(l.ankle, a.x, a.y, a.z)
       this.project(
         l.toe,
-        a.x + side * (0.054 - 0.04 * glide),
-        a.y - 0.015 - (0.115 - 0.073 * stretch) * glide,
-        a.z - 0.146 + (0.206 + 0.093 * stretch) * glide,
+        a.x + side * (0.054 - 0.04 * trailing),
+        a.y - 0.015 - (0.115 - 0.073 * stretch) * trailing,
+        a.z - 0.146 + (0.206 + 0.093 * stretch) * trailing,
       )
       this.project(l.hip, hipX, hipY, hipZ)
       // Two bone knee with a forward, slightly outward bending plane.
-      const axis = this.delta.set(a.x - hipX, a.y + 0.058 - hipY, a.z - hipZ)
-      const length = axis.length()
       axis.multiplyScalar(1 / Math.max(0.001, length))
       const hinge = l.knee3.set(side * (0.33 + 0.36 * sprint) + 0.22 * bend, 0.02, -1)
       hinge.addScaledVector(axis, -hinge.dot(axis)).normalize()
-      hinge.multiplyScalar(Math.sqrt(Math.max(0.0005, 0.479 ** 2 - 0.25 * length * length)))
+      hinge.multiplyScalar(Math.sqrt(legSegment ** 2 - 0.25 * length * length))
       const knee = hinge
       knee.x += (hipX + a.x) * 0.5
       knee.y += (hipY + a.y + 0.058) * 0.5

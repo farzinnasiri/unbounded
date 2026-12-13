@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { synthesize } from '../src/core/atlas'
 import { defaults, signature } from '../src/core/config'
 import { ContactCues, Resonance, type Cue } from '../src/core/feedback'
 import { liquidLevel } from '../src/core/fluid'
@@ -92,6 +93,40 @@ describe('moving through a fluid boundary', () => {
     expect(s.p.immersion).toBeGreaterThan(0.9)
     expect(events.filter((e) => e === 'splash' || e === 'breach')).toEqual(['breach', 'splash'])
     expect(s.recoveries).toEqual(0)
+  })
+  it('can ride from a sea into rising air on one press without airborne thrust', () => {
+    const world = new World(synthesize(6534))
+    const start = world.launch()
+    const launch = () => {
+      const s = new Simulation(world, start, 0.5)
+      const input = { ...neutral(0.5), jump: true }
+      expect(s.p.immersion).toBe(1)
+      let peak = 0,
+        thrust = 0,
+        takeoff = -1
+      for (let i = 0; i < 18 * HZ; i++) {
+        s.step(input)
+        peak = Math.max(peak, s.p.y - start.y)
+        if (s.p.y >= s.sea && takeoff < 0) takeoff = s.tick
+        if (s.p.y > s.sea + 1) {
+          thrust = Math.max(thrust, length(s.forces.jump) + length(s.forces.stroke))
+        }
+      }
+      expect(s.recoveries).toBe(0)
+      expect(thrust).toBe(0)
+      return { peak, takeoff }
+    }
+    const ride = launch()
+    expect(ride.takeoff).toBeGreaterThan(HZ)
+    expect(ride.takeoff).toBeLessThan(3 * HZ)
+    expect(ride.peak).toBeGreaterThan(150)
+    // Keep the bed, launch point and air density fixed. Changing the
+    // world's wind law would also change erosion and the shape of the bed.
+    world.windAt = (_x, _y, _z, out) => {
+      out.x = out.y = out.z = 0
+      return out
+    }
+    expect(launch().peak).toBeLessThan(16)
   })
   it('finds a repeatable submerged starting point over the actual field', () => {
     const world = new World(reef)
