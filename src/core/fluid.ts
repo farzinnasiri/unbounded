@@ -3,18 +3,22 @@ import type { Signature } from './config'
 import { add, clamp, dot, mix, set, smooth, type V3 } from './math'
 import { DT } from './time'
 
-// An imposed water inventory evaporates in hot regions, or freezes out
-// when even the salt brine can no longer remain liquid. The residual
-// solid skin at the datum is evaluated by the same surface law.
+// Phenomenological phase model. Freezing point, displacement and
+// fluid resistance are independent laws, not a lookup by material name.
+// Normal brine is the unit reference in old signatures.
 export function liquidLevel(s: Signature) {
-  const solvent = smooth(-1.85, 1.35, s.temperature + 20 * s.salinity)
+  const solvent = smooth(-1.85, 1.35, s.temperature - s.freezeAt + 20 * s.salinity)
   const cooling = 1 - smooth(0.34, 0.94, s.geothermal)
   return s.tide * solvent * cooling
 }
 // Ice forms from the fresh precipitate where saline water can remain
 // liquid below it. A hot spring or a frozen-out basin has no free floes.
 export function iceCover(s: Signature, level = liquidLevel(s)) {
-  return smooth(0.25, -3.6, s.temperature) * smooth(0.35, 0.84, s.precipitation) * smooth(2, 9, level)
+  return (
+    smooth(0.25, -3.6, s.temperature - s.freezeAt) *
+    smooth(0.35, 0.84, s.precipitation) *
+    smooth(2, 9, level)
+  )
 }
 
 export function immersed(level: number, y: number) {
@@ -50,7 +54,7 @@ export function swim(
   const pitch = clamp((tune - 0.5) * 2.12, -1, 1)
   const trim = Math.sign(pitch) * smooth(0.05, 1, Math.abs(pitch))
   // Saline fluid is denser. Neutral trim is close to neutral buoyancy.
-  const relativeDensity = 1 + 0.088 * s.salinity
+  const relativeDensity = s.specificGravity * (1 + 0.088 * s.salinity)
   const displaced = 0.985 + 0.156 * trim
   set(buoyancy, 0, wet * relativeDensity * displaced * s.gravity, 0)
   const dive = kick ? 0.904 : 0.923 * trim
@@ -69,6 +73,7 @@ export function swim(
   const k =
     (airfoil + (0.078 * Math.abs(y)) / Math.max(1, hypot(x, y, z))) *
     relativeDensity *
+    s.viscosity *
     wet *
     mix(0.44, 1.56, Math.min(1, s.drag))
   const speed = hypot(x, y, z)
@@ -81,12 +86,12 @@ export function swim(
 
 // A shallow approach lets the hem catch the free surface. A steep
 // plunge pierces it. There is no collision plane at the waterline.
-export function planing(depth: number, tune: number, braking: boolean, v: V3, current: V3) {
+export function planing(depth: number, tune: number, braking: boolean, v: V3, current: V3, density = 1) {
   if (depth <= 0 || depth >= 0.98 || braking || tune <= 0.15) return 0
   const speed = hypot(v.x - current.x, v.z - current.z)
   const angle = Math.abs(v.y) / Math.max(1, speed)
   return (
-    smooth(7, 13, speed) *
+    smooth(7, 13, speed * Math.sqrt(density)) *
     smooth(0.15, 0.42, tune) *
     (1 - smooth(0.19, 0.39, angle)) *
     smooth(0, 0.058, depth) *
@@ -111,7 +116,7 @@ export function plane(
     z = v.z - current.z
   const h = hypot(x, z),
     speed = hypot(x, z, v.y)
-  const pressure = (1 + 0.088 * s.salinity) * h * h
+  const pressure = s.specificGravity * (1 + 0.088 * s.salinity) * h * h
   const target = 0.046 + Math.min(0.25, (4.6 * s.gravity) / (1 + pressure))
   const stiffness = Math.min(390, pressure * 0.68)
   const rise = clamp(
@@ -123,7 +128,7 @@ export function plane(
   const theta = DT * (0.46 + 0.86 * tune) * bank * contact
   const sn = sin(theta),
     cs = cos(theta)
-  const skid = (0.0016 + 0.001 * bank * bank + 0.0026 * depth) * s.drag
+  const skid = (0.0016 + 0.001 * bank * bank + 0.0026 * depth) * s.drag * s.viscosity
   const drag = 1 / (1 + DT * speed * skid * contact)
   const tangent = (Math.sqrt(Math.max(0, speed * speed - vertical * vertical)) * drag) / Math.max(1e-6, h)
   const vx = (x * cs - z * sn) * tangent + current.x

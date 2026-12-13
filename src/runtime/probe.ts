@@ -227,9 +227,13 @@ export function attachProbe(game: Game) {
     inspect: (x: number, z: number, y = game.land.world.height(x, z) + 1) => {
       const w = game.land.world,
         n = w.normal(x, z, v3(), y)
-      const a = w.arches?.column(x, z)
+      const a = w.arches?.column(x, z, y)
       const contact = w.surfaceAt(x, z, n, surface(), y)
+      const gravity = v3(0, -w.spec.gravity, 0)
+      const potential = w.spec.gravity * y + (w.recurrence?.potential(x, y, z, gravity) ?? 0)
       return {
+        gravity,
+        potential,
         bed: w.bed(x, z),
         height: w.height(x, z, y),
         rock: a ? { bottom: a.bottom, top: a.top } : null,

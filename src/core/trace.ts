@@ -116,7 +116,7 @@ export class Trace {
     s.wetness = p.wetness
     s.skim = p.grounded ? 0 : p.planing * (1 - smooth(0.02, 0.39, p.y - (world.sea ?? 0)))
     s.vy = p.vy
-    const cap = p.grounded && world.arches?.column(p.x, p.z)
+    const cap = p.grounded && world.arches?.column(p.x, p.z, p.y)
     s.roof = !!cap && Math.abs(p.y - cap.top) < 0.001 && cap.top > world.height(p.x, p.z)
     s.wet = s.roof ? 0 : contact.brine * (1 - s.swim)
     s.powder = contact.powder

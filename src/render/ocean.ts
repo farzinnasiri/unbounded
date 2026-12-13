@@ -10,12 +10,13 @@ import { cameraPosition, positionWorld, screenUV, texture, uniform, vec2, vec3, 
 import { smooth } from '../core/math'
 import type { Trace } from '../core/trace'
 import { waterLight } from './waterLight'
+import { liquidLight, spectrum } from './cosmos'
 import { noiseCode, shader, type Pigments } from './materials'
 
 // At the surface the optically denser medium has a narrow window of sky.
 // The remainder is internally reflected cool light. Surface slopes and
 // whitecaps travel with projected wind. No full-size refraction target.
-const sheet =
+const sheet = (extra: string) =>
   `
 fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f,rangeM:f32,heat:f32,shelter:f32,pack:f32,mirror:vec3f,impact:vec4f,travel:vec4f) -> vec4f {
   let d=normalize(p-eye);
@@ -120,6 +121,7 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
     opacity=max(opacity,glint*.75*(1.-mapEdge(p.xz-eye.xz,rangeM)));
     color=mix(color,path.rgb,path.a);
   }
+  ${extra}
   // A thin wash in the foreground leaves the submerged silhouette
   // legible at grazing angles. Keep the distant sky and whitecaps.
   let wash=(1.-smoothstep(5.3,11.8,ray))*smoothstep(-.4,.51,p.y-scout.z)
@@ -159,7 +161,7 @@ export class Ocean {
     )
     const grain = texture(p.print, domain.mul(vec2(0.018, 0.032)).add(bank.xy.mul(0.171)))
     m.colorNode = shader<'vec4'>(
-      sheet,
+      p.world.recurrence ? sheet(liquidLight(p.world.spec)) + spectrum(p.world.spec) : sheet(''),
       positionWorld,
       cameraPosition,
       p.sun,

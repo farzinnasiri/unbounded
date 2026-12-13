@@ -283,6 +283,25 @@ fn field2(xz:vec2f,seed:u32)->f32{
 }
 `
 
+const foldCode = `
+fn foldFloor(xz:vec2f,wind:vec2f,shape:vec4f,coast:vec4f,turn:vec4f) -> f32{
+ let uv=vec2f(dot(xz,wind),dot(xz,vec2f(-wind.y,wind.x)))*shape.x;
+ var p=uv+.12*shape.y*sin(uv.yx*vec2f(1.63,1.72)+turn.xw)+turn.yz;
+ let broad=.37*sin(2.07*p.x+.3*p.y)+.26*sin(2.48*p.y-.31*p.x+turn.x);
+ var amplitude=.82;
+ var vol=0.;
+ for(var i=0;i<4;i++){
+   let f=2.*abs(fract(p)-vec2f(.5));
+   let metric=mix(max(f.x,f.y),length(f),shape.z);
+   let rim=smoothstep(.227,.371,metric)*(1.-smoothstep(.59,.83,metric));
+   let face=1.-smoothstep(.11,.77,metric);
+   vol+=amplitude*(.63*rim+(.21+.51*shape.z)*face);
+   p=3.*p+vec2f(.071,-.06)*shape.y;
+   amplitude*=.276+.092*shape.w;
+ }
+ return .81*coast.x+coast.y*(vol+.66*broad-coast.z-.325);
+}`
+
 export class HeightAtlas {
   private readonly data = new StorageBufferAttribute(new Float32Array(CAPACITY * STRIDE), 1)
   private readonly jobs = new StorageBufferAttribute(new Float32Array(CAPACITY * 4), 4)
@@ -303,8 +322,14 @@ export class HeightAtlas {
     const ice = uniform(new Vector4(w.pack, w.sea, w.reef.growth, w.reef.mineral))
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode + fractureField)
+    const fold = wgslFn<Node[]>(foldCode)
+    const shape = uniform(new Vector4(1 / (w.recurrence?.pitch ?? 1), s.warp, s.roundness, s.recursion))
+    const coast = uniform(new Vector4(w.sea, w.heightScale, s.basin, 0))
+    const turn = uniform(new Vector4(w.waves[2], w.waves[6], w.waves[10], w.waves[14]))
     const bed = (coords: Node<'vec2'>) =>
-      deposit(coords, seed, laws, strata, scale, remaining, mantle, ice, ...waves) as Node<'float'>
+      w.recurrence
+        ? (fold(coords, laws.xy, shape, coast, turn) as Node<'float'>)
+        : (deposit(coords, seed, laws, strata, scale, remaining, mantle, ice, ...waves) as Node<'float'>)
     this.sunlight = new Sunlight(w, bed)
     this.kernel = Fn(() => {
       const tile = work.element(instanceIndex.div(uint(STRIDE))).toVar()

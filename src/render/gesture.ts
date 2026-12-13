@@ -1,5 +1,5 @@
 import type { Attire } from '../core/config'
-import { clamp, smooth } from '../core/math'
+import { clamp, mix, smooth } from '../core/math'
 import type { Pose } from '../core/sim'
 
 // The legs can float long before the whole body displaces its weight.
@@ -88,8 +88,16 @@ export class Gesture {
       land
     this.reach = p.touchdown * (1 - 0.7 * open)
     this.fall = free * (1 - p.immersion) * smooth(1, -8, p.vy)
+    // Pressing ahead in a fast climb feathers the sail. Preserve
+    // the upturned chest and the trailing toes until the path really
+    // tips downward. A low-speed jump goes over its apex much sooner.
+    const committed = mix(1, smooth(0.02, -0.52, p.pitch), smooth(14, 32, p.pace))
     this.dive =
-      flying * smooth(0.025, 1, 0.927 * p.trim - 0.152 * slope - 0.228 * p.pitch) * (1 - p.flare) * land
+      flying *
+      smooth(0.025, 1, 0.927 * p.trim - 0.152 * slope - 0.228 * p.pitch) *
+      (1 - p.flare) *
+      land *
+      committed
     // Speed changes the line of action even after the walking cycle
     // has ended. The grounded compression gives way to a swept wing.
     // On a loaded pullout the wrists lead the rising tips.

@@ -9,11 +9,15 @@ import type { Simulation } from './sim'
 function contrast(a: Signature, b: Signature) {
   return (
     0.94 * +(region(a) !== region(b)) +
+    0.41 * Math.abs(a.recursion - b.recursion) +
+    0.28 * Math.abs(a.polarity - b.polarity) * Math.min(a.recursion, b.recursion) +
+    0.46 * Math.min(a.recursion, b.recursion) * Math.abs(a.roundness - b.roundness) +
+    0.18 * Math.min(1, Math.abs(a.specificGravity - b.specificGravity)) * +(a.tide + b.tide > 2) +
     0.59 * Math.abs(clamp(a.density * a.lift) - clamp(b.density * b.lift)) +
     0.32 * Math.abs(a.geothermal - b.geothermal) +
     (0.35 * Math.abs(a.gravity - b.gravity)) / 9 +
     0.31 * Math.abs(a.hardness - b.hardness) +
-    (0.23 * Math.abs(a.temperature - b.temperature)) / 64 +
+    0.23 * clamp(Math.abs(a.temperature - a.freezeAt - (b.temperature - b.freezeAt)) / 64) +
     0.29 * Math.abs(a.undercut - b.undercut) +
     (0.28 * Math.abs(a.relief - b.relief)) / 110
   )

@@ -49,7 +49,13 @@ export function synthesize(code: number): Signature {
     clamp(0.18 + 0.58 * hardness + 0.29 * (1 - precipitation) - 0.54 * geothermal),
   )
   const s: Signature = {
-    version: 5,
+    version: 6,
+    recursion: 0,
+    roundness: 0,
+    polarity: 0,
+    specificGravity: 1,
+    viscosity: 1,
+    freezeAt: 0,
     seed: code,
     atlas: code,
     family: density * lift > 1 ? 'wind' : 'salt',
@@ -83,17 +89,52 @@ export function synthesize(code: number): Signature {
     bearing: 360 * sample(),
     hour: 7.08 + 10.51 * sample(),
   }
+  // Reserve the low address space for the original geological continuum.
+  // Across the upper octants, change the generator itself. The same
+  // recurrence can coexist with vacuum, heavy surf or a volatile ocean.
+  if (code >= 0xa0000000) {
+    const order = sample(),
+      curvature = sample(),
+      solvent = sample(),
+      inertia = sample()
+    s.recursion = 0.48 + 0.52 * order
+    s.roundness = smooth(0.18, 0.82, curvature)
+    s.gravity = 1.94 + 4.23 * mass
+    s.density = 1.32 + 1.93 * pressure
+    s.lift = 0.88 + 0.66 * gas
+    s.drag = 0.18 + 0.28 * age
+    s.family = s.density * s.lift > 1 ? 'wind' : 'salt'
+    s.geothermal *= 0.24
+    s.haze = 0.37 + 0.39 * pressure
+    s.relief = 18 + 62 * stress
+    s.wind = 3.2 + 11 * rotation
+    s.convection = 8.5 + 13.4 * order
+    s.friction = 0.015 + 0.035 * mantle
+    s.hour = 7.16 + 9.84 * sun
+    s.precipitation = 0.58 + 0.34 * inventory
+    s.specificGravity = 0.095 + 2.16 * solvent * solvent
+    s.viscosity = 0.05 + 1.58 * inertia * inertia
+    s.freezeAt = -257 + 282 * sample()
+    s.temperature = Math.min(65, s.freezeAt + 5.2 + 27 * heat)
+    s.tide = water > 0.62 - 0.38 * s.roundness ? 21 + 48 * water : 0
+    s.basin = 0.08 + 0.36 * (1 - stress)
+    const polarity = sample() * 2 - 1
+    s.polarity = Math.sign(polarity) * (0.32 + 0.68 * Math.abs(polarity)) * (0.54 + 0.46 * s.roundness)
+    s.undercut = 0
+  }
   return signature(s)
 }
 
 // These are observations used for naming and short UI hints. A cold,
 // windy ocean can contain ice, open water and enough lift for flight.
 export function region(s: Signature) {
+  if (s.recursion > 0) return s.roundness > 0.72 ? 'Orrery' : s.roundness < 0.28 ? 'Lattice' : 'Prism'
   if (iceCover(s) > 0.4) return 'Floes'
   if (liquidLevel(s) > 3.75) return 'Sea'
   if (s.geothermal > 0.658) return 'Caldera'
-  if (s.temperature + 20 * s.salinity < 0.4 && s.precipitation + 0.22 * s.salinity > 0.44) return 'Ice'
-  if (s.temperature < 1.6 && s.precipitation > 0.42) return 'Snow'
+  if (s.temperature - s.freezeAt + 20 * s.salinity < 0.4 && s.precipitation + 0.22 * s.salinity > 0.44)
+    return 'Ice'
+  if (s.temperature - s.freezeAt < 1.6 && s.precipitation > 0.42) return 'Snow'
   if (s.density * s.lift > 0.96) return 'Sky'
   if (s.precipitation + 0.22 * s.salinity > 0.46) return 'Salt'
   return 'Mesa'

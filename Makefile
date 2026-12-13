@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-threshold qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe qa-figures motion-audit silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-space qa-threshold qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe qa-figures motion-audit silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -56,6 +56,9 @@ qa-links: ## Check three web arrival links and preserve locally edited worlds
 
 qa-discover: ## Visit generated worlds, switch, restore a mark and re-enter a world code
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa discover
+
+qa-space: ## Ride through recursive volumes and compare gravity, terrain and contact with the browser
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa space
 
 qa-threshold: ## Thread a natural arch with and without Surge
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa threshold

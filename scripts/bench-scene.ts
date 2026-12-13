@@ -1,3 +1,4 @@
+import { synthesize } from '../src/core/atlas'
 import { World } from '../src/core/world'
 import { Simulation, neutral, DT } from '../src/core/sim'
 import { defaults, preferences, debugFlags } from '../src/core/config'
@@ -12,9 +13,9 @@ const span = (msg: string) => {
 }
 // Run from the release Hermes benchmark, without rendering. These
 // measurements include traversal, streaming and scene updates only.
-for (const family of ['salt', 'wind'] as const) {
-  const w = new World(defaults[family])
-  const sim = new Simulation(w, w.launch(), family === 'wind' ? 0.79 : 0.38)
+for (const family of ['salt', 'wind', 19195, 3452207199, 3271682946, 2853008715] as const) {
+  const w = new World(typeof family === 'number' ? synthesize(family) : defaults[family])
+  const sim = new Simulation(w, w.launch(), w.sea > 1 ? 0.5 : w.wing > 0.5 ? 0.79 : 0.38)
   span(family + ' launch ms')
   const a = new Landscape(w)
   span('create ms')
@@ -25,8 +26,9 @@ for (const family of ['salt', 'wind'] as const) {
   let count = 0
   for (let k = 0; k < 1200; k++) {
     const t = k / 60
-    input.drive = family === 'salt' ? 1 : t < 3 ? 1 : 0.06
-    input.steer = t < 2 ? 0 : 0.46 * Math.sin(t * 0.8 - 2)
+    input.drive = family === 'salt' ? 1 : t < (typeof family === 'number' ? 7 : 3) ? 1 : 0.06
+    input.burst = typeof family === 'number' && t < 5
+    input.steer = t < (typeof family === 'number' ? 7 : 2) ? 0 : 0.46 * Math.sin(t * 0.8 - 2)
     let t0 = timer()
     sim.step(input)
     sim.step(input)

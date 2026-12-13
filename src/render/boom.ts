@@ -140,7 +140,7 @@ export class ArchCamera {
     // Close to the eye a small change in horizontal distance spans a
     // large angle. Probe more densely there. Include the boom endpoint.
     for (let r = 0.04; ; r = Math.min(length, r + Math.min(step, 0.025 + 0.046 * r))) {
-      const rock = field.column(px + x * r, pz + z * r)
+      const rock = field.column(px + x * r, pz + z * r, y)
       if (rock) {
         const pad = Math.min(this.preview ? 0.63 : 0.36, 0.1 + 0.22 * r)
         const floor = rock.bottom - y - pad,

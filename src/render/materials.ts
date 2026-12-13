@@ -1,4 +1,5 @@
 import { fractureField } from './caldera'
+import { distantSky, traceFloor } from './cosmos'
 import {
   BackSide,
   Color,
@@ -126,7 +127,7 @@ fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
   return coords*vec2f(.00020,.00038);
 }`
 
-const skyLight =
+const ordinarySky =
   `
 fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,optic:vec4f,ink:texture_2d<f32>,s:sampler,uv:vec2f,dx:vec2f,dy:vec2f) -> vec3f {
   let d=normalize(dir);
@@ -197,7 +198,7 @@ fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,
   noiseCode +
   atmosphere
 
-const skyCode =
+const skyCode = (skyLight: string) =>
   `
 fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,wind:vec3f,eye:vec3f,media:vec2f,optic:vec4f,ink:texture_2d<f32>,s:sampler) -> vec3f {
   let uv=cloudUV(dir,eye,wind,climate);
@@ -227,7 +228,7 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f,pack:f32,level:f32)->
   return vec4f(wet*(1.-frozen),mix(ice,1.,cap),powder*(1.-cap),melt);
 }`
 
-const rockCode =
+const rockCode = (skyLight: string, relief: string) =>
   `
 fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:vec2f,impact:vec4f,
    patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f,stoneKey:u32,ink:texture_2d<f32>,inkSampler:sampler) -> vec3f {
@@ -581,6 +582,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let glacier=lip*mix(vec3f(.71,.851,.993),vec3f(1.),clearSun)+.064*print.x;
     c=mix(c,glacier,shelf*(.948-.11*scarp));
   }
+  ${relief}
   // A receiver on any slope shares the projected silhouette of the live
   // drawn mesh. Two shorter-range probes retain contact in deep shade.
   let rel=p.xz-scout.xy;
@@ -666,6 +668,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let shore=mix(material*(.81+.19*wetBand),foamLight,.73*surf);
     let incoming=mix(shore,veil.rgb,veil.a*step(.00001,lens));
     c=mix(silt,incoming,absorption);
+    ${relief ? 'c=mix(c,liquidFilter(c),.899*smoothstep(.0,1.9,waterDist));' : ''}
   }
   if(lens<=0.){c=mix(c,veil.rgb,veil.a);}
   // Air is between the eye and the water. Applying absorption after
@@ -716,6 +719,7 @@ export class Pigments {
   readonly vapor = uniform(new Vector3())
   readonly debug = uniform(new Vector2())
   readonly dome: Mesh<SphereGeometry, MeshBasicNodeMaterial>
+  private readonly heavens: string
   readonly terrain: MeshBasicNodeMaterial
   readonly reflected: MeshBasicNodeMaterial
   readonly fog = new Color()
@@ -725,11 +729,14 @@ export class Pigments {
     readonly atlas: HeightAtlas,
     readonly impressions: Impressions,
   ) {
+    this.heavens = world.recurrence
+      ? distantSky(world.spec) + skyUV + noiseCode + atmosphere
+      : ordinarySky
     const sky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false })
     const sight = positionWorld.sub(cameraPosition)
     const paperMap = texture(this.print)
     sky.colorNode = shader<'vec3'>(
-      skyCode,
+      skyCode(this.heavens),
       sight,
       this.sun,
       this.climate,
@@ -747,7 +754,7 @@ export class Pigments {
     this.terrain = this.ground(world.mirror && world.sea <= 0.01 ? mirror : null, false)
     this.reflected = this.ground(null, true)
     const { temperature, precipitation, salinity, geothermal } = world.spec
-    this.chemistry.value.set(temperature, precipitation, salinity, geothermal)
+    this.chemistry.value.set(temperature - world.spec.freezeAt, precipitation, salinity, geothermal)
     this.media.value.set(world.sea, smooth(0.19, 0.89, geothermal))
     const { frost, dust, silt, minerals } = world.optics
     this.optics.value.set(frost, dust, silt, minerals)
@@ -888,7 +895,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
     m.colorNode = shader<'vec3'>(
       // Only compile the relevant pigment stack. Uniform branches
       // would evaluate both sets of terrain chemistry on some backends.
-      rockCode
+      rockCode(this.heavens, this.world.recurrence ? '{' + traceFloor() + '}' : '')
         .replace('let loom=climate.x;', `let loom=${(1 - this.world.glacial).toFixed(4)};`)
         .replace('let pack=0.;', `let pack=${this.world.pack.toFixed(5)};`)
         .replace('let warmReef=0.;', `let warmReef=${this.world.reef.growth.toFixed(5)};`)

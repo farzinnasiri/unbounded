@@ -18,6 +18,7 @@ import { Pigments } from './materials'
 import { Impressions } from './impressions'
 import { Ocean } from './ocean'
 import { Arches } from './arches'
+import { Formations } from './formations'
 import { Littoral } from './littoral'
 import { Weather } from './weather'
 import { Air } from './air'
@@ -42,7 +43,7 @@ export class Landscape {
   readonly weather?: Weather
   readonly ocean?: Ocean
   readonly littoral: Littoral
-  readonly arches?: Arches
+  readonly arches?: Arches | Formations
   readonly air?: Air
   readonly clouds?: Clouds
   private overlay?: Inspector
@@ -68,7 +69,7 @@ export class Landscape {
     this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
     if (world.arches) {
-      this.arches = new Arches(world.arches, m)
+      this.arches = world.recurrence ? new Formations(world.recurrence, m) : new Arches(world.arches, m)
       this.scene.add(this.arches.root)
     }
     this.littoral = new Littoral(world, m)
@@ -79,7 +80,7 @@ export class Landscape {
       this.ocean = new Ocean(m, world.mirror ? this.reflection.texture : undefined)
       this.scene.add(this.ocean.mesh)
     }
-    if (world.streams) {
+    if (world.streams && !world.recurrence) {
       this.air = new Air(world, m)
       this.clouds = new Clouds(world, m)
       this.weather = new Weather(this.terrain, m.terrain)

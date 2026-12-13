@@ -1,5 +1,6 @@
 import { World } from '../src/core/world.ts'
 import { defaults } from '../src/core/config.ts'
+import { Simulation, neutral } from '../src/core/sim.ts'
 import { synthesize, chartTitle, region } from '../src/core/atlas.ts'
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
@@ -23,6 +24,10 @@ const viewport = desktop
 const dpr = Number(process.env.QA_DPR ?? (desktop ? 1 : 2))
 const seconds = Number(process.env.QA_SECONDS ?? 12)
 const recording = mode === 'record' || mode === 'record-site'
+const lattice = process.env.QA_TAKE === 'lattice'
+const crossingFilm = lattice || process.env.QA_TAKE === 'gate'
+const startAddress = lattice ? 3452207199 : 1799
+const destination = lattice ? 3456763911 : 1852097756
 const production = mode === 'production' || mode === 'record-site' || mode === 'trial-site'
 await mkdir(output, { recursive: true })
 const safari = process.env.QA_BROWSER === 'webkit'
@@ -92,9 +97,9 @@ if (mode === 'check') {
 const controls = page.getByTestId('controls')
 const open = async () => {
   const launch = new URL(url)
-  if (recording && process.env.QA_TAKE === 'gate') {
-    launch.searchParams.set('world', '1799')
-    launch.searchParams.set('traveler', 'sirocco')
+  if (recording && crossingFilm) {
+    launch.searchParams.set('world', String(startAddress))
+    launch.searchParams.set('traveler', lattice ? 'ibis' : 'sirocco')
   }
   if (recording && process.env.QA_TAKE === 'ascent') {
     launch.searchParams.set('world', '6534')
@@ -298,10 +303,11 @@ async function recordRun() {
     if (!production) await json(family + '-touch', { frames, metrics: await api('metrics') })
   }
   await page.waitForTimeout(750)
-  if (process.env.QA_TAKE === 'gate') {
-    // No staging or teleport. This address faces a pass in the ice.
+  if (crossingFilm) {
+    // No staging or teleport. Every address has its own surveyed launch.
     // The title and action label are visible to a production player.
-    await page.getByText(chartTitle(synthesize(1799)), { exact: true }).waitFor()
+    const from = chartTitle(synthesize(startAddress))
+    await page.getByText(from, { exact: true }).waitFor()
     await sound.start()
     const { burst } = pads(viewport.width, viewport.height)
     const start = Date.now()
@@ -315,17 +321,19 @@ async function recordRun() {
       requestAnimationFrame(frame)
       return samples
     })
-    await send('touchStart', [{ x: action, y: burst, id: 2 }])
-    await page.getByText('CROSS', { exact: true }).waitFor({ timeout: 5600 })
+    const power = { x: action, y: burst, id: 2 }
+    if (lattice) await send('touchStart', [stick(0, 1.14)])
+    await send('touchStart', lattice ? [stick(0, 1.14), power] : [power])
+    await page.getByText('CROSS', { exact: true }).waitFor({ timeout: lattice ? 11000 : 5600 })
     const ring = Date.now() - start
-    const to = chartTitle(synthesize(1852097756))
+    const to = chartTitle(synthesize(destination))
     await page.getByText(to, { exact: true }).waitFor({ timeout: 6200 })
     const crossed = Date.now() - start
     await send('touchEnd', [])
     await page.waitForTimeout(1530)
     if (!production) {
       const state = await api('state')
-      assert.equal(state.world.atlas, 1852097756)
+      assert.equal(state.world.atlas, destination)
       assert.equal(state.recoveries, 0)
       assert.equal(state.crossing, false)
       assert.equal(state.feedback.cues.cross, 1)
@@ -342,15 +350,7 @@ async function recordRun() {
     const raf = await watch.jsonValue()
     await watch.dispose()
     const longest = Math.max(...raf.slice(1).map((t, i) => t - raf[i]))
-    console.log(
-      'Sanaï Ice to',
-      to,
-      'in',
-      crossed,
-      'ms. Longest browser rAF gap',
-      longest.toFixed(1),
-      'ms',
-    )
+    console.log(from, 'to', to, 'in', crossed, 'ms. Longest browser rAF gap', longest.toFixed(1), 'ms')
     await json('gate', { ring, crossed, raf })
     await pointer.detach()
     return
@@ -1128,7 +1128,50 @@ try {
   else if (mode === 'ui') await stepUI()
   else if (mode === 'links') await testLinks()
   else if (mode === 'discover') await discoveries()
-  else if (mode === 'threshold') {
+  else if (mode === 'space') {
+    await api('pause')
+    await api('options', { traveler: 'ibis', quality: 'ultra', resolution: 1, adaptive: false })
+    const reports = []
+    for (const code of [3452207199, 3271682946, 2853008715, 3241070133, 3057393255]) {
+      const world = new World(synthesize(code))
+      const field = world.recurrence
+      const tune = world.sea > 1 ? 0.5 : 0.79
+      const sim = new Simulation(world, world.launch(), tune)
+      await api('discover', code)
+      await api('reset')
+      const samples = []
+      const input = { ...neutral(tune), drive: 1, burst: true }
+      for (const tick of [0, 285, 630, 760, 820, 1100]) {
+        const steps = tick - sim.tick
+        for (let i = 0; i < steps; i++) sim.step(input)
+        const state = await api('advance', steps, input)
+        assert.equal(state.recoveries, 0)
+        assert.deepEqual(state.pose, sim.p)
+        const p = sim.p
+        const local = await api('inspect', p.x, p.z, p.y)
+        const g = { x: 0, y: -world.spec.gravity, z: 0 }
+        const energy = world.spec.gravity * p.y + field.potential(p.x, p.y, p.z, g)
+        assert.deepEqual(local.gravity, g)
+        assert.equal(local.potential, energy)
+        assert.equal(field.contains(p.x, p.y, p.z, 1.88), false)
+        samples.push({ tick, speed: state.speed, pose: p.y, gravity: g })
+        if (tick !== 630 && tick !== 820) await snapshot(code + '-' + String(tick).padStart(4, '0'))
+      }
+      const gpu = await api('compareTerrain')
+      assert.ok(
+        gpu.count >= 5000 && gpu.max < 0.16 && gpu.near < 0.03,
+        'Folded bed and collision diverged',
+      )
+      reports.push({ code, samples, gpu })
+      console.log(
+        chartTitle(world.spec),
+        gpu.count,
+        'bed samples, max error mm',
+        (gpu.max * 1000).toFixed(2),
+      )
+    }
+    await json('folds', reports)
+  } else if (mode === 'threshold') {
     await api('pause')
     await api('options', { traveler: 'sirocco', quality: 'ultra', resolution: 1, adaptive: false })
     const salt = new World(defaults.salt)

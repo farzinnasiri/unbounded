@@ -62,12 +62,20 @@ const laws: Record<Law, Scale> = {
   precipitation: ['Precipitation', 0.01],
   salinity: ['Salinity', 0.01],
   geothermal: ['Geothermal flux', 0.01],
-  tide: ['Water depth', 1, ' m'],
+  tide: ['Fluid depth', 1, ' m'],
+  recursion: ['Recursion', 0.01],
+  polarity: ['Attraction', 0.01],
+  roundness: ['Roundness', 0.01],
+  specificGravity: ['Fluid density', 0.01, '×'],
+  viscosity: ['Fluid drag', 0.01, '×'],
+  freezeAt: ['Freezes at', 1, ' °C'],
 }
 const groups = {
   Motion: ['gravity', 'friction', 'lift', 'drag'],
   'Air & light': ['density', 'wind', 'bearing', 'convection', 'haze', 'hour'],
-  'Climate & deposits': ['temperature', 'precipitation', 'salinity', 'geothermal', 'tide'],
+  'Shape of space': ['recursion', 'roundness', 'polarity'],
+  'Climate & deposits': ['temperature', 'precipitation', 'salinity', 'geothermal'],
+  Fluid: ['tide', 'specificGravity', 'viscosity', 'freezeAt'],
   Terrain: [
     'wavelength',
     'relief',

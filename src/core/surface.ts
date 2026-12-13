@@ -64,11 +64,12 @@ export function classify(
   const heat = smooth(0.34, 0.94, s.geothermal)
   const pool = (1 - smooth(0, 0.38, bed)) * smooth(0.21, 0.76, s.precipitation + 0.22 * s.salinity)
   const magma = heat * (1 - smooth(-0.84, 1.52, bed))
-  const frozen = 1 - smooth(-1.85, 1.35, temp + 20 * s.salinity)
+  const frozen = 1 - smooth(-1.85, 1.35, temp - s.freezeAt + 20 * s.salinity)
   const wet = pool * (1 - magma)
   const drift = dot(n, axis) * Math.min(1, s.wind * 0.14)
   const hold = smooth(0.68, 0.977, n.y + 0.18 * drift)
-  const snow = smooth(0.18, 0.83, s.precipitation) * (1 - smooth(-2.2, 1.8, temp)) * (1 - heat)
+  const snow =
+    smooth(0.18, 0.83, s.precipitation) * (1 - smooth(-2.2, 1.8, temp - s.freezeAt)) * (1 - heat)
   out.temperature = temp
   out.melt = magma > 0 ? magma * (1 - 0.61 * smooth(0.061, 0.4, fissure(x, z, s.seed))) : 0
   out.brine = wet * (1 - frozen)

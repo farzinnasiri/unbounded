@@ -372,7 +372,7 @@ export class Simulation {
     this.world.windAt(x, y + 0.9, z, this.wind)
   }
   place(location: Launch, velocity = v3()) {
-    const arch = this.world.arches?.column(location.x, location.z)
+    const arch = this.world.arches?.column(location.x, location.z, location.y + 0.94)
     const base = this.world.height(location.x, location.z)
     const y = arch && Math.max(location.y, base) + 1.88 > arch.bottom ? Math.max(base, arch.top) : base
     const initial = pose(location, this.initialTune)
@@ -429,6 +429,8 @@ export class Simulation {
     p.turn = approach(p.turn, steering, 10, DT)
     set(v, p.vx, p.vy, p.vz)
     set(f.gravity, 0, -s.gravity, 0)
+    const field = w.recurrence
+    const initialWell = field?.potential(p.x, p.y, p.z, f.gravity) ?? 0
     set(f.contact, 0, 0, 0)
     set(f.drive, 0, 0, 0)
     set(f.jump, 0, 0, 0)
@@ -457,11 +459,13 @@ export class Simulation {
       (depth > 0 || (v.y < -0.4 && arrival < 0.315 && p.clearance + depth > 0.065))
     ) {
       w.windAt(p.x, this.sea - 1.2, p.z, this.current)
-      skim = planing(depth, p.tune, input.brake, v, this.current)
+      skim = planing(depth, p.tune, input.brake, v, this.current, s.specificGravity)
       wet *= 1 - 0.85 * skim
       if (depth < 0.058 && v.y < -0.4)
         catchSurface =
-          planing(0.06, p.tune, input.brake, v, this.current) * smooth(0.315, 0.006, arrival) * 0.85
+          planing(0.06, p.tune, input.brake, v, this.current, s.specificGravity) *
+          smooth(0.315, 0.006, arrival) *
+          0.85
     }
 
     // A leg impulse needs purchase. A short grace interval permits a tap
@@ -678,7 +682,7 @@ export class Simulation {
     // gravity tangent to the face, allow the sail to work, and do not
     // apply boot propulsion, static friction or a walking animation.
     const wall = !p.grounded && p.clearance < 0.00001 && n.y < 0.46 && dot(v, n) <= 0.012
-    if (!p.grounded && !wall) v.y -= s.gravity * DT * 0.5
+    if (!p.grounded && !wall) add(v, f.gravity, DT * 0.5)
     aerodynamics(w, p, this.wind, v, pitchInput, f.lift, f.drag, (1 - wet) * (1 - 0.94 * skim))
     if (skim) plane(s, depth, skim, p.turn, p.tune, this.current, v, f.plane)
     if (wet)
@@ -708,13 +712,18 @@ export class Simulation {
       const window = clamp(0.65 / Math.max(1, hypot(v.x, v.z)), DT, 0.08)
       const ahead = w.height(p.x + window * v.x, p.z + window * v.z, p.y)
       const behind = w.height(p.x - window * v.x, p.z - window * v.z, p.y)
-      const curve = ((ahead + behind - 2 * here) * n.y) / (window * window)
+      // A neighbouring storey is not curvature. Looking past a sharp
+      // edge should leave contact intact until the feet actually reach
+      // it. Otherwise each tick falls into the roof and rolls back.
+      const discontinuity =
+        field && Math.max(Math.abs(ahead - here), Math.abs(behind - here)) > length(v) * window + 0.024
+      const curve = discontinuity ? 0 : ((ahead + behind - 2 * here) * n.y) / (window * window)
       // The soles can follow a couple of millimetres of relative motion.
       // Wait for a separation spanning that compliance before releasing
       // contact. This suppresses alternating sub-millimetre hops when
       // aerodynamic lift almost exactly unloads a foot. Friction must
       // fall to zero with the load, even inside this transition.
-      const load = s.gravity * n.y + curve - aeroN
+      const load = -dot(f.gravity, n) + curve - aeroN
       const separation = -0.5 * load * 0.08 ** 2
       const reaction = Math.max(0, load)
       if (separation <= 0.002 && !(wet > 0.52 && load < -0.01)) {
@@ -741,11 +750,13 @@ export class Simulation {
         if (
           still &&
           n.y > 0.57 &&
-          (braking || Math.sqrt(Math.max(0, 1 - n.y * n.y)) < Math.max(0.2, grip))
+          (braking ||
+            Math.sqrt(Math.max(0, dot(f.gravity, f.gravity) - dot(f.gravity, n) ** 2)) <
+              s.gravity * Math.max(0.2, grip))
         ) {
           set(v, 0, 0, 0)
-          set(f.contact, 0, s.gravity, 0)
-        } else if (!this.slide(reaction)) {
+          set(f.contact, -f.gravity.x, -f.gravity.y, -f.gravity.z)
+        } else if (!this.slide(reaction, initialWell)) {
           // A loaded edge can lose its support at a sharp lip. Projection
           // and friction have already changed the incident velocity.
           // Start free motion at that tangent, or half a discarded normal
@@ -754,16 +765,16 @@ export class Simulation {
           beforeY = v.y
           beforeZ = v.z
           support = false
-          v.y -= s.gravity * DT * 0.5
+          add(v, f.gravity, DT * 0.5)
         }
       } else {
         add(v, n, aeroN * DT)
-        v.y -= s.gravity * DT * 0.5
+        add(v, f.gravity, DT * 0.5)
       }
     }
     p.clearance = 0
     if (!support) {
-      v.y -= s.gravity * DT * 0.5
+      add(v, f.gravity, DT * 0.5)
       // The aerodynamic rotation is centered between two half gravity
       // kicks. The same midpoint must be used for displacement, or lift
       // contributes an erroneous half-tick of vertical work.
@@ -771,6 +782,20 @@ export class Simulation {
       p.y += (beforeY + v.y) * DT * 0.5
       p.z += (beforeZ + v.z) * DT * 0.5
       const freeY = p.y
+      let freeWell = 0
+      if (field && s.polarity) {
+        // The kicks used the gradient at the start. Correct their work
+        // to the exact difference in potential, including step boundaries.
+        const prev = this.previous
+        freeWell = field.potential(p.x, p.y, p.z)
+        const work =
+          f.gravity.x * (p.x - prev.x) +
+          f.gravity.z * (p.z - prev.z) +
+          (f.gravity.y + s.gravity) * (p.y - prev.y)
+        const kinetic = dot(v, v)
+        if (kinetic > 1e-14)
+          scale(v, Math.sqrt(Math.max(0, 1 + (2 * (initialWell - freeWell - work)) / kinetic)))
+      }
       let ground = w.height(p.x, p.z, p.y)
       // Find the actual first crossing on a hard landing. Lifting a body
       // to the end of a penetrated step lets a cliff carry it upwards.
@@ -799,8 +824,10 @@ export class Simulation {
           rideBank(v, normal, inward, p.planing, p.tune, depth, f.contact)
         // Do not turn a penetration correction into potential energy.
         const v2 = dot(v, v)
-        if (v2 > 0)
-          scale(v, Math.sqrt(Math.max(0, 1 - (2 * s.gravity * Math.max(0, ground - freeY)) / v2)))
+        if (v2 > 0) {
+          const cost = s.gravity * (ground - freeY) + (field?.potential(p.x, ground, p.z) ?? 0) - freeWell
+          scale(v, Math.sqrt(Math.max(0, 1 - (2 * Math.max(0, cost)) / v2)))
+        }
         p.y = ground
         if ((!p.grounded && -inward > 0.86 && p.airTime > 0.065) || (-inward > 3.5 && normal.y < 0.7)) {
           this.impactTick = this.tick
@@ -1004,8 +1031,8 @@ export class Simulation {
       if (field.contains(mix(a.x, p.x, t), mix(a.y, p.y, t), mix(a.z, p.z, t), 1.88)) hi = t
       else lo = t
     }
-    const c = field.column(mix(a.x, p.x, hi), mix(a.z, p.z, hi))!
     const y = mix(a.y, p.y, hi)
+    const c = field.column(mix(a.x, p.x, hi), mix(a.z, p.z, hi), y + 0.94)!
     const impactY = clamp(c.center, y, y + 1.88)
     const normal = c.normal(impactY, this.next)
     const foot = normal.y > 0.45
@@ -1020,6 +1047,7 @@ export class Simulation {
     add(v, normal, impulse)
     add(this.forces.contact, normal, impulse / DT)
     const before = p.y
+    const potential = w.recurrence?.potential(p.x, p.y, p.z) ?? 0
     p.x = mix(a.x, p.x, lo)
     p.z = mix(a.z, p.z, lo)
     p.y = mix(a.y, p.y, lo)
@@ -1037,8 +1065,9 @@ export class Simulation {
       this.followPier(DT * (1 - lo))
     }
     const speed2 = dot(v, v)
-    if (p.y > before && speed2 > 0)
-      scale(v, Math.sqrt(Math.max(0, 1 - (2 * w.spec.gravity * (p.y - before)) / speed2)))
+    const cost =
+      w.spec.gravity * (p.y - before) + (w.recurrence?.potential(p.x, p.y, p.z) ?? 0) - potential
+    if (cost > 0 && speed2 > 0) scale(v, Math.sqrt(Math.max(0, 1 - (2 * cost) / speed2)))
     if (incoming < -0.89) {
       this.impactTick = this.tick
       this.impactSpeed = -incoming
@@ -1063,7 +1092,7 @@ export class Simulation {
     for (let i = 0; i < 4; i++) {
       const y = w.height(x, z, p.y)
       if (Math.abs(y - p.y) > distance + 0.001) break
-      const c = field.column(x, z)
+      const c = field.column(x, z, y + 0.94)
       if (!c || y >= c.top - 1e-6 || y + 1.88 <= c.bottom + 1e-6) {
         p.x = x
         p.y = y
@@ -1090,18 +1119,23 @@ export class Simulation {
     set(v, 0, 0, 0)
   }
 
-  private slide(reaction: number) {
+  private slide(reaction: number, initialWell: number) {
     const { p, world: w, v, n } = this
     const g = w.spec.gravity
     const v2 = dot(v, v)
     // Midpoint tangent motion. Balance actual height change against kinetic
     // energy rather than integrating a guessed slope through a curved cell.
-    const gx = g * n.y * n.x,
-      gz = g * n.y * n.z
+    const gravity = this.forces.gravity
+    const normalPull = dot(gravity, n)
+    const gx = gravity.x - normalPull * n.x,
+      gz = gravity.z - normalPull * n.z
     const x = p.x + (v.x + gx * DT * 0.5) * DT,
       z = p.z + (v.z + gz * DT * 0.5) * DT
     const y = w.height(x, z, p.y)
-    const remaining = v2 + 2 * g * (p.y - y)
+    // Leaving the edge of a hanging deck is free flight. Do not
+    // exchange the entire height of the deck for speed in one step.
+    if (p.y - y > Math.sqrt(v2) * DT + 0.023) return false
+    const remaining = v2 + 2 * (g * (p.y - y) + initialWell - (w.recurrence?.potential(x, y, z) ?? 0))
     if (remaining <= 0) {
       set(v, 0, 0, 0)
       return true
@@ -1111,7 +1145,7 @@ export class Simulation {
     const bend = dot(n, newNormal)
     // Refuse to bend around a crest if the free trajectory would clear
     // the surface. Stepping onto a hard corner instead dissipates speed.
-    const gap = (p.y + v.y * DT - g * DT * DT * 0.5 - y) * newNormal.y
+    const gap = (p.y + v.y * DT + gravity.y * DT * DT * 0.5 - y) * newNormal.y
     if (outward > 0.44 && gap > 0.0015) return false
     if (bend < 0.966 && outward < -3.4 && newNormal.y < 0.74) {
       this.impactTick = this.tick
@@ -1126,7 +1160,7 @@ export class Simulation {
       return true
     }
     v.x += gx * DT
-    v.y += g * (n.y * n.y - 1) * DT
+    v.y += (w.recurrence ? gravity.y - normalPull * n.y : g * (n.y * n.y - 1)) * DT
     v.z += gz * DT
     // Parallel transport from one support plane to the next by the
     // shortest rotation. A traverse across a bank no longer reshapes vy

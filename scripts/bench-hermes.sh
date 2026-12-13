@@ -32,4 +32,4 @@ echo "Hermes $version · count / p50 / p95 / p99 / max in ms"
 ./runner perf.hbc
 ./runner verify.hbc > actual
 cmp expected actual
-echo 'Hermes and Node agreed on every second of seven two-minute rides.'
+echo 'Hermes and Node agreed on every second of twelve two-minute rides.'

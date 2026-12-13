@@ -188,9 +188,13 @@ export class Section {
 
 export class ArchField {
   readonly pitch: number
-  private readonly cache = Array.from({ length: cacheSide * cacheSide }, () => new Arch())
+  private readonly cache: Arch[]
   private readonly sample = new Section()
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    create: () => Arch = () => new Arch(),
+  ) {
+    this.cache = Array.from({ length: cacheSide * cacheSide }, create)
     this.pitch = clamp(world.spec.wavelength * 1.38, 305, 618)
   }
   get(i: number, j: number) {
@@ -225,7 +229,7 @@ export class ArchField {
   }
   // Borrowed until the next query. At a given horizontal address the
   // channel is empty below the lower face and solid up to the crown.
-  column(x: number, z: number) {
+  column(x: number, z: number, _at?: number) {
     if (!this.locate(x, z)) return
     const c = this.sample
     if (Math.abs(c.depth) >= c.width) return
@@ -237,7 +241,7 @@ export class ArchField {
     return c
   }
   contains(x: number, y: number, z: number, body = 0) {
-    const c = this.column(x, z)
+    const c = this.column(x, z, y + body * 0.5)
     return !!c && y < c.top - 1e-6 && y + body > c.bottom + 1e-6
   }
   // Local signed distance to the tangent plane of either section.

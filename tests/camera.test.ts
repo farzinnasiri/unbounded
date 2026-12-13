@@ -10,6 +10,29 @@ import { World, type Environment } from '../src/core/world'
 import { ChaseCamera } from '../src/render/camera'
 
 describe('chase camera', () => {
+  it('keeps the direction of travel in frame when pressing forward on a long flat approach', () => {
+    const w = new World(synthesize(3452207199))
+    const f = w.recurrence!
+    const s = new Simulation(w, w.launch(), 0.5)
+    let target: Vector3 | undefined
+    for (let i = -4; i <= 4; i++)
+      for (let j = -4; j <= 4; j++) {
+        const g = f.get(i, j).threshold
+        if (g?.code === 3456763911) target = new Vector3(g.x, g.y, g.z)
+      }
+    const c = new ChaseCamera()
+    // The camera is blind to the destination. A change to a dive view
+    // must not push an attainable opening off either side of the phone.
+    for (let i = 0; i < 776; i++) {
+      s.step({ ...neutral(0.5), drive: 1, burst: true })
+      if (i % 2 !== 1) continue
+      c.update(w, s.p, preferences, 1 / 60, 402 / 874)
+      if (i < 220) continue
+      const screen = target!.clone().project(c.lens)
+      expect(Math.abs(screen.x)).toBeLessThan(0.54)
+      expect(Math.abs(screen.y)).toBeLessThan(0.53)
+    }
+  })
   it('finds the start of the longest obstruction between saved images', () => {
     const w = new World(defaults.salt)
     const s = new Simulation(w, w.launch())

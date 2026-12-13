@@ -11,8 +11,13 @@ import { Button, shared, color } from './labControls'
 
 // A few published addresses make the space legible on a first visit.
 // They pass through the exact same generator as a code entered by hand.
-export const chart = [19195, 1799, 5, 6, 40, 47].map(synthesize)
+export const chart = [19195, 1799, 5, 3452207199, 3271682946, 2853008715, 6, 40, 47, 3241070133].map(
+  synthesize,
+)
 const dyes = {
+  Lattice: ['#ffda90', '#ca86ad', '#664c99', '#2a2556'],
+  Orrery: ['#ffd772', '#ed865f', '#54385f', '#17425c'],
+  Prism: ['#fac9ae', '#c695e5', '#386582', '#1b305a'],
   Floes: ['#ffedcd', '#96dfd9', '#1bb1b6', '#1d648b'],
   Sea: ['#78eee7', '#3aabb8', '#127590', '#0a446c'],
   Caldera: ['#ffbb77', '#e76743', '#9b3540', '#56253e'],
@@ -23,8 +28,46 @@ const dyes = {
   Salt: ['#aef4ff', '#74dce8', '#299fc4', '#10587d'],
 }
 const Stamp = memo(function Stamp({ spec, selected }: { spec: Signature; selected: boolean }) {
-  const w = new World(spec)
   const palette = dyes[region(spec)]
+  if (spec.recursion) {
+    const orbs = spec.roundness > 0.28
+    const lattice = spec.roundness < 0.72
+    return (
+      <Svg width={48} height={48} viewBox="0 0 48 48">
+        <Circle cx={24} cy={24} r={21} fill={palette[3]} />
+        <Circle cx={28} cy={19} r={10} stroke={palette[1]} strokeWidth={0.75} fill="none" />
+        {orbs && (
+          <>
+            <Circle cx={22} cy={23} r={11.8} fill={palette[1]} />
+            <Path d="M12 17Q21 27 33 19Q35 28 27 33Q17 38 11 27Q9 22 12 17" fill={palette[2]} />
+            <Path
+              d="M12 17Q20 9 30 16Q21 12 12 17M6 22Q3 32 27 24Q43 18 39 15Q46 20 24 27Q2 33 6 22"
+              fill={palette[0]}
+            />
+            <Circle cx={36.2} cy={20} r={3.7} fill="#ffefbb" />
+            <Circle cx={12} cy={33} r={2.2} fill={palette[0]} />
+          </>
+        )}
+        {lattice && (
+          <Path
+            d="M11 12h25v25H11z M19 20h9v9h-9z M14 15h3v3h-3z M22 15h3v3h-3z M30 15h3v3h-3z M14 23h3v3h-3z M30 23h3v3h-3z M14 31h3v3h-3z M22 31h3v3h-3z M30 31h3v3h-3z"
+            fillRule="evenodd"
+            transform={orbs ? 'translate(6 16) scale(.6)' : undefined}
+            fill={palette[0]}
+          />
+        )}
+        <Circle
+          cx={24}
+          cy={24}
+          r={23.2}
+          stroke={selected ? color.brass : 'transparent'}
+          strokeWidth={1.5}
+          fill="none"
+        />
+      </Svg>
+    )
+  }
+  const w = new World(spec)
   // Draw three actual elevation profiles across the same planet, seen
   // along its wind bearing. Limit each profile to the circular print.
   const layers = [0, 1, 2].map((j) => {
@@ -63,10 +106,15 @@ export function Destinations({ journal, visit }: Props) {
   const [code, setCode] = useState<string | null>(null)
   const valid = code !== null && /^\d{1,10}$/.test(code) && Number(code) <= 0xffffffff
   const here = currentPage(journal).world
-  const choices = [
-    ...journal.visits.map((p) => p.world),
-    ...chart.filter((s) => !journal.visits.some((page) => page.world.atlas === s.atlas)),
-  ]
+  // Keep the most recent address and a pair of different spaces
+  // within the first swipe, even in a journal full of earlier visits.
+  const entries = journal.visits.map((p) => p.world)
+  const offered = (s: Signature) => entries.find((w) => w.atlas === s.atlas) ?? s
+  const queue =
+    entries.length >= 4
+      ? [...entries.slice(0, 2), ...chart.slice(3, 6).map(offered), ...entries, ...chart]
+      : [...entries, ...chart]
+  const choices = queue.filter((s, i) => queue.findIndex((w) => w.atlas === s.atlas) === i)
   const submit = () => {
     if (valid) visit(synthesize(Number(code)))
   }

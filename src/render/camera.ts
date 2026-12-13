@@ -109,10 +109,17 @@ export class ChaseCamera {
     // the head. Rise above the flight line on a committed plunge, then
     // unfold behind the shoulders as the canopy catches. Close to a
     // racing surface keep the longer view needed to read the next lip.
-    // The wrists tip forward at the crest, well before gravity has
-    // built up descent speed. Start clearing the ankles on that input.
-    // Wait for the flight to level out when still climbing steeply.
-    const tip = smooth(0.15, 0.78, p.trim) * smooth(0.56, 0.015, p.pitch)
+    // A forward stick can be an approach to a distant opening while
+    // still climbing. Tip a little on intent, then use the trajectory
+    // itself to clear the ankles once altitude is actually being lost.
+    const descending = smooth(0.015, -0.46, p.pitch)
+    const tip =
+      smooth(0.15, 0.78, p.trim) *
+      mix(
+        smooth(0.56, 0.015, p.pitch),
+        0.17 * smooth(0.31, -0.08, p.pitch) + 0.83 * descending,
+        smooth(14, 32, p.pace),
+      )
     const free = smooth(0.19, 1.09, p.clearance / Math.max(6, -p.vy))
     const plunge = flight * (1 - p.immersion) * tip * free
     const swim = p.immersion * (1 - p.planing)
@@ -120,7 +127,8 @@ export class ChaseCamera {
     const rush = reduced ? 0 : clamp(p.surge, -1, 1)
     const heading = Math.atan2(p.vx, -p.vz)
     const drift = clamp(angle(heading - p.yaw), -0.8, 0.8) * smooth(1, 10, Math.hypot(p.vx, p.vz))
-    const trailYaw = p.yaw + drift * mix(0.48, 0.25, wing)
+    const glide = reduced ? 0 : flight * fast * (1 - swim) * (1 - smooth(0.18, 0.75, Math.abs(p.turn)))
+    const trailYaw = p.yaw + drift * mix(mix(0.48, 0.25, wing), 0.78, glide)
     let aheadYaw =
       !reduced && !this.held && flight > 0.63 ? this.alongFace(world, p, heading, trailYaw) : 0
     // At a skimming angle keep the lens slightly outside the wall.
@@ -166,7 +174,9 @@ export class ChaseCamera {
           (1 - p.planing) *
           p.airborneBlend
         : 0
-    const shoulder = reduced ? 0 : mix(swim * 0.331 + this.crest * 0.293, 0.68, pool)
+    const shoulder = reduced
+      ? 0
+      : mix(swim * 0.331 + this.crest * (0.293 - 0.101 * highSpeed), 0.68, pool)
     const desired = trailYaw + this.sidelong + shoulder
     const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
     const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
@@ -200,7 +210,8 @@ export class ChaseCamera {
     )
     const reach = (7.57 + this.boom) * o.follow
     const ahead = world.height(p.x + fx * reach * 1.45, p.z + fz * reach * 1.45)
-    const path = Math.atan2(ahead - p.y, reach * 1.45)
+    const horizon = world.spec.recursion * (1 - 0.62 * wing) * (1 - swim)
+    const path = Math.atan2(Math.max(ahead, horizon > 0 ? (world.sea ?? 0) : 0) - p.y, reach * 1.45)
     // Close to a slope, lead along its tangent. In free flight, follow
     // the path through the air so a pullout brings the horizon back down.
     const tilt =
@@ -214,6 +225,7 @@ export class ChaseCamera {
     this.rise = follow(
       this.rise,
       0.285 -
+        0.106 * horizon -
         trail +
         wing * 0.058 +
         overlook +
@@ -322,6 +334,7 @@ export class ChaseCamera {
     const aim =
       (reduced ? 0.16 : 0.22) +
       0.04 * wing +
+      0.71 * horizon +
       this.pitch * led +
       reach * (0.079 * this.dive + 0.026 * fast * (1 - wing)) -
       (reduced ? 0 : 0.072 * p.landing)

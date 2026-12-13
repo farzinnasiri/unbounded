@@ -107,7 +107,7 @@ export class Inspector {
           // Keep the bed visible below the crossing. Every second grid
           // point also shows both sides of any solid suspended above it.
           if (i & 1 || j & 1) continue
-          const c = w.arches?.column(x, z)
+          const c = w.arches?.column(x, z, p.y)
           if (!c || c.top < y) continue
           const { bottom, top } = c
           if (flags.normals && i % 6 === 0 && j % 6 === 0) {
@@ -122,7 +122,7 @@ export class Inspector {
             for (let k = 0; k < 2; k++) {
               const xx = x + (k === 0 ? 2 * BASE : 0),
                 zz = z + (k === 1 ? 2 * BASE : 0)
-              const adjacent = w.arches?.column(xx, zz)
+              const adjacent = w.arches?.column(xx, zz, p.y)
               if (!adjacent) continue
               this.line(x, top, z, xx, adjacent.top, zz, colors.crown)
               if (bottom > y) this.line(x, bottom, z, xx, adjacent.bottom, zz, colors.ceiling)

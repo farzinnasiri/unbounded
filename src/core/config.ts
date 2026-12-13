@@ -3,9 +3,26 @@ export const titles = { salt: 'Salt Print', wind: 'Wind Loom' } as const
 // A version 1 address carries the geometry and air laws. When read, its
 // preset supplies the missing surface laws. Addresses before version 3
 // keep their original height field by disabling regional uplift.
-// Version 4 added undercuts, and 5 added fault blocks.
+// Version 4 added undercuts, 5 fault blocks and 6 independent geometry
+// and solvent properties. Old signatures keep their water and bed.
+const dimensions = {
+  recursion: [0, 1],
+  roundness: [0, 1],
+  polarity: [-1, 1],
+  specificGravity: [0.06, 2.6],
+  viscosity: [0.035, 3.5],
+  freezeAt: [-265, 65],
+} as const
+const terrestrial = {
+  recursion: 0,
+  roundness: 0,
+  polarity: 0,
+  specificGravity: 1,
+  viscosity: 1,
+  freezeAt: 0,
+}
 const surfaceLaws = {
-  temperature: [-55, 65],
+  temperature: [-270, 65],
   precipitation: [0, 1],
   salinity: [0, 1],
   geothermal: [0, 1],
@@ -33,14 +50,16 @@ export const ranges = {
   faulting: [0, 1],
   undercut: [0, 1],
   ...surfaceLaws,
+  ...dimensions,
 } as const
 export type Law = keyof typeof ranges
 // Atlas addresses describe a generated set of laws. The terrain seed may
 // be edited independently in the lab. Neither label controls simulation.
-export type Signature = { version: 5; family: Family; seed: number; atlas?: number } & Record<Law, number>
+export type Signature = { version: 6; family: Family; seed: number; atlas?: number } & Record<Law, number>
 export const defaults: Record<Family, Signature> = {
   salt: {
-    version: 5,
+    version: 6,
+    ...terrestrial,
     family: 'salt',
     seed: 421,
     gravity: 10.2,
@@ -69,7 +88,8 @@ export const defaults: Record<Family, Signature> = {
     tide: 0,
   },
   wind: {
-    version: 5,
+    version: 6,
+    ...terrestrial,
     family: 'wind',
     seed: 136,
     gravity: 8.35,
@@ -102,7 +122,12 @@ export function signature(value: unknown): Signature {
   if (!value || typeof value !== 'object') throw new Error('Expected a world object')
   const s = value as Omit<Signature, 'version'> & { version: number }
   if (
-    (s.version !== 1 && s.version !== 2 && s.version !== 3 && s.version !== 4 && s.version !== 5) ||
+    (s.version !== 1 &&
+      s.version !== 2 &&
+      s.version !== 3 &&
+      s.version !== 4 &&
+      s.version !== 5 &&
+      s.version !== 6) ||
     (s.family !== 'salt' && s.family !== 'wind')
   )
     throw new Error('Unknown world or version')
@@ -115,6 +140,7 @@ export function signature(value: unknown): Signature {
     result.atlas = s.atlas
   }
   for (const name of Object.keys(ranges) as Law[]) {
+    if (s.version < 6 && Object.hasOwn(dimensions, name)) continue
     if (s.version < 5 && name === 'faulting') {
       result.faulting = 0
       continue

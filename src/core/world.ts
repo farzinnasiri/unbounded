@@ -2,6 +2,7 @@ import { cos, sin, exp, positivePower } from './numeric'
 import { Reef } from './reef'
 import { optics } from './optics'
 import { ArchField } from './arches'
+import { Recurrence } from './recursion'
 import { uplift, faultBlock } from './province'
 import { iceCover, liquidLevel } from './fluid'
 import { classify, fissure, surface, type Surface } from './surface'
@@ -25,6 +26,7 @@ export interface Environment {
   readonly spec: Signature
   readonly sea?: number
   readonly arches?: ArchField
+  readonly recurrence?: Recurrence
   height(x: number, z: number, fromY?: number): number
   normal(x: number, z: number, out: V3, fromY?: number): V3
   grip(x: number, z: number, n: V3): number
@@ -37,6 +39,7 @@ export interface Environment {
 export class World implements Environment {
   readonly spec: Signature
   readonly arches?: ArchField
+  readonly recurrence?: Recurrence
   readonly optics: ReturnType<typeof optics>
   readonly sun = v3()
   readonly air = v3()
@@ -69,26 +72,29 @@ export class World implements Environment {
     const theta = (s.bearing * PI) / 180
     set(this.air, sin(theta), 0, -cos(theta))
     const t = ((s.hour - 6) * TAU) / 24
-    unit(set(this.sun, cos(t), sin(t) * 0.84, -0.52))
+    unit(set(this.sun, cos(t), sin(t) * (0.84 - 0.58 * s.recursion), -0.52))
     this.daylight = smooth(-0.2, 0.29, this.sun.y)
     // The paint, reflection pass and streamlines follow physical fields,
     // so a dense glacial world can have both mirrors and rising currents.
     this.glacial = smooth(
       0.18,
       0.86,
-      s.salinity * 0.94 + (1 - smooth(-7, 9, s.temperature)) * 0.74 + 0.28 * s.precipitation,
+      s.salinity * 0.94 + (1 - smooth(-7, 9, s.temperature - s.freezeAt)) * 0.74 + 0.28 * s.precipitation,
     )
-    if (s.undercut > 0 && s.relief > 8) this.arches = new ArchField(this)
     this.sea = liquidLevel(s)
+    if (s.recursion > 0) this.arches = this.recurrence = new Recurrence(this)
+    else if (s.undercut > 0 && s.relief > 8) this.arches = new ArchField(this)
     this.reef = new Reef(s, this.sea, this.air)
     this.pack = iceCover(s, this.sea)
     this.mirror =
+      s.recursion > 0 ||
       this.pack > 0.27 ||
       (this.sea <= 0.01 && s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83)
     this.streams = s.density * s.lift > 0.48 && s.wind + s.convection > 1
     // Warmth, moisture and atmospheric shelter let grasses colonise
     // exposed dry sediment. The same envelope colours distant swales.
     this.grass =
+      (1 - smooth(0, 0.42, s.recursion)) *
       smooth(0.82, 2.45, s.density) *
       smooth(-1, 16, s.temperature) *
       (1 - smooth(0.12, 0.79, s.geothermal)) *
@@ -229,6 +235,7 @@ export class World implements Environment {
 
   // Signed bed elevation also feeds salinity and wetness in the material.
   bed(x: number, z: number) {
+    if (this.recurrence) return this.recurrence.bed(x, z)
     const s = this.spec,
       w = this.waves
     let u = x * this.inv,
@@ -282,11 +289,11 @@ export class World implements Environment {
   // sees the upper surface instead. The tunnel below remains navigable.
   height(x: number, z: number, fromY?: number) {
     const bed = Math.max(0, this.bed(x, z))
-    const c = fromY === undefined ? undefined : this.arches?.column(x, z)
+    const c = fromY === undefined ? undefined : this.arches?.column(x, z, fromY)
     return c && c.supports(fromY!) ? Math.max(bed, c.top) : bed
   }
   normal(x: number, z: number, out: V3, fromY?: number) {
-    const c = fromY === undefined ? undefined : this.arches?.column(x, z)
+    const c = fromY === undefined ? undefined : this.arches?.column(x, z, fromY)
     if (c && c.supports(fromY!) && c.top > this.height(x, z)) return c.normal(c.top, out)
     const d = 0.32
     return unit(
@@ -299,7 +306,7 @@ export class World implements Environment {
     )
   }
   surfaceAt(x: number, z: number, n: V3, out: Surface, fromY?: number) {
-    const c = fromY === undefined ? undefined : this.arches?.column(x, z)
+    const c = fromY === undefined ? undefined : this.arches?.column(x, z, fromY)
     let bed = this.bed(x, z)
     if (c && c.supports(fromY!)) bed = Math.max(bed, c.top)
     return classify(this.spec, bed, n, this.sun, this.air, out, this.pack, this.sea, x, z)
@@ -447,6 +454,7 @@ export class World implements Environment {
   // launch candidate. Reject the site if the rock has displaced the
   // footing, obscured the approach or moved an arch over it.
   launch(): Launch {
+    if (this.recurrence) return this.recurrence.launch()
     if (this.stress > 0) {
       const bed = new World({ ...this.spec, faulting: 0 })
       const site = bed.survey()

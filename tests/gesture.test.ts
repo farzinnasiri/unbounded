@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { type Attire, defaults, preferences } from '../src/core/config'
 import { Simulation, neutral, DT } from '../src/core/sim'
 import { print, setFeet } from '../src/core/stance'
+import { synthesize } from '../src/core/atlas'
 import { World } from '../src/core/world'
 import { Rig } from '../src/render/rig'
 import { ChaseCamera } from '../src/render/camera'
@@ -93,6 +94,34 @@ it('changes the actual line of action in a dive without moving the pilot on orbi
   }
 })
 
+it('keeps the feet and head apart during a fast, level approach, before the dive', () => {
+  const w = new World(synthesize(3452207199)),
+    s = new Simulation(w, w.launch(), 0.5)
+  const c = new ChaseCamera(),
+    r = new Rig()
+  const input = { ...neutral(0.5), drive: 1, burst: true }
+  const screen = r.brow.clone()
+  let shortest = Infinity
+  for (let i = 0; i < 400; i++) {
+    s.step(input)
+    s.step(input)
+    const p = s.p
+    c.update(w, p, preferences, 1 / 60, 402 / 874)
+    if (i < 110) continue
+    for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+      r.pose(w, p, s.wind, s.n, s.tick * DT, c.lens, style)
+      const point = (q: typeof r.head) => r.worldPoint(screen, p, q.x, q.y, q.z).project(c.lens)
+      const { x, y } = point(r.head)
+      let span = 0
+      for (const leg of r.limbs) {
+        const ankle = point(leg.ankle3)
+        span = Math.max(span, Math.hypot((ankle.x - x) * 201, (ankle.y - y) * 437))
+      }
+      shortest = Math.min(shortest, span)
+    }
+  }
+  expect(shortest).toBeGreaterThan(50)
+})
 it('clears the trailing ankles before a steep chase dive hides the shoulders', () => {
   const w = new World(defaults.wind)
   const sim = new Simulation(w, w.launch(), 0.79)
