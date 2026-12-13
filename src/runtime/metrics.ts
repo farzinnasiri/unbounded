@@ -1,4 +1,5 @@
 import { clamp } from '../core/math'
+import { stages } from '../render/timer'
 export type Timing = {
   callbacks: number
   hz: number
@@ -32,7 +33,7 @@ export const blankTiming: Timing = {
   dropped: 0,
 }
 
-const channels = 7
+const channels = 7 + stages.length
 const capacity = 1800
 
 export class Metrics {
@@ -60,6 +61,7 @@ export class Metrics {
   private over50Ms = 0
   private worstMs = 0
   private pendingGpu = -1
+  private readonly pendingPass = new Float32Array(stages.length).fill(-1)
   private callbackCount = 0
   private gpuAverage = 0
   private gpuReadings = 0
@@ -86,7 +88,7 @@ export class Metrics {
   callback() {
     this.callbackCount++
   }
-  recordGpu(ms: number | undefined, epoch = this.epoch) {
+  recordGpu(ms: number | undefined, epoch = this.epoch, passes?: Float32Array) {
     if (epoch !== this.epoch) return
     if (ms === undefined || !Number.isFinite(ms) || ms <= 0) {
       this.live.gpu = null
@@ -94,6 +96,7 @@ export class Metrics {
     }
     this.live.gpu = ms
     this.pendingGpu = ms
+    if (passes) this.pendingPass.set(passes)
     this.gpuAverage = this.gpuReadings ? this.gpuAverage * 0.66 + ms * 0.34 : ms
     this.gpuReadings++
     this.gpuAge = 0
@@ -106,6 +109,7 @@ export class Metrics {
     this.submissions = this.activeMs = this.over25Ms = this.over50Ms = this.worstMs = 0
     this.cursor = this.count = this.elapsed = this.frames = this.steps = 0
     this.pendingGpu = -1
+    this.pendingPass.fill(-1)
     this.callbackCount = this.gpuReadings = this.gpuAverage = this.gpuAge = 0
   }
   scale = 1
@@ -136,6 +140,8 @@ export class Metrics {
     this.samples[j + 4] = this.prepare
     this.samples[j + 5] = this.encode
     this.samples[j + 6] = this.present ?? -1
+    this.samples.set(this.pendingPass, j + 7)
+    if (this.pendingGpu >= 0) this.pendingPass.fill(-1)
     this.pendingGpu = -1
     this.count = Math.min(this.count + 1, capacity)
     this.cursor = (this.cursor + 1) % capacity
@@ -179,6 +185,13 @@ export class Metrics {
       const p = (f: number) => list[Math.floor((list.length - 1) * f)] ?? null
       return { samples: list.length, p50: p(0.5), p95: p(0.95), p99: p(0.99), worst: p(1) }
     }
+    const gpuPassMs: Record<string, ReturnType<typeof summary>> = {}
+    if (this.live.gpu !== null || this.recent(this.count, 3).some((ms) => ms > 0)) {
+      for (let i = 0; i < stages.length; i++) {
+        const pass = summary(i + 7)
+        if (pass.samples) gpuPassMs[stages[i]] = pass
+      }
+    }
     return {
       samples: this.count,
       session: {
@@ -196,6 +209,7 @@ export class Metrics {
       renderCpuMs: summary(2),
       gpuMs: summary(3),
       gpuScope: 'render-pass-span' as const,
+      gpuPassMs,
       prepareCpuMs: summary(4),
       encodeCpuMs: summary(5),
       presentCallMs: summary(6),

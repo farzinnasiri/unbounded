@@ -175,7 +175,7 @@ export class Game {
     const encoding = now()
     q?.begin()
     try {
-      this.land.draw(r, this.options, this.frame, force)
+      this.land.draw(r, this.options, this.frame, force, q)
     } finally {
       q?.end()
     }
@@ -200,7 +200,7 @@ export class Game {
       const metrics = this.metrics
       const epoch = metrics.epoch
       q.read()
-        .then((value) => metrics.recordGpu(value, epoch))
+        .then((value) => metrics.recordGpu(value, epoch, q.durations))
         .catch(() => metrics.recordGpu(undefined, epoch))
         .finally(() => {
           this.timing = false

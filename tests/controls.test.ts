@@ -195,6 +195,22 @@ describe('telemetry', () => {
     expect(m.report().gpuMs).toMatchObject({ samples: 1, p95: 9 })
     expect(m.report().gpuScope).toBe('render-pass-span')
   })
+  it('only reports active GPU passes and does not add overlapping durations', () => {
+    const m = new Metrics()
+    const sample = new Float32Array([-1, 0.41, 5, -1, 9.3, 10.1])
+    m.recordGpu(11, m.epoch, sample)
+    sample.fill(0)
+    m.append(17, 2, 0.1, 2, true)
+    m.append(17, 2, 0.1, 2, true)
+    const timing = m.report()
+    expect(timing.gpuMs.p50).toBe(11)
+    expect(timing.gpuPassMs.Mirror).toMatchObject({ samples: 1, p50: 5 })
+    expect(timing.gpuPassMs.Air).toBeUndefined()
+    m.recordGpu(4, m.epoch, sample)
+    m.beginSample()
+    m.append(17, 2, 0.1, 2, true)
+    expect(m.report().gpuPassMs).toEqual({})
+  })
   it('splits drawing stages without inferring screen presentation', () => {
     const m = new Metrics()
     m.prepare = 0.75

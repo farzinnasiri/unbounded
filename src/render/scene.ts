@@ -24,6 +24,7 @@ import { Clouds } from './clouds'
 import { Passage } from './passage'
 import { Inspector } from './inspector'
 import { ChaseCamera } from './camera'
+import type { RenderTimer } from './timer'
 
 const axis = new Vector3(0, 1, 0)
 const forward = new Vector3()
@@ -189,16 +190,19 @@ export class Landscape {
     }
     await renderer.compileAsync(this.scene, this.camera.lens)
   }
-  draw(renderer: WebGPURenderer, o: Options, frame: number, force = false) {
+  draw(renderer: WebGPURenderer, o: Options, frame: number, force = false, timer?: RenderTimer) {
     renderer.info.reset()
     this.passes.tiles = this.terrain.atlas.flush(renderer)
     this.passes.terrainEnd = performance.now()
+    timer?.stage('Shadows')
     this.arches?.shadow?.draw(renderer)
+    timer?.stage('Tracks')
     this.impressions.draw(renderer)
     if (this.world.mirror && (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)) {
       this.mirror(true)
       renderer.setRenderTarget(this.reflection)
       try {
+        timer?.stage('Mirror')
         renderer.render(this.scene, this.virtual)
         this.mirrored = true
       } finally {
@@ -209,12 +213,14 @@ export class Landscape {
     if (this.weather) {
       this.weather.begin(renderer, this.camera.lens)
       try {
+        timer?.stage('Air')
         renderer.render(this.scene, this.camera.lens)
       } finally {
         this.weather.end(renderer, this.camera.lens)
       }
     }
     this.passes.offscreenEnd = performance.now()
+    timer?.stage('Scene')
     renderer.render(this.scene, this.camera.lens)
   }
   dispose() {

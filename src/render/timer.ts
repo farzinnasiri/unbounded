@@ -17,7 +17,8 @@ export function spanMs(times: BigUint64Array): number | undefined {
 
 type Pass = { timestampWrites?: GPURenderPassTimestampWrites }
 type Backend = { initTimestampQuery(kind: string, id: unknown, pass: Pass): void }
-const limit = 4 // mirror or weather, world, output, one spare
+export const stages = ['Shadows', 'Tracks', 'Mirror', 'Air', 'Scene', 'Output'] as const
+const limit = stages.length + 2
 const size = limit * 2 * 8
 
 // The only Three-specific hook. Install on this renderer for a sampled
@@ -29,6 +30,9 @@ export class RenderTimer {
   private readonly writes: GPURenderPassTimestampWrites[]
   private readonly fallback: Backend['initTimestampQuery']
   private count = 0
+  private next = 0
+  private readonly tags = new Uint8Array(limit)
+  readonly durations = new Float32Array(stages.length)
   private disposed = false
 
   static create(device: GPUDevice, candidate: unknown) {
@@ -60,10 +64,19 @@ export class RenderTimer {
     }))
   }
   private attach: Backend['initTimestampQuery'] = (kind, _id, descriptor) => {
-    descriptor.timestampWrites = kind === 'render' ? this.writes[this.count++] : undefined
+    if (kind !== 'render') return
+    this.tags[this.count] = this.next
+    descriptor.timestampWrites = this.writes[this.count++]
+    // Three can emit a separate output transform after drawing to the canvas.
+    this.next = stages.length - 1
+  }
+  stage(name: (typeof stages)[number]) {
+    this.next = stages.indexOf(name)
   }
   begin() {
     this.count = 0
+    this.next = 0
+    this.durations.fill(-1)
     this.backend.initTimestampQuery = this.attach
   }
   end() {
@@ -79,7 +92,14 @@ export class RenderTimer {
     await this.result.mapAsync(GPUMapMode.READ, 0, bytes)
     if (this.disposed) return
     try {
-      return spanMs(new BigUint64Array(this.result.getMappedRange(0, bytes)))
+      const times = new BigUint64Array(this.result.getMappedRange(0, bytes))
+      const total = spanMs(times)
+      if (total !== undefined) {
+        for (let i = 0; i < this.count; i++) {
+          this.durations[this.tags[i]] = Number(times[2 * i + 1] - times[2 * i]) / 1e6
+        }
+      }
+      return total
     } finally {
       this.result.unmap()
     }
