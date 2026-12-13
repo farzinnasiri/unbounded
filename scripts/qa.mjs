@@ -1416,6 +1416,21 @@ try {
     }
     assert.deepEqual(samples.at(-1).pose, samples[11].pose)
     await json('flight', samples)
+    // An unassisted takeoff from the heated ravine on the long ride.
+    const gorge = new World(defaults.wind),
+      x = -1773,
+      z = 1170,
+      y = gorge.height(x, z)
+    await api('place', { x, y, z, yaw: 0 }, { x: 0, y: 0, z: 0 })
+    let second = 0
+    for (const t of [0, 1, 3, 7, 9, 10, 12, 15, 20]) {
+      const q = await api('advance', (t - second) * 120, { jump: true, tune: 0.9 })
+      second = t
+      await snapshot('gorge-' + String(t).padStart(2, '0'))
+      assert.equal(q.recoveries, 0)
+      if (!t) assert.ok(q.wind.y > 12)
+      if (t === 20) assert.ok(q.pose.y > y + 75 && q.pose.clearance > 65)
+    }
     console.log('Peak gain', Math.round(top - start.y), 'm, ceiling views', samples.length)
   } else if (mode === 'traverse') {
     // Visit the difficult contacts at phone scale using real game inputs.

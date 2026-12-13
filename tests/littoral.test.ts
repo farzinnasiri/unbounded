@@ -4,7 +4,7 @@ import { World } from '../src/core/world'
 import { synthesize } from '../src/core/atlas'
 import { Simulation } from '../src/core/sim'
 import { PITCH } from '../src/core/stance'
-import { defaults } from '../src/core/config'
+import { debugFlags, preferences, defaults } from '../src/core/config'
 import { DriftPatch } from '../src/render/littoral'
 import { Landscape } from '../src/render/scene'
 
@@ -23,6 +23,35 @@ describe('shore streaming', () => {
         }
       } else expect(patch.count).toBe(0)
     }
+  })
+  it('advects nearby seed heads from the meadow, bounded and repeatable on a seek', () => {
+    const world = new World(defaults.wind),
+      x = -1773,
+      z = 1170,
+      y = world.height(x, z)
+    const p = { x, y, z, yaw: 0 }
+    const s = new Simulation(world, p)
+    const land = new Landscape(world)
+    const draw = (time: number, reducedMotion = false) => {
+      land.prepare(s.p, s, time, { ...preferences, reducedMotion }, debugFlags, 402 / 874, -1)
+      const g = land.passage.flecks.mesh.geometry
+      const style = g.getAttribute('style'),
+        pos = g.getAttribute('particle')
+      expect(g.instanceCount).toBeLessThanOrEqual(pos.count)
+      const seeds = []
+      for (let i = 0; i < g.instanceCount; i++)
+        if (style.getX(i) < -7.5) seeds.push([pos.getX(i), pos.getY(i), pos.getZ(i)])
+      return seeds
+    }
+    const a = draw(1)
+    expect(a.length).toBeGreaterThan(9)
+    expect(draw(1.7)).not.toEqual(a)
+    expect(draw(1, true)).toHaveLength(0)
+    s.place({ ...p, x: x + 2400 })
+    draw(10)
+    s.place(p)
+    expect(draw(1)).toEqual(a)
+    land.dispose()
   })
   it('pins repeatable roots to the visible surface and keeps fronds underwater', () => {
     const patch = new DriftPatch()

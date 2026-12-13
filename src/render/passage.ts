@@ -12,6 +12,7 @@ import {
 } from 'three/webgpu'
 import { attribute, cameraWorldMatrix, positionGeometry, uniform, screenUV, varying } from 'three/tsl'
 import { type Trace, HISTORY, span, TRACE_TICKS } from '../core/trace'
+import type { DriftPatch } from './littoral'
 import type { World } from '../core/world'
 import { DT, type Pose, type Simulation } from '../core/sim'
 import { hash, mix, smooth, clamp, type V3 } from '../core/math'
@@ -279,6 +280,19 @@ const dustCode = `
 fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
   let streak=step(1.5,style.x);
   let fire=clamp(style.x-2.*streak,0.,1.);
+  if(style.x< -7.5) {
+    // A curled husk, broad on the sunlit fold and split at the end.
+    let hot=step(style.x,-9.5);
+    let angle=(style.x+8.5+2.*hot)*2.1;
+    let u=vec2f(q.x*cos(angle)+q.y*sin(angle),q.y*cos(angle)-q.x*sin(angle));
+    let seam=u.x-.154*u.y*u.y;
+    let head=length(vec2f(3.21*seam,1.14*u.y));
+    let blade=1.-smoothstep(.59,.98,head+.21*seam);
+    let veil=(1.-smoothstep(.0,.97,length(q)))*.21;
+    let gold=mix(vec3f(1.,.51,.06),vec3f(1.1,1.05,.78),smoothstep(-.06,.08,seam+.12*u.y));
+    let flame=mix(vec3f(.9,.06,.008),vec3f(2.4,1.27,.23),smoothstep(-.62,.8,u.y+seam));
+    return vec4f(mix(gold*max(.31,climate.y),flame,hot),alpha*min(1.,blade+veil));
+  }
   if(style.x< -5.5){
     let axis=(style.x+6.5)*1.57;
     let u=q+vec2f(axis*q.y,-axis*q.x);
@@ -327,7 +341,9 @@ const nearCount = 228
 // Two glints, at most ten spray grains, two loose plumes per sample.
 const chips = 46
 const sprayCount = 88
-const motes = 26 * 14 + 228 + nearCount + chips + sprayCount
+// Six 12 m cells per axis intersect a 31 m neighbourhood.
+const liftSeeds = 9
+const motes = 26 * 14 + 228 + nearCount + chips + sprayCount + 36 * liftSeeds
 class Flecks {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly centers = new Float32Array(motes * 4)
@@ -467,11 +483,57 @@ class Flecks {
       this.put(x, this.world.sea + y, z, size, pop ? -3 : -6 - u, opacity)
     }
   }
-  update(p: Pose, sim: Simulation, time: number, reducedMotion: boolean) {
+  // Grass seeds and cinders climb out of the same low currents that
+  // can launch the traveler. The root and next gust are sampled once
+  // per patch. The arc between them is analytic, including on seek.
+  private loft(p: Pose, time: number, patches: readonly DriftPatch[]) {
+    const heat = this.world.spec.geothermal > 0.4
+    for (let i = 0; i < patches.length; i++) {
+      const patch = patches[i]
+      const { source, gust, aloft, flight } = patch
+      if (!flight) continue
+      const x = source.x - p.x,
+        z = source.z - p.z
+      const r = x * x + z * z
+      if (r >= 31 * 31 || Math.abs(source.y - p.y) > 62) continue
+      const lift = smooth(3.3, 9, gust.y)
+      const opacity = (1 - smooth(20 * 20, 31 * 31, r)) * lift
+      const key = hash(this.world.spec.seed ^ Math.imul(patch.x, 719) ^ Math.imul(patch.z, 13877))
+      for (let k = 0; k < liftSeeds; k++) {
+        const bits = hash(key + 0x3da1 * k)
+        const alpha = (bits & 1023) / 1024
+        const shift = ((bits >>> 10) & 1023) / 1024
+        const phase = (time * (0.73 + 0.27 * alpha)) / flight + shift
+        const t = phase - Math.floor(phase)
+        const age = flight * t
+        const spin = (bits >>> 20) * 0.048 + age * (1.12 + alpha)
+        const spread = (0.74 + 3.1 * alpha) * (1 + 0.41 * t)
+        const xx = source.x + age * (gust.x + (aloft.x - gust.x) * t * 0.5) + spread * Math.sin(spin)
+        const yy = source.y + age * (gust.y + (aloft.y - gust.y) * t * 0.5)
+        const zz = source.z + age * (gust.z + (aloft.z - gust.z) * t * 0.5) + spread * Math.cos(spin)
+        const dx = xx - p.x,
+          dy = yy - p.y,
+          dz = zz - p.z
+        const d = dx * dx + dy * dy + dz * dz
+        const window = smooth(0, 0.15, t) * smooth(1, 0.7, t) * smooth(5, 24, d) * smooth(1490, 620, d)
+        if (window <= 0.001) continue
+        this.put(
+          xx,
+          yy,
+          zz,
+          0.128 + 0.198 * shift,
+          (heat ? -10.5 : -8.5) + 0.46 * Math.sin(spin * 0.927 + alpha),
+          opacity * window,
+        )
+      }
+    }
+  }
+  update(p: Pose, sim: Simulation, time: number, reducedMotion: boolean, patches: readonly DriftPatch[]) {
     const { trace, wind } = sim
     this.count = nearCount
     this.scatter(sim, time, reducedMotion)
     this.spray(trace, time, reducedMotion)
+    if (!reducedMotion && p.immersion < 0.02 && p.clearance < 76) this.loft(p, time, patches)
     const loom = 1 - this.world.glacial
     const seed = this.world.spec.seed
     for (let i = 0; i < Math.min(trace.count, 26); i++) {

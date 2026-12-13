@@ -404,6 +404,20 @@ export class World implements Environment {
       out.x -= a.x * loss
       out.z -= a.z * loss
       out.y = out.y * (1 - 0.27 * uphill) + s.wind * turn * this.ridgeGain
+      // A hollow shelters a pocket of warm air only when there
+      // is a substantial lip both upwind and downwind. The feeding
+      // stream accelerates up the throat and spills out at rim height.
+      // Use the same three fetch samples as the ridge deflection.
+      const shelter = (Math.min(near, ridge, rear) + altitude) / along
+      if (shelter > 0.18 && this.heating > 0) {
+        const throat =
+          contact * smooth(0.18, 0.48, shelter) * smooth(-0.24, 0.17, Math.min(ridge, rear) / along)
+        const plume = throat * Math.min(0.78 * this.heating, 1.12 * s.wind)
+        const baffle = 1 - 0.31 * throat * smooth(0, 3, this.heating)
+        out.x *= baffle
+        out.z *= baffle
+        out.y += plume * (1 - 0.38 * smooth(0, 14, out.y))
+      }
     }
     return out
   }

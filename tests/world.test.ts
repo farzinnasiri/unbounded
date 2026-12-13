@@ -41,6 +41,20 @@ describe('world fields', () => {
     expect(field(1, 0)(28)).toEqual(v3())
   })
 
+  it('concentrates warm rising air in a hollow until the current clears the lower rim', () => {
+    const bowl = (closed: boolean, sun = true) => {
+      const w = new World({ ...defaults.wind, convection: sun ? 14.5 : 0, undercut: 0, bearing: 0 })
+      w.height = (_x, z) => (z < -37 || (closed && z > 44) ? 72 : 0)
+      return (y: number) => w.windAt(0, y, 0, v3())
+    }
+    const a = bowl(true),
+      b = bowl(false)
+    expect(a(48).y).toBeGreaterThan(b(48).y + 4)
+    expect(Math.abs(a(48).z)).toBeLessThan(Math.abs(b(48).z))
+    expect(a(128)).toEqual(b(128))
+    expect(bowl(true, false)(48).y).toBeLessThan(bowl(false, false)(48).y + 0.01)
+  })
+
   it('reaches new ground on a sustained Wind Loom ride instead of orbiting the first canyon', () => {
     const w = new World(defaults.wind),
       start = w.launch()

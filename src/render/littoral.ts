@@ -38,7 +38,10 @@ export class DriftPatch {
   readonly roots = new Float32Array(seeds * 4)
   readonly flow = new Float32Array(seeds * 4)
   readonly box = new Box3()
-  private readonly gust = v3()
+  readonly gust = v3()
+  readonly source = v3()
+  readonly aloft = v3()
+  flight = 0
   private readonly normal = v3()
   private readonly deposit = surface()
   x = Infinity
@@ -55,6 +58,13 @@ export class DriftPatch {
       midZ = (j + 0.5) * side
     const h = w.height(midX, midZ)
     const wind = w.windAt(midX, h + 1.4, midZ, this.gust)
+    this.flight = 0
+    if (wind.y > 3.3 && h >= w.sea && (w.grass > 0.06 || s.geothermal > 0.4)) {
+      set(this.source, midX, h + 1.4, midZ)
+      const t = clamp(21 / wind.y, 1.17, 3.8)
+      w.windAt(midX + t * wind.x, this.source.y + t * wind.y, midZ + t * wind.z, this.aloft)
+      this.flight = t
+    }
     const heat = smooth(0.41, 0.89, s.geothermal)
     const dry = 1 - w.glacial
     const dense = smooth(0.43, 2.4, s.density)
@@ -295,7 +305,7 @@ export class Littoral {
   private readonly flow = new InstancedBufferAttribute(new Float32Array(n * n * seeds * 4), 4).setUsage(
     DynamicDrawUsage,
   )
-  private readonly patches = Array.from({ length: n * n }, () => new DriftPatch())
+  readonly patches = Array.from({ length: n * n }, () => new DriftPatch())
   private readonly pressure = uniform(new Vector4())
   private readonly bounds = new Frustum()
   private readonly patchBounds = new Box3()
