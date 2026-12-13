@@ -181,9 +181,12 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec4f,eclipse:f32
  let caustic=.5+.5*sin(point.z*2.7+point.x*4.3+1.37*climate.w+.88*tooth);
  let bounce=vec3f(.072,.139,.169)+optic.z*vec3f(.037,.045,-.061)+optic.w*vec3f(.021,-.039,.042);
  let water=bounce+vec3f(.82,.83,.93)*c+.103*caustic*caustic*caustic;
+ let edgeDepth=abs(media.x-point.y+.022*(tooth-.5));
+ let meniscus=step(.01,media.x)*step(media.x,eye.y)*(1.-smoothstep(.004,.023,edgeDepth));
  let glow=media.y*(1.-smoothstep(.0,4.,point.y))*(.77+.23*tooth);
  let illuminated=mix(c,water,submerged)*mix(vec3f(.69,.75,.9),vec3f(1.),climate.y)+vec3f(.14,.041,.013)*glow;
- return toLinear(mix(illuminated,illuminated*vec3f(.77,.715,.94)+vec3f(.009,.021,.057),eclipse));
+ let rim=mix(illuminated,vec3f(.99,.994,.889),(.54+.29*caustic)*meniscus);
+ return toLinear(mix(rim,rim*vec3f(.77,.715,.94)+vec3f(.009,.021,.057),eclipse));
 }
 ` + noiseCode
 

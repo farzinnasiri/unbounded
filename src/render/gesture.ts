@@ -2,6 +2,15 @@ import type { Attire } from '../core/config'
 import { clamp, smooth } from '../core/math'
 import type { Pose } from '../core/sim'
 
+// The legs can float long before the whole body displaces its weight.
+// Let the stroke take over at waist depth. Planing has its own stance.
+export function afloat(p: Pose) {
+  // A fast passage through the waterline already changes the displaced
+  // fraction rapidly. Keep the legs aligned through the pierce.
+  const buoyed = Math.max(0, smooth(0.046, 0.61, p.immersion) - p.immersion)
+  return p.immersion + buoyed * smooth(5.2, 1.65, Math.abs(p.vy))
+}
+
 // When the feet break the surface, lead with a single arm and let the
 // shoulders clear first. Hand control back to the wing over a few metres.
 export function breach(p: Pose, level = 0) {
@@ -30,6 +39,10 @@ export class Gesture {
   fall = 0
   dive = 0
   swim = 0
+  scull = 0
+  crawl = 0
+  coil = 0
+  stroke = 0
   emerge = 0
   pull = 0
   sweep = 0
@@ -45,7 +58,8 @@ export class Gesture {
     const kite = +(style === 'kite')
     const runner = +(style === 'sirocco')
     const land = smooth(0, 0.34, p.clearance / Math.max(2, closing))
-    const flying = glide * (1 - p.immersion)
+    const swimming = afloat(p)
+    const flying = glide * (1 - swimming)
     const open = flying * smooth(0.06, 0.68, p.spread)
     const loose = free * (1 - open) * (1 - p.immersion) * (1 - p.skimStance)
     const time = p.airTime
@@ -93,7 +107,16 @@ export class Gesture {
     this.recovery = p.landing * (1 + 0.19 * runner - 0.2 * kite)
     // A swift outsweep to the hips, recovery under the torso, then a
     // long glide. The whip of the feet trails the hands by one beat.
-    this.swim = p.immersion * glide
+    this.swim = swimming * glide
+    // Wrists trace the same loop in the shoulders' plane even when
+    // swimming straight up. Scull in place. Sirocco crawls, Kite
+    // rolls a wave down the spine, Ibis extends the glide.
+    this.scull = this.swim * (1 - smooth(0.64, 3.75, speed))
+    const swimmingForward =
+      (this.swim - this.scull) * smooth(0.82, 0.39, Math.abs(p.pitch)) * smooth(14, 6, Math.abs(p.vy))
+    this.crawl = runner * swimmingForward
+    this.coil = kite * swimmingForward
+    this.stroke = p.flutter * 1.28
     const t = (p.flutter * (0.157 + 0.009 * runner)) % 1
     this.pull = smooth(0.03, 0.34, t) * smooth(0.71, 0.38, t)
     this.sweep = smooth(0, 0.18, t) * smooth(0.41, 0.19, t)

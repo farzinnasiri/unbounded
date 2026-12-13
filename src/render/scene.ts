@@ -164,6 +164,10 @@ export class Landscape {
     m.update(focus.x, focus.z, time, distance, flags, height)
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
+    // On either side of the waterline the nearer strokes write depth,
+    // the farther ones pick up the translucent surface. A world crossing
+    // deliberately keeps the live traveler in front of the old plate.
+    this.traveler.mesh.renderOrder = this.ocean && !this.crossing ? 1.8 : 4
     this.traveler.update(p, wind, sim.n, time, cam, o.traveler)
     this.impressions.update(trace.marks, p.x, p.z, time, this.traveler, p.clearance)
     this.passage.tracks.update(trace, time, this.traveler.tips, p)

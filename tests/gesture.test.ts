@@ -154,6 +154,41 @@ it('draws a swift pull and an extended glide underwater with a furled mantle', (
   expect(strokes).toBeGreaterThanOrEqual(2)
 })
 
+it('sculls at rest, rolls the shoulders through a crawl and leaves a surface wake', () => {
+  const w = new World({ ...defaults.salt, ...flat, tide: 30, temperature: 12, drag: 0.8, density: 0 })
+  const rest = stage(w, 28.5, 0)
+  rest.draw('sirocco')
+  expect(rest.rig.action.scull).toBe(1)
+  expect(rest.rig.head.y - rest.rig.pelvis.y).toBeGreaterThan(0.61)
+  const { sim, draw, rig } = stage(w, 28.92, 5)
+  let right = 0,
+    left = 0,
+    strokes = 0
+  for (let i = 0; i < 270; i++) {
+    sim.step({ ...neutral(0.74), drive: 0.76 })
+    if (sim.p.immersion < 0.62 || sim.p.immersion > 0.87) continue
+    draw('sirocco')
+    const [a, b] = rig.limbs
+    const diff = b.hand3.z - a.hand3.z
+    left = Math.max(left, diff)
+    right = Math.max(right, -diff)
+    expect(rig.action.crawl).toBeGreaterThan(0.8)
+    expect(rig.pelvis.y + sim.p.y).toBeLessThan(w.sea + 0.04)
+    expect(rig.head.z).toBeLessThan(rig.pelvis.z - 0.48)
+    if (sim.trace.count && sim.trace.ago(0).wake > 0.35 && sim.p.planing < 0.1) strokes++
+    draw('ibis')
+    expect(rig.action.crawl).toBe(0)
+    expect(Math.abs(a.hand3.z - b.hand3.z)).toBeLessThan(0.33)
+    draw('kite')
+    expect(rig.action.coil).toBeGreaterThan(0.8)
+  }
+  expect(strokes).toBeGreaterThan(125)
+  expect(Math.min(left, right)).toBeGreaterThan(1)
+  sim.place({ ...at, y: 17 }, { x: 0, y: 0, z: -6 })
+  for (let i = 0; i < 6; i++) sim.step(neutral(0.5))
+  expect(sim.trace.ago(0).wake).toBe(0)
+})
+
 it('keeps swimming on a seabed contact and leaves no running prints', () => {
   const world = new World({ ...defaults.salt, ...flat, tide: 22, temperature: 12 })
   const { sim, rig, draw } = stage(world, 0, 4)

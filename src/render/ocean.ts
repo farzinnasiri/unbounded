@@ -120,6 +120,11 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
     opacity=max(opacity,glint*.75*(1.-mapEdge(p.xz-eye.xz,rangeM)));
     color=mix(color,path.rgb,path.a);
   }
+  // A thin wash in the foreground leaves the submerged silhouette
+  // legible at grazing angles. Keep the distant sky and whitecaps.
+  let wash=(1.-smoothstep(5.3,11.8,ray))*smoothstep(-.4,.51,p.y-scout.z)
+      *(1.-smoothstep(4.,8.,abs(scout.z-p.y)));
+  opacity=mix(opacity,min(opacity,.153+.095*fresnel+.41*splash+.17*spume),wash);
   let foam = mix(vec3f(.47,.91,.92),vec3f(1.,.992,.873),.36+.56*froth+.08*travel.w);
   color=mix(color,foam*(.46+.54*day),curl);
   opacity=max(opacity,curl);

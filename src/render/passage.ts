@@ -156,6 +156,8 @@ export class Tracks {
       if (i) {
         const prev = trace.ago(i - 1)
         if (
+          s.wake <= 0.04 &&
+          prev.wake <= 0.04 &&
           s.wet > 0.008 &&
           prev.wet > 0.008 &&
           s.foot > 0 &&
@@ -164,7 +166,7 @@ export class Tracks {
           age < 1.34
         )
           for (let u = 0; u < 4; u++) this.segment(start + u)
-        if (s.skim > 0.04 && prev.skim > 0.04 && s.dx * prev.dx + s.dz * prev.dz > 0.67)
+        if (s.wake > 0.04 && prev.wake > 0.04 && s.dx * prev.dx + s.dz * prev.dz > 0.67)
           for (let u = 0; u < 4; u++) this.segment(start + u)
         if (s.wing > 0 && prev.wing > 0 && age < 0.55) {
           this.segment(start + 5)
@@ -178,8 +180,12 @@ export class Tracks {
       const delay = s.wet * s.lead * Math.sign(s.right - s.left)
       for (let u = 0; u < 5; u++) {
         const d = (u * 0.5 - 1) * span
-        if (s.skim > 0.04) {
-          const side = d * (0.34 + age * (2.07 + 0.063 * s.speed)) * (1 - 0.24 * s.edge * Math.sign(d))
+        if (s.wake > 0.04) {
+          const wash = 1 - s.skim
+          const side =
+            d *
+            (0.34 + wash * 0.36 + age * (2.07 - wash * 0.98 + 0.063 * s.speed)) *
+            (1 - 0.24 * s.edge * Math.sign(d))
           out[j++] = s.x + s.dx * side
           out[j++] = this.world.sea + 0.013
           out[j++] = s.z + s.dz * side
@@ -188,7 +194,7 @@ export class Tracks {
           data[k++] = d
           data[k++] = s.path
           data[k++] = age
-          data[k++] = s.skim
+          data[k++] = s.wake
           continue
         }
         out[j++] = (root ? p.x : s.x) + s.dx * d + s.dz * forward

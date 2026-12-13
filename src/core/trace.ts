@@ -27,6 +27,7 @@ function stamp() {
     turn: 0,
     wet: 0,
     skim: 0,
+    wake: 0,
     powder: 0,
     ice: 0,
     melt: 0,
@@ -124,6 +125,14 @@ export class Trace {
     s.rock = contact.stone
     s.bank = p.roll
     s.speed = hypot(p.vx, p.vz)
+    // A swimmer's shoulders displace surface water too. Fade the
+    // narrower wake into the broad planing fan without a dry frame.
+    const depth = (world.sea ?? 0) - s.y
+    const breakwater =
+      (world.sea ?? 0) > 0
+        ? smooth(0, 0.35, depth) * smooth(1.81, 0.95, depth) * smooth(0.67, 6, s.speed)
+        : 0
+    s.wake = Math.max(s.skim, 0.71 * breakwater)
     s.sx = cos(p.yaw)
     s.sz = sin(p.yaw)
     s.dx = s.speed > 1 ? -p.vz / s.speed : s.sx

@@ -1,6 +1,6 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu'
 import { Brim } from './brim'
-import { breach, Gesture } from './gesture'
+import { afloat, breach, Gesture } from './gesture'
 import type { Attire } from '../core/config'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
@@ -219,7 +219,8 @@ export class Rig {
     const surf = p.skimStance * (1 - 0.52 * wall)
     // A swimmer brushing the seabed is still supported by the water.
     // The lee leg can brace while the other completes its kick.
-    const buoyant = p.immersion * (1 - p.planing)
+    const supported = afloat(p)
+    const buoyant = supported * (1 - p.planing)
     const flight = Math.max(p.airborneBlend, buoyant) * (1 - p.skimStance)
     // Wing loading limits actual lift. It should not limit how far a
     // person can tuck and pitch into a plunge over deep water.
@@ -229,7 +230,7 @@ export class Rig {
     const glide = (this.glide =
       flight *
       (1 - vault) *
-      mix(world.wing, 1, Math.max(p.immersion, plungeRoom)) *
+      mix(world.wing, 1, Math.max(supported, plungeRoom)) *
       (1 - wall * (0.87 - 0.54 * buoyant)))
     const fast = (this.fast = smooth(2, 14, velocity))
     const stride =
@@ -239,7 +240,7 @@ export class Rig {
     const blade = p.skate * (1 - flight) * (1 - wall)
     const transfer = blade * Math.sin(p.stride)
     const step = Math.sin(p.gait) * stride * (1 + 0.43 * p.run) + 0.79 * transfer
-    const swim = glide * p.immersion
+    const swim = glide * supported
     // Resolve the moving body along the current-relative velocity, so a
     // plunge and a kick read differently even looking down on the wake.
     const slope = clamp(Math.atan2(p.vy - w.y, Math.max(3, along)), -1.02, 1.14)
@@ -306,7 +307,21 @@ export class Rig {
     const tuck = (act.tuck = Math.max(act.tuck, tuckOver * (0.39 + 0.29 * runner + 0.4 * kite)))
     const emerge = (act.emerge = breach(p, world.sea) * (1 - wall))
     const toss = emerge * (1 - 0.63 * ibis)
-    const swimTip = 1.51 - 0.91 * mix(Math.max(-0.1, slope), slope, free) - 0.26 * act.pull - 0.67 * skim
+    const depth = world.sea - p.y
+    const surface =
+      smooth(1.69, 1.06, depth) *
+      smooth(-0.13, 0.38, depth) *
+      smooth(4.5, 1.35, Math.abs(p.vy)) *
+      swim *
+      (1 - wall)
+    const { crawl, scull, coil, stroke } = act
+    const cycle = Math.sin(stroke)
+    const longAxis = 1.51 - 0.91 * mix(Math.max(-0.1, slope), slope, free)
+    const swimTip = mix(
+      longAxis - 0.26 * act.pull * (1 - crawl) - (0.67 - 0.4 * surface) * skim + 0.234 * coil * cycle,
+      0.25 + 0.098 * cycle,
+      scull,
+    )
     const trailing = Math.max(free * (1 - 0.66 * wall), buoyant * (1 - wall)) * glide
     const loaded = (1 - p.flare * 0.86) * smooth(0.012, 0.27, p.clearance / Math.max(3, -p.vy))
     const stretch = loaded * clamp(0.27 + 0.38 * streaming + 0.111 * runner - 0.102 * ibis)
@@ -333,7 +348,7 @@ export class Rig {
     const hipSet = 0.052 * kite - 0.096 * runner + 0.044 * ibis
     const spread = smooth(0.09, 0.82, p.spread)
     const sail =
-      glide * mix((0.083 + 0.917 * spread) * (1 - 0.48 * dive), 0.23 + 0.14 * act.sweep, p.immersion)
+      glide * mix((0.083 + 0.917 * spread) * (1 - 0.48 * dive), 0.23 + 0.14 * act.sweep, supported)
     const balance = (0.205 * ibis + 0.077 * kite) * (sit + 0.22 * sprint)
     const width = (this.fold = clamp(
       sail * (1 - 0.31 * toss) +
@@ -369,7 +384,7 @@ export class Rig {
       0.041 * step +
       0.064 * transfer +
       rest * 0.011 * Math.sin(time * 0.77 + runner)
-    const bank = lean * (0.32 + 0.34 * sprint + 0.67 * glide)
+    const bank = lean * (0.32 + 0.34 * sprint + 0.67 * glide) + 0.49 * crawl * cycle
     // In a narrow cut the downhill normal can point straight into the
     // opposite bank. Keep the wing folded but mind the room for the lean.
     const recoil =
@@ -416,6 +431,9 @@ export class Rig {
       0.21 * duck -
       0.047 * glide -
       surf * (0.087 + 0.091 * runner - 0.09 * ibis)
+    // Set the hips under the free surface as the shoulders roll
+    // through it. On a kick the same motion carries out of the water.
+    hy = mix(hy, clamp(depth - 0.203 - 0.318 * scull + 0.036 * cycle, 0.38, 0.993), surface)
     // Keep room for the knees when landing into a rising face. A deep
     // squat with the soles pinned would force one knee to turn backwards.
     if (this.nearRock || p.guard > 0.04) {
@@ -441,8 +459,14 @@ export class Rig {
         (sign > 0 ? 0.12 * runner + 0.089 * kite : 0.01) * (1 - dive) -
         dive * (sign > 0 ? 0.139 * runner : 0.364 * kite)
       const twist = (0.73 - 0.32 * swim) * lean
-      const axis = mix(trail, swimTip, p.immersion)
-      const length = leg - swim * (act.kick * 0.44 + 0.037)
+      const flick = sign * Math.sin(stroke * 2 + 0.48)
+      const axis =
+        mix(trail, swimTip, supported) +
+        0.315 * crawl * flick +
+        0.44 * scull * sign * cycle -
+        0.49 * coil * Math.sin(stroke + 0.88)
+      const draw = mix(0.44 * act.kick + 0.037, 0.087 - 0.056 * flick, crawl)
+      const length = leg - swim * mix(draw, 0.318 + 0.092 * sign * cycle, scull)
       const cross =
         (0.032 - 0.074 * ibis + dive * (0.092 * runner + 0.078 * kite) + 0.13 * p.flare) * loaded
       const arc = length * Math.cos(axis)
@@ -522,7 +546,7 @@ export class Rig {
       (0.14 + 0.126 * runner - 0.054 * ibis) * reach +
       act.drop -
       0.24 * emerge +
-      flightTip * glide * (1 - p.immersion) +
+      flightTip * glide * (1 - supported) +
       swimTip * swim
     const tip = mix(
       looseTip,
@@ -581,7 +605,7 @@ export class Rig {
         length = limit
         a.set(hipX + axis.x, hipY + axis.y - 0.058, hipZ + axis.z)
       }
-      const legPitch = mix(rise, swimTip, p.immersion) * (1 - emerge)
+      const legPitch = mix(rise, swimTip, supported) * (1 - emerge)
       l.hip3.set(hipX, hipY, hipZ)
       l.socket3.set(a.x, a.y + 0.058, a.z)
       // Two bone knee with a forward, slightly outward bending plane.
@@ -796,6 +820,20 @@ export class Rig {
         hand.x = mix(hand.x, neck.x + side * reach, swim)
         hand.y = mix(hand.y, shoulder.y + extension * Math.cos(swimTip) - 0.23 * act.sweep, swim)
         hand.z = mix(hand.z, shoulder.z - extension * Math.sin(swimTip), swim)
+        if (crawl > 0) {
+          const forward = side * Math.cos(stroke)
+          const arc = -side * cycle
+          const long = 0.69 * forward
+          const high = arc * (0.468 - 0.15 * Math.max(0, arc))
+          hand.x = mix(hand.x, shoulder.x + side * (0.233 - 0.159 * forward + 0.134 * arc), crawl)
+          hand.y = mix(hand.y, shoulder.y + long * Math.cos(tip) + high * Math.sin(tip), crawl)
+          hand.z = mix(hand.z, shoulder.z - long * Math.sin(tip) + high * Math.cos(tip), crawl)
+        }
+        if (scull > 0) {
+          hand.x = mix(hand.x, shoulder.x + side * (0.478 + 0.164 * cycle), scull)
+          hand.y = mix(hand.y, shoulder.y - 0.323 + 0.108 * cycle, scull)
+          hand.z = mix(hand.z, shoulder.z - 0.149 + 0.343 * Math.cos(stroke), scull)
+        }
       }
       // A low plant and opposite shoulder lead the cut. In a hard
       // stop both palms come forward to catch the falling body.
