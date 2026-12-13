@@ -60,7 +60,8 @@ export class Game {
   private departure?: Threshold
   private reserve = 1
   onReserve?: (value: number) => void
-  onMedium?: (medium: Medium) => void
+  private vaultReady = false
+  onMedium?: (medium: Medium, vault: boolean) => void
   private nativeBytes = 0
   private prevQuality = ''
   onError: (why: string) => void = () => {}
@@ -198,9 +199,10 @@ export class Game {
       this.onReserve?.(charge)
     }
     const medium = mediumAt(p, this.land.world.wing, this.medium)
-    if (medium !== this.medium) {
+    if (medium !== this.medium || this.vaultReady !== this.sim.vaultReady) {
       this.medium = medium
-      this.onMedium?.(medium)
+      this.vaultReady = this.sim.vaultReady
+      this.onMedium?.(medium, this.vaultReady)
     }
     const field = this.land.world.arches
     const here = field && !this.trial && !this.land.crossing ? approaching(field, p) : undefined

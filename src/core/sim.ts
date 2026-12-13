@@ -14,7 +14,7 @@ import {
   v3,
   type V3,
 } from './math'
-import { vault, swingOver } from './vault'
+import { findLedge, vault, swingOver } from './vault'
 import { releaseCharge, recoverCharge } from './charge'
 import { immersed, liquidLevel, swim, plane, planing, rideBank } from './fluid'
 import { edgeResponse, surface } from './surface'
@@ -334,6 +334,7 @@ export class Simulation {
   private readonly launch: Launch
   private readonly initialTune: number
   tick = 0
+  vaultReady = false
   impactTick = -1000
   impactSpeed = 0
   readonly impactPosition = v3()
@@ -382,6 +383,7 @@ export class Simulation {
     initial.vy = velocity.y
     initial.vz = velocity.z
     if (!finite(initial)) throw new Error('Invalid pose')
+    this.vaultReady = false
     this.impactTick = -1000
     this.impactSpeed = 0
     set(this.impactPosition, 0, 0, 0)
@@ -469,15 +471,13 @@ export class Simulation {
     // even during the jump grace period.
     const pushOff = p.plant > 0 && !p.grounded
     const bankKick = wet >= 0.28 && p.clearance < 0.035 && n.y < 0.72
-    const planted =
-      p.buffer > 0 &&
-      !p.kick &&
-      drive > 0.23 &&
-      !input.brake &&
-      (p.grounded || pushOff || wet > 0.022) &&
-      skim < 0.28 &&
-      vault(w, this.sea, p, v, wet, f.jump)
-    if (planted) {
+    // At most 20 Hz for the prompt. Never let a cached hold decide
+    // the jump. A fast rider can move a full arm's length in 50 ms.
+    const preview = !p.pressed && !p.buffer && this.tick % 6 === 0
+    const seat = (p.buffer > 0 || preview) && findLedge(w, this.sea, p, wet, drive, input.brake, skim)
+    if (preview || p.pressed || input.brake || drive <= 0.23) this.vaultReady = preview && !!seat
+    if (seat && p.buffer > 0) {
+      vault(w, p, v, seat, f.jump)
       skim = 0
     } else if (skim > 0.6 && p.buffer > 0 && !p.kick && p.planing > 0.27) {
       // The leading foot can push off only under real planing load.

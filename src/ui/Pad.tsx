@@ -172,6 +172,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
   const knob = Math.max(43, r * 0.726)
   const [gate, setGate] = useState(!!game.approach)
   const [medium, setMedium] = useState(game.medium)
+  const [vault, setVault] = useState(game.sim.vaultReady)
   const wing = medium === 'air' || game.land.world.wing > 0.5
   const water = medium === 'skim' || medium === 'swim'
   useEffect(() => {
@@ -179,8 +180,11 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
     game.onReserve = (v) => charge.setValue(v)
     game.onApproach = setGate
     setGate(!!game.approach)
-    game.onMedium = setMedium
-    setMedium(game.medium)
+    game.onMedium = (medium, vault) => {
+      setMedium(medium)
+      setVault(vault)
+    }
+    game.onMedium(game.medium, game.sim.vaultReady)
     return () => {
       game.onReserve = undefined
       game.onApproach = undefined
@@ -321,7 +325,15 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
           <Text style={styles.label}>{water ? 'DIVE' : wing ? 'TUCK' : 'DRIFT'}</Text>
         </View>
         <Action x={p.action} y={p.burst} radius={p.button} pressed={burst} charge={charge} gate={gate} />
-        <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump medium={medium} />
+        <Action
+          x={p.action}
+          y={p.jump}
+          radius={p.button}
+          pressed={leap}
+          jump
+          vault={vault}
+          medium={medium}
+        />
         <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} medium={medium} />
         <Animated.View
           style={{
@@ -368,6 +380,7 @@ function Action({
   charge,
   gate,
   jump,
+  vault,
   medium = 'foot',
 }: {
   x: number
@@ -377,6 +390,7 @@ function Action({
   charge?: Animated.Value
   gate?: boolean
   jump?: boolean
+  vault?: boolean
   medium?: Medium
 }) {
   return (
@@ -390,6 +404,7 @@ function Action({
           width: radius * 2,
           height: radius * 2,
           borderRadius: radius,
+          ...(vault && { backgroundColor: '#843813c9', borderWidth: 2, borderColor: gold }),
           transform: [{ scale: pressed.interpolate({ inputRange: [0, 1], outputRange: [1, 0.895] }) }],
         },
       ]}
@@ -452,6 +467,8 @@ function Action({
             />
           ) : charge ? (
             <Path d="M17 1 6 13H14L12 22 25 9H16L17 1Z" strokeWidth={1.6} fill={gold} />
+          ) : vault ? (
+            <Path d="M3 19Q7 4 25 4 M20 1L26 4L21 9 M12 21H16V14H28" />
           ) : jump && medium === 'air' ? (
             <Path
               d="M14 16C8 16 5 10 2 4Q9 5 15 10Q21 5 28 4C25 10 22 16 16 16L15 21Z"
@@ -469,7 +486,17 @@ function Action({
         </Svg>
       </View>
       <Text style={styles.label} maxFontSizeMultiplier={1.08}>
-        {gate ? 'CROSS' : charge ? 'SURGE' : jump ? jumps[medium] : medium === 'air' ? 'FLARE' : 'BRAKE'}
+        {gate
+          ? 'CROSS'
+          : charge
+            ? 'SURGE'
+            : vault
+              ? 'VAULT'
+              : jump
+                ? jumps[medium]
+                : medium === 'air'
+                  ? 'FLARE'
+                  : 'BRAKE'}
       </Text>
     </Animated.View>
   )

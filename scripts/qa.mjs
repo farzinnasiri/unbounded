@@ -1508,8 +1508,12 @@ try {
       yaw: 2.0324208044410614,
     }
     await api('place', lip, { x: 0, y: 0, z: 0 })
+    await moment('12-reach', 6, { drive: 0.66, tune: 0.72 })
+    const prompt = page.getByText('VAULT', { exact: true })
+    assert.ok(await prompt.isVisible(), 'The lip offers a vault before the tap')
     const hand = await moment('12-palm', 14, { jump: true, drive: 0.66, tune: 0.72 })
     assert.ok(hand.vault > 0.3)
+    assert.ok(!(await prompt.isVisible()))
     await api('camera', {
       eye: {
         x: hand.x + Math.cos(hand.yaw) * 4.5,

@@ -8,23 +8,32 @@ import { DT } from './time'
 // during the upward stroke. It releases before the feet touch down.
 export const plantTime = 0.45
 
-// Probe on a jump request, never just from proximity. A turn away,
-// a submerged bank, a steep face or an unreachable top all leave
-// the normal stroke, wall kick or broad jump in charge.
-export function vault(world: Environment, sea: number, p: Pose, v: V3, wet: number, impulse: V3) {
+// The HUD can look for a seat without performing a jump. Test the
+// identical geometry again on the input tick, even if a frame was late.
+export function findLedge(
+  world: Environment,
+  sea: number,
+  p: Pose,
+  wet: number,
+  drive: number,
+  brake: boolean,
+  skim: number,
+) {
+  if (p.kick || drive <= 0.23 || brake || skim >= 0.28 || (!p.grounded && p.plant <= 0 && wet <= 0.022))
+    return
   const x = sin(p.yaw),
     z = -cos(p.yaw)
-  const approach = x * v.x + z * v.z
-  const side = z * v.x - x * v.z
-  if (approach < -1.6 || approach > 14.5 || Math.abs(side) > 5.5 || v.y < -4.5 || v.y > 5.3) return false
-  if (sea > 0 && sea - p.y > 1.41) return false
+  const approach = x * p.vx + z * p.vz
+  const side = z * p.vx - x * p.vz
+  if (approach < -1.6 || approach > 14.5 || Math.abs(side) > 5.5 || p.vy < -4.5 || p.vy > 5.3) return
+  if (sea > 0 && sea - p.y > 1.41) return
   for (let i = 0; i < 6; ++i) {
     const d = 0.39 + 0.207 * i
     const px = p.x + x * d,
       pz = p.z + z * d
     const top = world.height(px, pz)
     const rise = top - p.y
-    if (rise > 2.15) return false
+    if (rise > 2.15) return
     if (rise < 0.61 || (wet > 0.09 && top < sea + 0.075)) continue
     const next = world.height(px + 0.46 * x, pz + 0.46 * z)
     // An angled shelf can be ridden up, but a hand needs a seat.
@@ -37,33 +46,43 @@ export function vault(world: Environment, sea: number, p: Pose, v: V3, wet: numb
     // shed by bracing. No adjustment of position or gravity.
     const up = Math.min(9.8, Math.sqrt(2 * g * (rise + 0.64)) + 0.53 * wet + 0.29)
     if (up * up < 2 * g * (rise + 0.08)) continue
-    let along = Math.max(approach, 2.35)
-    // Sample the face itself, as it can begin well before the ledge.
-    for (let k = 1; k <= 6; k++) {
-      const gap = (d * k) / 6
-      const h = world.height(p.x + gap * x, p.z + gap * z) - p.y
-      if (h <= 0.045) continue
-      const limit = (gap * (up + Math.sqrt(Math.max(0, up * up - 2 * g * h)))) / (2 * h)
-      along = Math.min(along, limit * 0.88)
-    }
-    const tangent = side * 0.57
-    set(
-      impulse,
-      (along * x + tangent * z - v.x) / DT,
-      (up - v.y) / DT,
-      (along * z - tangent * x - v.z) / DT,
-    )
-    add(v, impulse, DT)
-    p.palmX = px
-    p.palmY = top
-    p.palmZ = pz
-    p.vault = plantTime
-    p.kick = plantTime
-    p.grounded = false
-    p.buffer = p.plant = p.grace = 0
-    return true
+    return { x, z, px, pz, d, top, up, approach, side }
   }
-  return false
+}
+
+export function vault(
+  world: Environment,
+  p: Pose,
+  v: V3,
+  seat: NonNullable<ReturnType<typeof findLedge>>,
+  impulse: V3,
+) {
+  const { x, z, px, pz, d, top, up, approach, side } = seat
+  const g = world.spec.gravity
+  let along = Math.max(approach, 2.35)
+  // Sample the face itself, as it can begin well before the ledge.
+  for (let k = 1; k <= 6; k++) {
+    const gap = (d * k) / 6
+    const h = world.height(p.x + gap * x, p.z + gap * z) - p.y
+    if (h <= 0.045) continue
+    const limit = (gap * (up + Math.sqrt(Math.max(0, up * up - 2 * g * h)))) / (2 * h)
+    along = Math.min(along, limit * 0.88)
+  }
+  const tangent = side * 0.57
+  set(
+    impulse,
+    (along * x + tangent * z - v.x) / DT,
+    (up - v.y) / DT,
+    (along * z - tangent * x - v.z) / DT,
+  )
+  add(v, impulse, DT)
+  p.palmX = px
+  p.palmY = top
+  p.palmZ = pz
+  p.vault = plantTime
+  p.kick = plantTime
+  p.grounded = false
+  p.buffer = p.plant = p.grace = 0
 }
 
 // As the arm straightens, exchange vertical speed for forward speed

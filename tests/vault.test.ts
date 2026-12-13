@@ -63,6 +63,29 @@ it('finds the actual ice lip, plants one palm and clears it on a single kick', (
   expect(s.p.vault).toBe(0)
 })
 
+it('offers a vault only while steering into a reachable lip and verifies it again on the tap', () => {
+  const s = new Simulation(w, place, 0.5)
+  const move = { ...neutral(0.72), drive: 0.66 }
+  for (let i = 0; i < 6; i++) s.step(move)
+  expect(s.vaultReady).toBe(true)
+  expect(s.p.vault).toBe(0)
+  expect(length(s.forces.jump)).toBe(0)
+  s.step({ ...move, brake: true })
+  expect(s.vaultReady).toBe(false)
+  for (let i = 0; i < 5; i++) s.step(move)
+  expect(s.vaultReady).toBe(true)
+  s.p.yaw += Math.PI
+  s.step({ ...move, jump: true })
+  expect(s.vaultReady).toBe(false)
+  expect(s.p.vault).toBe(0)
+  s.place(place)
+  for (let i = 0; i < 6; i++) s.step(move)
+  expect(s.vaultReady).toBe(true)
+  s.step({ ...move, jump: true })
+  expect(s.vaultReady).toBe(false)
+  expect(s.p.vault).toBeGreaterThan(0)
+})
+
 it('allows a short approach window at several swimming speeds', () => {
   const start = { ...place, x: place.x - 4 * x, z: place.z - 4 * z, y: w.sea - 1.08 }
   for (const [speed, trigger] of [
