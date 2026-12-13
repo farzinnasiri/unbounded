@@ -1,0 +1,68 @@
+import type { Signature } from './config'
+import { add, clamp, mix, set, smooth, type V3 } from './math'
+import { DT } from './time'
+
+// An imposed water inventory evaporates in hot regions, or freezes out
+// when even the salt brine can no longer remain liquid. The residual
+// solid skin at the datum is evaluated by the same surface law.
+export function liquidLevel(s: Signature) {
+  const solvent = smooth(-1.85, 1.35, s.temperature + 20 * s.salinity)
+  const cooling = 1 - smooth(0.34, 0.94, s.geothermal)
+  return s.tide * solvent * cooling
+}
+export function immersed(level: number, y: number) {
+  return level > 0 ? smooth(0.045, 1.61, level - y) : 0
+}
+
+// In water the traveler displaces fluid. The trim opens an air pocket
+// inside the mantle. A closed pocket sinks slowly, a held kick drives
+// the body upward, a neutral, unloaded blade drifts with the current.
+export function swim(
+  s: Signature,
+  wet: number,
+  yaw: number,
+  tune: number,
+  drive: number,
+  braking: boolean,
+  kick: boolean,
+  current: V3,
+  v: V3,
+  buoyancy: V3,
+  stroke: V3,
+  resistance: V3,
+) {
+  const pitch = clamp((tune - 0.5) * 2.12, -1, 1)
+  const trim = Math.sign(pitch) * smooth(0.05, 1, Math.abs(pitch))
+  // Saline fluid is denser. Neutral trim is close to neutral buoyancy.
+  const relativeDensity = 1 + 0.088 * s.salinity
+  const displaced = 0.985 + 0.156 * trim
+  set(buoyancy, 0, wet * relativeDensity * displaced * s.gravity, 0)
+  const dive = kick ? 0.904 : 0.923 * trim
+  const power = braking ? 0 : wet * (Math.max(0, drive) * 9.4 + (kick ? 2.45 : 0))
+  const along = power * Math.sqrt(1 - dive * dive)
+  set(
+    stroke,
+    along * Math.sin(yaw),
+    power * dive + (braking || !kick ? 0 : wet * 8.1),
+    -along * Math.cos(yaw),
+  )
+  // Centre pressure drag between the two buoyancy and gravity kicks.
+  // With neutral trim and a still current, rest is an exact equilibrium.
+  add(v, stroke, DT * 0.5)
+  add(v, buoyancy, DT * 0.5)
+  const x = v.x - current.x,
+    y = v.y - current.y,
+    z = v.z - current.z
+  const airfoil = 0.052 + 0.018 * (1 - trim * trim) + 0.23 * (braking ? 1 : Math.max(0, -drive))
+  const k =
+    (airfoil + (0.078 * Math.abs(y)) / Math.max(1, Math.hypot(x, y, z))) *
+    relativeDensity *
+    wet *
+    mix(0.44, 1.56, Math.min(1, s.drag))
+  const speed = Math.hypot(x, y, z)
+  const drag = (-k * speed) / (1 + DT * k * speed)
+  set(resistance, x * drag, y * drag, z * drag)
+  add(v, resistance, DT)
+  add(v, stroke, DT * 0.5)
+  add(v, buoyancy, DT * 0.5)
+}

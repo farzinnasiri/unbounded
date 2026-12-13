@@ -55,7 +55,10 @@ export class ChaseCamera {
       return
     }
     const fast = smooth(2, 31, speed(p)),
-      flight = smooth(0.18, 1.4, world.spec.density * world.spec.lift) * p.airborneBlend,
+      flight = Math.max(
+        0.83 * p.immersion,
+        smooth(0.18, 1.4, world.spec.density * world.spec.lift) * p.airborneBlend,
+      ),
       wing = mix(p.spread * 0.25, 1, flight),
       reduced = o.reducedMotion
     // Look into the trough without losing the skyline. A relaxed brake

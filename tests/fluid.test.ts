@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import { defaults, signature } from '../src/core/config'
+import { ContactCues, Resonance, type Cue } from '../src/core/feedback'
+import { liquidLevel } from '../src/core/fluid'
+import { length, v3 } from '../src/core/math'
+import { HZ, Simulation, speed, neutral } from '../src/core/sim'
+import { World } from '../src/core/world'
+const reef = {
+  ...defaults.salt,
+  temperature: 23,
+  salinity: 0.37,
+  density: 1.55,
+  gravity: 8,
+  drag: 0.78,
+  wind: 4.7,
+  tide: 49,
+  relief: 94,
+  hardness: 0.53,
+  erosion: 0.31,
+  basin: -0.23,
+  convection: 3,
+}
+const salt = (1 / 0.985 - 1) / 0.088
+const still = (salinity = salt, h = 50) => {
+  const w = new World({ ...reef, salinity, relief: 0, wind: 0, convection: 0, tide: 85 })
+  return new Simulation(w, { x: 0, y: h, z: 0, yaw: 0 }, 0.5)
+}
+describe('moving through a fluid boundary', () => {
+  it('exposes liquid only while temperature, salinity and heat flux permit it', () => {
+    expect(liquidLevel(reef)).toEqual(49)
+    expect(liquidLevel({ ...reef, temperature: -38 })).toEqual(0)
+    expect(liquidLevel({ ...reef, temperature: -7, salinity: 0.8 })).toEqual(49)
+    expect(liquidLevel({ ...reef, geothermal: 1 })).toEqual(0)
+    expect(() => signature({ ...reef, tide: -1 })).toThrow('tide')
+  })
+  it('stays exactly at equilibrium and can settle in a moving fluid without adding speed', () => {
+    const s = still()
+    for (let i = 0; i < 5 * HZ; i++) s.step(neutral(0.5))
+    expect(speed(s.p)).toBeLessThan(1e-8)
+    expect(s.p.y).toBeCloseTo(50, 9)
+    s.place({ ...s.p }, v3(9, -7, 11))
+    for (let i = 0; i < 3 * HZ; i++) {
+      const before = speed(s.p)
+      s.step(neutral(0.5))
+      expect(speed(s.p)).toBeLessThan(before)
+      expect(length(s.forces.lift) + length(s.forces.drag)).toEqual(0)
+    }
+    const moving = still()
+    moving.world.windAt = (_x, _y, _z, out) => Object.assign(out, v3(2, -1, -3))
+    moving.place({ ...moving.p }, v3(2, -1, -3))
+    for (let i = 0; i < 2 * HZ; i++) moving.step(neutral(0.5))
+    expect(length(moving.forces.resistance)).toBeLessThan(1e-8)
+    expect(moving.p.z).toBeCloseTo(-6, 6)
+  })
+  it('uses the same displacement for buoyancy, salinity and trim without an invisible floor', () => {
+    const down = still(),
+      up = still(),
+      brine = still(0.96),
+      fresh = still(0),
+      bottom = still(0.43, 0)
+    for (let i = 0; i < 2 * HZ; i++) {
+      down.step({ ...neutral(0), drive: 1 })
+      up.step({ ...neutral(1), drive: 1 })
+      brine.step(neutral(0.5))
+      fresh.step(neutral(0.5))
+      bottom.step({ ...neutral(0.88), jump: true })
+    }
+    expect(up.p.y).toBeGreaterThan(58)
+    expect(down.p.y).toBeLessThan(42)
+    expect(brine.p.vy).toBeGreaterThan(fresh.p.vy + 0.5)
+    expect(bottom.p.clearance).toBeGreaterThan(8)
+    expect(bottom.p.grounded).toBe(false)
+    expect(new Resonance().sample(bottom).water).toBeGreaterThan(0.9)
+  })
+  it('crosses once each way, hands off to gravity and makes one sound per crossing', () => {
+    const s = still(salt, 71)
+    const events: Cue[] = []
+    const cues = new ContactCues()
+    let peak = 0
+    for (let i = 0; i < 6 * HZ; i++) {
+      s.step({ ...neutral(0.5), jump: i < 2.2 * HZ, drive: i < 2.2 * HZ ? 1 : 0 })
+      cues.update(s, (kind) => events.push(kind))
+      if (s.p.y > s.sea + 0.26) {
+        expect(length(s.forces.buoyancy) + length(s.forces.stroke) + length(s.forces.resistance)).toEqual(
+          0,
+        )
+      }
+      peak = Math.max(peak, s.p.y - s.sea)
+    }
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThan(6)
+    expect(s.p.immersion).toBeGreaterThan(0.9)
+    expect(events.filter((e) => e === 'splash' || e === 'breach')).toEqual(['breach', 'splash'])
+    expect(s.recoveries).toEqual(0)
+  })
+  it('finds a repeatable submerged starting point over the actual field', () => {
+    const world = new World(reef)
+    const start = world.launch()
+    expect(start).toEqual(new World(reef).launch())
+    expect(world.sea - start.y).toBeGreaterThan(3)
+    expect(start.y - world.height(start.x, start.z)).toBeGreaterThan(3)
+    const s = new Simulation(world, start, 0.5)
+    expect(s.p.immersion).toBe(1)
+    expect(s.p.airborneBlend).toBe(1)
+    expect(s.trace.count).toBe(0)
+  })
+})

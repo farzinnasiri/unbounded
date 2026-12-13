@@ -7,6 +7,7 @@ export type Cue =
   | TouchCue
   | 'crush'
   | 'chime'
+  | 'breach'
   | 'sizzle'
   | 'step'
   | 'open'
@@ -29,6 +30,7 @@ export class ContactCues {
   private rising = false
   private diving = false
   private skating = false
+  private submerged = false
   private layer = ''
   private changed = -HZ
   private stride = 0
@@ -36,7 +38,7 @@ export class ContactCues {
   update(s: Simulation, play: PlayCue) {
     const { tick, p, previous, wind, surface } = s
     const air = p.airborneBlend
-    const wet = surface.brine > 0.51 && p.grounded
+    const wet = surface.brine > 0.51 && p.grounded && p.immersion < 0.2
     const layer = substance(surface)
     const touch =
       layer === 'Powder'
@@ -55,11 +57,25 @@ export class ContactCues {
       this.turn = 0
       this.skating = wet
       this.layer = layer
+      this.submerged = p.immersion > 0.5
       this.changed = tick - HZ
       this.stride = step
     }
     this.last = tick
     const sp = speed(p)
+    if (s.sea > 0 && (this.submerged ? p.immersion < 0.24 : p.immersion > 0.66)) {
+      this.submerged = !this.submerged
+      if (tick - this.landed > HZ * 0.31 && Math.abs(p.vy) > 1.42) {
+        play(this.submerged ? 'splash' : 'breach', 0.21 + 0.73 * smooth(1.42, 11, Math.abs(p.vy)), tick)
+        this.landed = tick
+      }
+    }
+    if (this.submerged) {
+      this.rising = this.diving = this.loaded = false
+      this.layer = layer
+      this.stride = step
+      return
+    }
     if (tick === s.impactTick && tick - this.landed > HZ * 0.22 && s.impactSpeed > 1.5) {
       const amount = 0.18 + 0.82 * smooth(1.5, 11, s.impactSpeed)
       play(touch, amount, tick)
@@ -166,6 +182,8 @@ export class Resonance {
   dive = 0
   cloth = 0
   flow = 0
+  water = 0
+  stroke = 0
   sample(s: Simulation) {
     const { wind, p, surface } = s
     const relX = wind.x - p.vx,
@@ -175,6 +193,9 @@ export class Resonance {
     const cross = relX * Math.cos(p.yaw) + relZ * Math.sin(p.yaw)
     const groundSpeed = Math.hypot(p.vx, p.vz)
     this.air = smooth(1, 38, airspeed)
+    this.water = p.immersion
+    this.stroke =
+      p.immersion * smooth(0.06, 9.3, Math.hypot(s.forces.stroke.x, s.forces.stroke.y, s.forces.stroke.z))
     this.flow = smooth(0, 20, Math.hypot(wind.x, wind.y, wind.z))
     this.wing = p.airborneBlend * p.spread
     this.turn = clamp(p.lateral * 0.67, -1, 1)

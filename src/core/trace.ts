@@ -27,6 +27,8 @@ function stamp() {
     powder: 0,
     ice: 0,
     melt: 0,
+    swim: 0,
+    vy: 0,
     rock: 0,
     shock: 0,
     load: 0,
@@ -84,7 +86,9 @@ export class Trace {
     s.shock = p.grounded ? p.landing : 0
     s.load = p.load
     s.edge = clamp(p.lateral / 1.45, -1, 1)
-    s.wet = contact.brine
+    s.swim = p.immersion
+    s.vy = p.vy
+    s.wet = contact.brine * (1 - s.swim)
     s.powder = contact.powder
     s.ice = contact.ice
     s.melt = contact.melt
@@ -109,6 +113,7 @@ export class Trace {
     s.lead = 0.5 * ((s.b.x - s.a.x) * s.dz - (s.b.z - s.a.z) * s.dx)
     s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) * smooth(0.57, 0.84, normal.y) : 0
     s.wing =
+      (1 - s.swim) *
       p.airborneBlend *
       clamp(p.spread * 1.18) *
       smooth(5, 19, s.speed) *

@@ -744,7 +744,64 @@ try {
   if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
-  else if (mode === 'surfaces') {
+  else if (mode === 'tide') {
+    await api('pause')
+    const { world: spec } = await api('state')
+    const reef = {
+      ...spec,
+      temperature: 23,
+      salinity: 0.37,
+      density: 1.55,
+      gravity: 8,
+      drag: 0.78,
+      wind: 4.7,
+      tide: 49,
+      relief: 94,
+      hardness: 0.53,
+      erosion: 0.31,
+      basin: -0.23,
+      convection: 3,
+    }
+    await api('options', { quality: 'ultra', resolution: 1, adaptive: false, traveler: 'kite' })
+    await api('load', reef)
+    await api('pause')
+    await api('reset')
+    const start = await api('state')
+    assert.ok(start.pose.immersion > 0.95 && !start.pose.grounded)
+    await snapshot('00-start')
+    for (const [name, n, input] of [
+      ['01-cruise', 408, { drive: 1, tune: 0.5 }],
+      ['02-dive', 310, { drive: 1, tune: 0.16, steer: 0.49 }],
+      ['03-kick', 156, { drive: 0.84, tune: 0.73, jump: true }],
+      ['04-rise', 100, { drive: 0.84, tune: 0.73, jump: true }],
+      ['05-breach', 97, { drive: 0.84, tune: 0.73, jump: true }],
+      ['06-air', 110, { drive: 0.32, tune: 0.52 }],
+      ['07-return', 125, { drive: 0.84, tune: 0.5 }],
+      ['08-depth', 202, { drive: 0.8, tune: 0.43 }],
+    ]) {
+      await api('advance', n, input)
+      const now = await api('state')
+      console.log(
+        name,
+        [now.pose.y - reef.tide, now.pose.clearance, now.pose.vy, now.pose.immersion].map(
+          (n) => +n.toFixed(2),
+        ),
+      )
+      assert.equal(now.recoveries, 0)
+      await snapshot(name)
+      await json(name, now)
+    }
+    await api('reset')
+    const { x, y, z } = start.pose
+    for (const [name, eye, target] of [
+      ['09-above', { x, y: y + 30, z: z + 23 }, { x, y, z }],
+      ['10-sunlight', { x: x + 2, y: y - 5, z: z + 2 }, { x, y: y + 1, z }],
+      ['11-atoll', { x: x + 97, y: y + 117, z: z + 17 }, { x, y: y - 25, z }],
+    ]) {
+      await api('camera', { eye, target })
+      await snapshot(name)
+    }
+  } else if (mode === 'surfaces') {
     await api('pause')
     const { world: spec, pose: open } = await api('state')
     const snow = { x: -160, z: -306, yaw: 0 }

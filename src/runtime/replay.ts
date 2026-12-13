@@ -30,7 +30,12 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
   for (const key of Object.keys(p) as (keyof Pose)[]) {
     if (key === 'grounded') continue
     const v =
-      (key === 'pressed' || key === 'kick' || key === 'grace' || key === 'buffer' || key === 'brace') &&
+      (key === 'pressed' ||
+        key === 'kick' ||
+        key === 'grace' ||
+        key === 'buffer' ||
+        key === 'brace' ||
+        key === 'immersion') &&
       !(key in s.pose)
         ? 0
         : s.pose[key]

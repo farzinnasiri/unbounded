@@ -18,6 +18,7 @@ const stroke: Record<Cue, Voice> = {
   brake: 'tap',
   land: 'land',
   splash: 'splash',
+  breach: 'splash',
   step: 'step',
   chime: 'chime',
   crush: 'crush',
@@ -103,6 +104,7 @@ export class Soundscape {
   private readonly table = {} as Record<Voice, AudioBuffer>
   private readonly master: GainNode
   private readonly volume: Dial
+  private readonly cutoff: Dial
   private readonly rumble: Band
   private readonly air: Band
   private readonly cut: Band
@@ -134,7 +136,13 @@ export class Soundscape {
     soft.curve = curve
     this.meter = ctx.createAnalyser()
     this.meter.fftSize = 512
-    bus.connect(soft)
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 17950
+    filter.Q.value = -0.8
+    this.cutoff = new Dial(filter.frequency, 12)
+    bus.connect(filter)
+    filter.connect(soft)
     soft.connect(this.meter)
     this.meter.connect(ctx.destination)
     this.levels = Array.from({ length: 8 }, () => {
@@ -161,15 +169,17 @@ export class Soundscape {
     source.buffer = this.table[voice]
     const variation = 1 + 0.09 * Math.sin(tick * 5.91)
     source.playbackRate.value =
-      voice === 'brass'
-        ? 0.68 + 0.55 * tune
-        : kind === 'drop'
-          ? 1.39
-          : kind === 'catch'
-            ? 0.74
-            : kind === 'brake'
-              ? 0.63
-              : variation
+      kind === 'breach'
+        ? 1.67
+        : voice === 'brass'
+          ? 0.68 + 0.55 * tune
+          : kind === 'drop'
+            ? 1.39
+            : kind === 'catch'
+              ? 0.74
+              : kind === 'brake'
+                ? 0.63
+                : variation
     level.gain.setValueAtTime(strength * (kind === 'detent' ? 0.42 : 0.84), t)
     source.connect(level)
     source.start(t)
@@ -185,10 +195,20 @@ export class Soundscape {
     // A soft low wake becomes a broad stereo rush as velocity increases.
     // The slack at dive entry suppresses the loaded cloth harmonics. The
     // high band blooms just above terrain and the lower tone returns at pullout.
+    // Closing the air pocket removes the hiss at the surface. Pressure
+    // remains audible as a slower breath that follows the swimming stroke.
+    this.cutoff.set(17950 * Math.exp(-3.14 * f.water), t, 0.047)
     this.rumble.play(
       t,
-      113 + 152 * wind + 36 * slow - 54 * f.melt * f.ground,
-      (0.046 + 0.085 * f.flow + 0.44 * wind + 0.19 * f.dive + 0.14 * loaded + 0.16 * f.melt * f.ground) *
+      113 + 152 * wind + 36 * slow - 54 * f.melt * f.ground - 39 * f.water,
+      (0.046 +
+        0.085 * f.flow +
+        0.44 * wind +
+        0.19 * f.dive +
+        0.14 * loaded +
+        0.16 * f.melt * f.ground +
+        0.185 * f.water +
+        0.16 * f.stroke * chop) *
         gust,
       -0.18 * f.turn,
       0.075,
@@ -225,8 +245,15 @@ export class Soundscape {
       0.5 * f.turn,
       0.016,
     )
-    const tonic = 146.83 * (1 + 0.012 * Math.sin(0.43 * t) + 0.06 * loaded + 0.037 * edge)
-    const body = 0.004 * slow * f.flow + 0.012 * edge + 0.031 * loaded + 0.018 * f.lift
+    const tonic =
+      146.83 * (1 - 0.335 * f.water) * (1 + 0.012 * Math.sin(0.43 * t) + 0.06 * loaded + 0.037 * edge)
+    const body =
+      0.004 * slow * f.flow +
+      0.012 * edge +
+      0.031 * loaded +
+      0.018 * f.lift +
+      0.022 * f.water +
+      0.018 * f.stroke * thread
     this.reed.play(t, tonic, body)
     this.fifth.play(t, tonic * 1.501, 0.34 * body + 0.021 * f.lift * (0.63 + 0.37 * slow))
   }

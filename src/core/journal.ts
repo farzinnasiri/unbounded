@@ -34,7 +34,9 @@ export function restoreSpot(sim: Simulation, s: Spot) {
   // the first second, which would turn every restore into a dive.
   if (s.altitude > 0.3) {
     sim.p.spread = sim.previous.spread =
-      s.tune * clamp((sim.world.spec.density * sim.world.spec.lift - 0.18) / 1.28)
+      sim.p.immersion > 0.52
+        ? 0.31 + 0.43 * s.tune
+        : s.tune * clamp((sim.world.spec.density * sim.world.spec.lift - 0.18) / 1.28)
     sim.p.airTime = sim.previous.airTime = 0.5
     sim.p.airborneBlend = sim.previous.airborneBlend = 1
   } else if (!s.altitude) sim.p.grounded = sim.previous.grounded = true

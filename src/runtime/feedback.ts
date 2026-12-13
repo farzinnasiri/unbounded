@@ -19,6 +19,7 @@ const pattern: Partial<Record<Cue, readonly [number, number, number]>> = {
   crush: [0.76, 0.13, 0.114],
   chime: [0.65, 0.96, 0.012],
   sizzle: [0.8, 0.61, 0.087],
+  breach: [0.77, 0.67, 0.062],
   splash: [0.92, 0.56, 0.091],
   open: [0.68, 0.67, 0.046],
   lift: [0.53, 0.39, 0.071],

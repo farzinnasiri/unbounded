@@ -58,11 +58,12 @@ const laws: Record<Law, Scale> = {
   precipitation: ['Precipitation', 0.01],
   salinity: ['Salinity', 0.01],
   geothermal: ['Geothermal flux', 0.01],
+  tide: ['Water depth', 1, ' m'],
 }
 const groups = {
   Motion: ['gravity', 'friction', 'lift', 'drag'],
   'Air & light': ['density', 'wind', 'bearing', 'convection', 'haze', 'hour'],
-  'Climate & deposits': ['temperature', 'precipitation', 'salinity', 'geothermal'],
+  'Climate & deposits': ['temperature', 'precipitation', 'salinity', 'geothermal', 'tide'],
   Terrain: ['wavelength', 'relief', 'warp', 'erosion', 'basin', 'hardness'],
 } satisfies Record<string, Law[]>
 const camera = [

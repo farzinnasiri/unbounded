@@ -102,7 +102,7 @@ export class Game {
     this.stop()
     try {
       this.land?.dispose()
-      const tune = world.wing > 0.5 ? 0.79 : 0.38
+      const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38
       this.sim = new Simulation(world, world.launch(), tune)
       this.land = new Landscape(world)
       if (spot) restoreSpot(this.sim, spot)

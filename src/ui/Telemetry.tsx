@@ -48,7 +48,7 @@ function FrameGraph({ game, small = false }: { game: Game; small?: boolean }) {
 function pose(game: Game) {
   const { p, world } = game.sim
   return {
-    contact: p.grounded ? substance(game.sim.surface) : 'Airborne',
+    contact: p.immersion > 0.5 ? 'Swimming' : p.grounded ? substance(game.sim.surface) : 'Airborne',
     speed: speed(p).toFixed(1) + ' m/s',
     altitude: p.y.toFixed(1) + ' m',
     agl: Math.max(0, p.y - world.height(p.x, p.z)).toFixed(1) + ' m',
@@ -73,7 +73,11 @@ function Forces({ game, small = false }: { game: Game; small?: boolean }) {
         return (
           <View key={name} style={styles.line}>
             <Text style={[size, styles.first, { color: air ? color.mint : color.muted }]}>
-              {air ? 'Wind m/s' : name[0].toUpperCase() + name.slice(1)}
+              {air
+                ? game.sim.p.immersion > 0.5
+                  ? 'Flow m/s'
+                  : 'Wind m/s'
+                : name[0].toUpperCase() + name.slice(1)}
             </Text>
             {[v.x, v.y, v.z].map((n, i) => (
               <Text key={i} style={[size, air && { color: color.mint }]}>
@@ -407,6 +411,9 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
       <Section>Traveler</Section>
       <Reading label={p.contact} value={p.speed} />
       <Reading label="Altitude" value={p.altitude} />
+      {game.sim.sea > 0 && (
+        <Reading label="Depth" value={Math.max(0, game.sim.sea - game.sim.p.y).toFixed(1) + ' m'} />
+      )}
       <Reading label="Above ground" value={p.agl} />
       <Reading
         label="Position X / Z"

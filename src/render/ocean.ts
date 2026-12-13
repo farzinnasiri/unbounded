@@ -1,0 +1,113 @@
+import { DoubleSide, Mesh, MeshBasicNodeMaterial, PlaneGeometry } from 'three/webgpu'
+import { cameraPosition, positionWorld, texture, vec2 } from 'three/tsl'
+import { noiseCode, shader, type Pigments } from './materials'
+
+// At the surface the optically denser medium has a narrow window of sky.
+// The remainder is internally reflected cool light. Surface slopes and
+// whitecaps travel with projected wind. No full-size refraction target.
+const sheet =
+  `
+fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f) -> vec4f {
+  let d=normalize(p-eye);
+  let ray=length(p-eye);
+  let time=climate.w;
+  let day=climate.y;
+  let w=wind.xz;
+  let axis=(w+vec2f(.01,.0))/max(.01,length(w+vec2f(.01,0.)));
+  let crosswind=vec2f(-axis.y,axis.x);
+  let a=dot(p.xz,axis);
+  let b=dot(p.xz,crosswind);
+  let wave=.19*min(1.3,length(w)*.16);
+  let dt=1.-smoothstep(.72,2.1,fwidth(a)+fwidth(b));
+  let g=grain.x-.52;
+  let fiber=hatch.y-.5;
+  let swell=bank.xy-vec2f(.5);
+  let curve=a*.43+.19*b-.68*time+6.*swell.x+2.17*swell.y;
+  let lobe=sin(curve)*(.57+.86*swell.x);
+  let lip=cos(a*1.743-.93*b-time*2.+6.*g+3.1*grain.y+3.74*lobe)*dt;
+  let relief=wave*(axis*(.78*g+.73*fiber+.19*lobe+.103*lip)+crosswind*(.87*(hatch.x-.5)+.69*swell.y));
+  let n=normalize(vec3f(relief.x,1.,relief.y));
+  let facing=abs(dot(d,n));
+  let salt=pow(max(0.,dot(reflect(d,n),sun)),130.)*day;
+  let near=1.-smoothstep(80.,660.,ray);
+  let warm=vec3f(1.,.945,.768);
+  let lower=vec3f(.007,.178,.336);
+  let glare=smoothstep(.067,.177,.71*g+.32*fiber+.28*swell.y+.03*lip+.066*lobe);
+  let ring=length(p.xz-scout.xy)-.44+.17*lip;
+  let splash=(1.-smoothstep(.0,.14,abs(ring)))*(1.-smoothstep(.3,2.,abs(scout.z-p.y+.8)));
+  var color=vec3f(0.);
+  var opacity=.0;
+  if(eye.y>p.y){
+    let fresnel=pow(1.-clamp(facing,0.,1.),3.);
+    let high=mix(vec3f(.02,.521,.627),vec3f(.724,.925,.934),fresnel);
+    let island=1.-smoothstep(.003,.031,abs(.31*g+.48*fiber-.17));
+    let spume=(.27*island+.14*glare+.72*salt)*near;
+    color=high+vec3f(.08,.14,.12)*(1.5*g+.8*fiber+.19*lip+.82*swell.y)+spume*warm;
+    opacity=clamp(.19+.79*fresnel+.26*spume,.0,.98);
+    color=mix(color,vec3f(.98,.981,.875),splash*.92);
+    opacity=max(opacity,splash);
+  }else{
+    // At sin(theta)=1/1.33 the refracted world meets its reflection.
+    let window=smoothstep(.614,.709,facing+.17*g+.12*fiber);
+    let sunward=pow(max(0.,dot(d,sun)),4.);
+    let blue=mix(lower,vec3f(.048,.714,.707),clamp(d.y*1.28+g+.7*fiber,.0,1.));
+    let glaze=vec3f(.215,.762,.791)+vec3f(.38,.132,.029)*sunward;
+    color=mix(blue,glaze,window);
+    let crest=(.184*glare+.073*lobe+.032*lip+.19*sunward+.149*swell.y)*near;
+    color+=crest*warm;
+    opacity=.972-.347*window;
+  }
+  color=mix(vec3f(.27,.612,.673),color,near);
+  return vec4f(toLinear(color*(.42+.58*day)),opacity);
+}
+` + noiseCode
+
+export class Ocean {
+  readonly mesh: Mesh<PlaneGeometry, MeshBasicNodeMaterial>
+  constructor(p: Pigments) {
+    const geometry = new PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5)
+    const m = new MeshBasicNodeMaterial({
+      side: DoubleSide,
+      transparent: true,
+      depthWrite: false,
+      forceSinglePass: true,
+    })
+    const t = p.climate.w
+    const uv = positionWorld.xz.sub(p.wind.xz.mul(t).mul(0.23))
+    // Crossing wave packets travel at different speeds. Rotate and bend
+    // sampling space before introducing capillary detail. At shallow
+    // sight angles the mip chain integrates the fine strokes away.
+    const bank = texture(p.print, uv.mul(0.0067))
+    const offset = positionWorld.xz.sub(p.wind.xz.mul(t).mul(0.131))
+    const domain = vec2(
+      offset.x.mul(0.83).add(offset.y.mul(0.56)),
+      offset.y.mul(0.83).sub(offset.x.mul(0.56)),
+    )
+    const grain = texture(p.print, domain.mul(vec2(0.018, 0.032)).add(bank.xy.mul(0.171)))
+    m.colorNode = shader<'vec4'>(
+      sheet,
+      positionWorld,
+      cameraPosition,
+      p.sun,
+      p.climate,
+      p.wind,
+      bank,
+      grain,
+      texture(p.print, uv.mul(vec2(0.041, 0.083)).add(grain.xy.mul(0.223)).add(bank.yx.mul(0.23))),
+      p.scout,
+    )
+    this.mesh = new Mesh(geometry, m)
+    this.mesh.position.y = p.world.sea
+    this.mesh.renderOrder = 2
+    this.mesh.frustumCulled = false
+  }
+  update(x: number, z: number, far: number) {
+    this.mesh.scale.setScalar(far * 2.26)
+    this.mesh.position.x = x
+    this.mesh.position.z = z
+  }
+  dispose() {
+    this.mesh.geometry.dispose()
+    this.mesh.material.dispose()
+  }
+}

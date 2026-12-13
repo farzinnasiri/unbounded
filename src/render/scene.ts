@@ -15,6 +15,7 @@ import { HeightAtlas } from './elevation'
 import { Traveler } from './traveler'
 import { Pigments } from './materials'
 import { Impressions } from './impressions'
+import { Ocean } from './ocean'
 import { Weather } from './weather'
 import { Air } from './air'
 import { Clouds } from './clouds'
@@ -34,6 +35,7 @@ export class Landscape {
   readonly passage: Passage
   readonly impressions = new Impressions()
   readonly weather?: Weather
+  readonly ocean?: Ocean
   readonly air?: Air
   readonly clouds?: Clouds
   private overlay?: Inspector
@@ -48,6 +50,10 @@ export class Landscape {
     this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
     this.passage = new Passage(world, m)
+    if (world.sea > 0.01) {
+      this.ocean = new Ocean(m)
+      this.scene.add(this.ocean.mesh)
+    }
     if (world.streams) {
       this.air = new Air(world, m)
       this.clouds = new Clouds(world, m)
@@ -100,6 +106,7 @@ export class Landscape {
     this.camera.update(this.world, p, o, dt, aspect)
     const cam = this.camera.lens
     const focus = this.camera.manual ? cam.position : p
+    this.ocean?.update(cam.position.x, cam.position.z, cam.far)
     this.air?.update(focus.x, focus.z, cam, dt <= 0)
     this.clouds?.update(focus.x, focus.z, o.quality)
     this.terrain.update(focus.x, focus.z, o.distance)
@@ -203,6 +210,7 @@ export class Landscape {
     this.traveler.dispose()
     this.passage.dispose()
     this.impressions.dispose()
+    this.ocean?.dispose()
     this.air?.dispose()
     this.clouds?.dispose()
     this.weather?.dispose()

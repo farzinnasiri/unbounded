@@ -13,6 +13,7 @@ import {
   v3,
   type V3,
 } from './math'
+import { immersed, liquidLevel, swim } from './fluid'
 import { edgeResponse, surface } from './surface'
 import { Trace } from './trace'
 import type { Environment, Launch } from './world'
@@ -47,6 +48,7 @@ export type Pose = {
   lateral: number
   carveLoad: number
   brace: number
+  immersion: number
   surge: number
   cloth: number
   landing: number
@@ -86,6 +88,7 @@ function pose(spawn: Launch, tune: number): Pose {
     lateral: 0,
     carveLoad: 0,
     brace: 0,
+    immersion: 0,
     surge: 0,
     cloth: 0,
     landing: 0,
@@ -119,6 +122,7 @@ const poseKeys = [
   'lateral',
   'carveLoad',
   'brace',
+  'immersion',
   'surge',
   'cloth',
   'landing',
@@ -143,6 +147,7 @@ export function aerodynamics(
   pitchInput: number,
   lift: V3,
   drag: V3,
+  airFraction = 1,
 ) {
   const s = world.spec
   const x = v.x - wind.x,
@@ -152,7 +157,7 @@ export function aerodynamics(
   const horizontal = Math.sqrt(x * x + z * z)
   set(lift, 0, 0, 0)
   set(drag, 0, 0, 0)
-  if (air < 1e-6 || s.density === 0) return
+  if (air < 1e-6 || s.density === 0 || airFraction <= 0) return
   const angleOfAttack = clamp(0.78 - 0.795 * pitchInput - (0.63 * y) / air, 0.065, 1.35)
   // Catching the air broadside trades circulation for pressure drag.
   // High dynamic pressure bends the hem back and reduces projected area.
@@ -161,7 +166,7 @@ export function aerodynamics(
   const feather = 1 - 0.84 * smooth(0.2, 0.72, y / air)
   const cl = s.lift * angleOfAttack * (1 - 0.6 * p.flare) * feather
   // Effective half-area per unit mass for a 65 kg traveler. Body drag remains when tucked.
-  const loading = s.density * 0.021 * p.spread
+  const loading = airFraction * s.density * 0.021 * p.spread
   const accel = loading * cl * air * air
   if (horizontal > 1e-6 && accel > 0) {
     const phi = DT * Math.min(3.2, 28 / air, accel / air)
@@ -176,7 +181,7 @@ export function aerodynamics(
     add(v, lift, DT)
   }
   const canopy = (2.8 * p.flare) / (1 + (air / 19) ** 2)
-  const k = s.drag * (s.density * 0.00083 + loading * (0.022 + 0.077 * cl * cl + canopy))
+  const k = s.drag * (airFraction * s.density * 0.00083 + loading * (0.022 + 0.077 * cl * cl + canopy))
   const f = (-k * air) / (1 + DT * k * air)
   set(drag, (v.x - wind.x) * f, (v.y - wind.y) * f, (v.z - wind.z) * f)
   add(v, drag, DT)
@@ -185,6 +190,7 @@ export function aerodynamics(
 export class Simulation {
   readonly trace = new Trace()
   readonly surface = surface()
+  readonly sea: number
   readonly p: Pose
   readonly previous: Pose
   readonly frame: Pose
@@ -199,6 +205,9 @@ export class Simulation {
     friction: v3(),
     carve: v3(),
     jump: v3(),
+    buoyancy: v3(),
+    resistance: v3(),
+    stroke: v3(),
   }
   private readonly v = v3()
   private readonly d = v3()
@@ -220,10 +229,12 @@ export class Simulation {
     this.launch = { ...start }
     this.anchor = { ...start }
     this.initialTune = tune
+    this.sea = liquidLevel(world.spec)
     this.p = pose(start, tune)
     this.previous = { ...this.p }
     this.frame = { ...this.p }
-    this.sample()
+    this.place(start)
+    Object.assign(this.frame, this.p)
   }
   fromStart() {
     return new Simulation(this.world, this.launch, this.initialTune)
@@ -242,6 +253,11 @@ export class Simulation {
     initial.grounded = initial.y <= y + 0.0001 && velocity.y <= 0
     initial.clearance = initial.y - y
     initial.load = +initial.grounded
+    initial.immersion = immersed(this.sea, initial.y)
+    if (!initial.grounded && initial.immersion > 0.5) {
+      initial.airborneBlend = 1
+      initial.spread = 0.59
+    }
     initial.vx = velocity.x
     initial.vy = velocity.y
     initial.vz = velocity.z
@@ -286,6 +302,10 @@ export class Simulation {
     set(f.contact, 0, 0, 0)
     set(f.drive, 0, 0, 0)
     set(f.jump, 0, 0, 0)
+    set(f.buoyancy, 0, 0, 0)
+    set(f.stroke, 0, 0, 0)
+    set(f.resistance, 0, 0, 0)
+    const wet = immersed(this.sea, p.y)
     set(f.carve, 0, 0, 0)
     set(f.friction, 0, 0, 0)
     this.sample()
@@ -297,7 +317,7 @@ export class Simulation {
     p.pressed = input.jump ? 1 : 0
     p.kick = Math.max(0, p.kick - DT)
     p.grace = p.grounded ? 0.09 : Math.max(0, p.grace - DT)
-    if (p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
+    if (wet < 0.28 && p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
       // Push off towards the leading foot. The same limited work becomes
       // either a standing broad jump or a pop normal to a fast edge.
       const speed = length(v)
@@ -326,21 +346,26 @@ export class Simulation {
     const airspeed = Math.hypot(v.x - this.wind.x, v.y - this.wind.y, v.z - this.wind.z)
     const tissue = smooth(0.15, 1.45, s.density * s.lift)
     const opening = p.grounded ? smooth(1.7, 7.8, sp) * smooth(2, 7, airspeed) : 1
-    const catching = !p.grounded && (input.jump || p.kick > 0)
+    const catching = !p.grounded && wet < 0.26 && (input.jump || p.kick > 0)
     const area = (catching ? 1 : 0.045 + 0.955 * p.tune) * tissue
     const flare = !p.grounded && input.brake
     p.flare = approach(p.flare, flare ? tissue : 0, flare ? 8 : 12, DT)
-    const catchAir = input.brake ? (p.grounded ? 0 : tissue) : opening * area
+    const catchAir = mix(
+      input.brake ? (p.grounded ? 0 : tissue) : opening * area,
+      input.brake ? 0.98 : 0.31 + 0.43 * p.tune,
+      wet,
+    )
     p.spread = approach(p.spread, catchAir, catching ? 10 : p.grounded || flare ? 7 : 4.7, DT)
     const edge = p.tune * (1 - 0.82 * tissue)
     const bank = p.grounded
       ? (0.36 + 0.41 * edge) * smooth(0.2, 9, sp) * p.turn
       : 1.12 * p.turn * (1 - 0.46 * p.flare)
     p.roll = approach(p.roll, bank, p.grounded ? 7.2 : 4.7, DT)
-    const command =
+    const flightCommand =
       p.grounded || flare
         ? 0
         : (catching ? -0.29 + Math.min(0, drive) * 0.68 : drive) * smooth(0.32, 1.24, p.airTime)
+    const command = mix(flightCommand, input.jump ? -1 : 1 - 2 * p.tune, wet)
     p.trim = approach(p.trim, command, 11, DT)
     const pitchInput = p.trim * (1 + 0.16 * smooth(0.48, 1, p.trim))
     const braking = input.brake || drive < -0.06
@@ -416,7 +441,7 @@ export class Simulation {
       const power = input.brake
         ? 0
         : Math.min(11.8 * throttle + traction, Math.max(0, (target - dot(v, d)) * 5 + traction))
-      add(f.drive, d, power * purchase)
+      add(f.drive, d, power * purchase * (1 - wet))
       add(v, f.drive, DT)
     } else {
       // Velocity leads the camera and scout in flight, with a small wind
@@ -425,7 +450,7 @@ export class Simulation {
         az = v.z - this.wind.z * p.spread * 0.78
       const confidence = smooth(1.25, 4, Math.hypot(ax, az))
       const yawRate = clamp(6 * angle(Math.atan2(ax, -az) - p.yaw), -2.05, 2.05)
-      p.yaw = angle(p.yaw + DT * confidence * yawRate)
+      p.yaw = angle(p.yaw + DT * mix(confidence * yawRate, 1.98 * p.turn, wet))
     }
 
     // Strang split for ballistic motion. Ground impulses are tangent
@@ -438,7 +463,22 @@ export class Simulation {
     // apply boot propulsion, static friction or a walking animation.
     const wall = !p.grounded && p.clearance < 0.00001 && n.y < 0.46 && dot(v, n) <= 0.012
     if (!p.grounded && !wall) v.y -= s.gravity * DT * 0.5
-    aerodynamics(w, p, this.wind, v, pitchInput, f.lift, f.drag)
+    aerodynamics(w, p, this.wind, v, pitchInput, f.lift, f.drag, 1 - wet)
+    if (wet)
+      swim(
+        s,
+        wet,
+        p.yaw,
+        p.tune,
+        drive,
+        input.brake,
+        !!input.jump,
+        this.wind,
+        v,
+        f.buoyancy,
+        f.stroke,
+        f.resistance,
+      )
     let support = false
     if (p.grounded || wall) {
       const aeroN = dot(v, n) / DT
@@ -459,7 +499,7 @@ export class Simulation {
       const load = s.gravity * n.y + curve - aeroN
       const separation = -0.5 * load * 0.08 ** 2
       const reaction = Math.max(0, load)
-      if (separation <= 0.002) {
+      if (separation <= 0.002 && !(wet > 0.52 && load < -0.01)) {
         support = true
         const grip = this.surface.grip
         const brake = (input.brake ? 1 : Math.max(0, -drive)) * smooth(0.48, 0.79, n.y)
@@ -547,6 +587,9 @@ export class Simulation {
       support = false
     }
     p.grounded = support
+    // The force boundary is instantaneous. Let the cloth drain and the
+    // camera and sound settle a fraction later as they cross it.
+    p.immersion = approach(p.immersion, immersed(this.sea, p.y), 17, DT)
     p.airTime = support ? 0 : p.airTime + DT
     p.vx = v.x
     p.vy = v.y
@@ -576,7 +619,8 @@ export class Simulation {
     const rightX = Math.cos(p.yaw),
       rightZ = Math.sin(p.yaw)
     const lateral = (rightX * force.x + rightZ * force.z) / s.gravity
-    const pressure = (support ? length(f.contact) : length(f.lift)) / s.gravity
+    const pressure =
+      (support ? length(f.contact) : length(f.lift) + 0.46 * length(f.resistance)) / s.gravity
     p.lateral = approach(p.lateral, clamp(lateral, -2.5, 2.5), 10, DT)
     // Drop into a sustained cut only when the edge can support the
     // lean. The feet transfer weight before the body settles into it.

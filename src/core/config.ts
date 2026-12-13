@@ -7,6 +7,7 @@ const surfaceLaws = {
   precipitation: [0, 1],
   salinity: [0, 1],
   geothermal: [0, 1],
+  tide: [0, 280],
 } as const
 // SI units. Wind bearing is the direction air moves toward, clockwise from -Z.
 export const ranges = {
@@ -55,6 +56,7 @@ export const defaults: Record<Family, Signature> = {
     precipitation: 0.88,
     salinity: 0.81,
     geothermal: 0,
+    tide: 0,
   },
   wind: {
     version: 2,
@@ -80,6 +82,7 @@ export const defaults: Record<Family, Signature> = {
     precipitation: 0.16,
     salinity: 0.04,
     geothermal: 0,
+    tide: 0,
   },
 }
 export function signature(value: unknown): Signature {

@@ -159,6 +159,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)
   const wing = game.land.world.wing > 0.5
+  const sea = game.land.world.sea > 1
   const slideY = trim.interpolate({ inputRange: [0, 1], outputRange: [p.rail / 2, -p.rail / 2] })
   const direction = arrow.interpolate({
     inputRange: [-Math.PI, Math.PI],
@@ -232,7 +233,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
             { left: p.slider - 24, top: p.center - p.rail / 2 - 34, height: p.rail + 68 },
           ]}
         >
-          <Text style={styles.label}>{wing ? 'OPEN' : 'GRIP'}</Text>
+          <Text style={styles.label}>{sea ? 'RISE' : wing ? 'OPEN' : 'GRIP'}</Text>
           <View style={[styles.line, { height: p.rail }]} />
           <View style={[styles.fill, { height: p.rail }]}>
             <Animated.View
@@ -284,9 +285,9 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
               <Path d="M3 11H22" strokeWidth={1.5} />
             </Svg>
           </Animated.View>
-          <Text style={styles.label}>{wing ? 'TUCK' : 'DRIFT'}</Text>
+          <Text style={styles.label}>{sea ? 'DIVE' : wing ? 'TUCK' : 'DRIFT'}</Text>
         </View>
-        <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump />
+        <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump water={sea} />
         <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} />
       </View>
     </View>
@@ -302,12 +303,14 @@ function Action({
   radius,
   pressed,
   jump,
+  water,
 }: {
   x: number
   y: number
   radius: number
   pressed: Animated.Value
   jump?: boolean
+  water?: boolean
 }) {
   return (
     <Animated.View
@@ -347,7 +350,7 @@ function Action({
           <Path d="M5 4Q0 11 5 18 M25 4Q30 11 25 18 M11 16V6 M19 16V6" strokeWidth={2.8} />
         )}
       </Svg>
-      <Text style={styles.label}>{jump ? 'JUMP' : 'BRAKE'}</Text>
+      <Text style={styles.label}>{jump ? (water ? 'KICK' : 'JUMP') : 'BRAKE'}</Text>
     </Animated.View>
   )
 }

@@ -82,7 +82,7 @@ fn disk(d:vec3f,sun:vec3f,day:f32,f:f32)->vec3f {
 `
 const skyCode =
   `
-fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:vec4f) -> vec3f {
+fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:vec4f,eye:vec3f,media:vec2f) -> vec3f {
   let d=normalize(dir);
   let h=max(d.y,0.);
   let loom=climate.x;
@@ -106,7 +106,13 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,skyTex:vec4f,wisp:ve
   let brume=smoothstep(.556,.661,wisp.r+.08*(skyTex.g-.5));
   c=mix(c,warm*(.18+.82*day),brume*clear*.20);
   c=mix(c,tint*(.16+.84*day),cloud*(.77+.22*loom));
+  let heat=media.y;
+  let copper=mix(vec3f(1.,.616,.285),vec3f(.138,.061,.17),smoothstep(.0,.59,h+.037*form));
+  c=mix(c,copper+(.161*rim+.095*high)*clear+.24*sun.y+.019*skyTex.z,.83*heat);
   c+=disk(d,sun,day,f);
+  let under=step(.01,media.x)*smoothstep(.0,1.08,media.x-eye.y);
+  let sea=mix(vec3f(.018,.226,.32),vec3f(.6,.958,.906),smoothstep(.0,.93,h+.14*skyTex.g));
+  c=mix(c,sea+warm*.39*pow(f,11.),under);
   let stargrid=d.xz*410./(.9+h);
   let stars=step(.994,rand2(floor(stargrid)))*(1.-smoothstep(.0,.32,length(fract(stargrid)-.5)));
   c+=(1.-day)*stars*smoothstep(.04,.31,h)*(1.-cloud);
@@ -381,6 +387,35 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let light=washSky(max(d.y,0.),loom,day,f,sun.y)+disk(d,sun,day,f);
     c=mix(c,light,far);
   }
+  // Absorb light over the length of the ray that is actually in liquid,
+  // then add light returned from particles along it. A submerged canyon
+  // viewed from its rim and the same canyon seen by a diver share this path.
+  let sea=0.;
+  if (sea>.01){
+    let depth=max(0.,sea-p.y);
+    let lens=max(0.,sea-eye.y);
+    let waterDist=dist*clamp(max(depth,lens)/max(.001,abs(p.y-eye.y)),0.,1.);
+    let absorption=exp(-waterDist*vec3f(.061,.018,.012));
+    let silt=mix(vec3f(.012,.111,.251),vec3f(.019,.683,.662),clamp(.65+.83*d.y-.009*lens,0.,1.));
+    let caustic=p.xz+sun.xz*depth*.72;
+    let swell=sin(.48*caustic.x+.2*caustic.y+3.1*wash+.56*climate.w)+
+       .69*cos(.43*caustic.y-.73*caustic.x-.79*climate.w);
+    let line=abs(.69*swell+.73*sin(caustic.y*.77+1.23*wash+.59*climate.w+.48*caustic.x)+.31*chip);
+    let net=1.-smoothstep(.0,.051+min(.18,fwidth(line)),line);
+    let bottom=smoothstep(.0,.91,depth);
+    let refraction=clearSun*day*bottom*exp(-depth*.032)*(.61*net+.132*max(0.,swell));
+    let channel=normalize(vec3f(sun.x*.71,.74+sun.y*.22,sun.z*.71));
+    let sunward=clamp(dot(channel,d),.0,1.);
+    let flood=dot(d,normalize(vec3f(-channel.z,.0,channel.x)))/(.7+abs(d.y));
+    let stream=sin(21.*flood+.16*climate.w+.21*eye.x)+.42*cos(37.*flood+.081*eye.z-.22*climate.w);
+    let beam=smoothstep(.51,1.27,stream)+.4*smoothstep(.72,.93,cos(81.*flood+.19*climate.w));
+    let luminous=(.033+.117*beam+.193*sunward)*max(.0,d.y+.58)*smoothstep(.0,18.,lens);
+    let rockTint=mix(vec3f(.146,.688,.725),vec3f(.46,1.,.876),crisp);
+    let material=mix(c,c*rockTint+.044*grainIce,bottom*.71)+refraction*vec3f(.53,.71,.47);
+    c=mix(silt*(.44+.56*day),material,absorption)+vec3f(.48,.96,.79)*luminous*day;
+    let surf=(1.-smoothstep(.0,.24,abs(p.y-sea)+.15*wash))*(1.-smoothstep(62.,168.,dist));
+    c=mix(c,vec3f(.87,1.,.91),.54*surf);
+  }
   c+=grain*.047;
   let cell=fract(p.xz/(${CELLS}.*a.w));
   let cellEdge=min(cell,1.-cell);
@@ -403,6 +438,7 @@ export class Pigments {
   readonly sun = uniform(new Vector3())
   readonly climate = uniform(new Vector4())
   readonly chemistry = uniform(new Vector4())
+  readonly media = uniform(new Vector2())
   readonly wind = uniform(new Vector3())
   readonly vapor = uniform(new Vector3())
   readonly debug = uniform(new Vector2())
@@ -427,6 +463,8 @@ export class Pigments {
       screenUV,
       texture(this.print, uv),
       texture(this.print, uv.mul(vec2(1.7, 5.1))),
+      cameraPosition,
+      this.media,
     )
     this.dome = new Mesh(new SphereGeometry(1, 36, 22), sky)
     this.dome.frustumCulled = false
@@ -435,6 +473,7 @@ export class Pigments {
     this.reflected = this.ground(null, true)
     const { temperature, precipitation, salinity, geothermal } = world.spec
     this.chemistry.value.set(temperature, precipitation, salinity, geothermal)
+    this.media.value.set(world.sea, smooth(0.19, 0.89, geothermal))
     this.sun.value.copy(world.sun)
     this.wind.value.copy(world.air).multiplyScalar(world.spec.wind)
   }
@@ -510,6 +549,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       // would evaluate both sets of terrain chemistry on some backends.
       rockCode
         .replace('let loom=climate.x;', `let loom=${(1 - this.world.glacial).toFixed(4)};`)
+        .replace('let sea=0.;', `let sea=${this.world.sea.toFixed(5)};`)
         .replace(
           'let heat=0.;',
           `let heat=${smooth(0.19, 0.89, this.world.spec.geothermal).toFixed(4)};`,

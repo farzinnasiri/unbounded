@@ -146,7 +146,7 @@ export class Clouds {
         const rng = random(cell(w.spec.seed + 617, i, j))
         const ox = (i + 0.13 + 0.74 * rng()) * side,
           oz = (j + 0.13 + 0.74 * rng()) * side
-        const base = (0.29 + 1.23 * rng()) * w.heightScale + 14
+        const base = Math.max(w.sea + 14, (0.29 + 1.23 * rng()) * w.heightScale + 14)
         if (w.height(ox, oz) > base + 22) continue
         w.windAt(ox, base, oz, wind)
         const humidity = clamp(0.38 * w.spec.density + 0.077 * wind.y - 0.34)

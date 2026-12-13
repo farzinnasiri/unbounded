@@ -14,7 +14,7 @@ import { type Pigments, shader, noiseCode } from './materials'
 // seam follows the warp and the solar mark stays on the moving cloth.
 const inkCode =
   `
-fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32)->vec3f {
+fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32,point:vec3f,media:vec2f)->vec3f {
  let u=cut.x;
  let t=cut.y;
  let wing=air.x;
@@ -81,7 +81,11 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
  }
  let dry=step(.987,fleck)*smoothstep(.42,.79,tooth);
  let c=max(vec3f(.015),pigment+grain+light+dry*vec3f(.22,.172,.143));
- let illuminated=c*mix(vec3f(.69,.75,.9),vec3f(1.),climate.y);
+ let submerged=step(.01,media.x)*smoothstep(-.02,.16,media.x-point.y);
+ let caustic=.5+.5*sin(point.z*2.7+point.x*4.3+1.37*climate.w+.88*tooth);
+ let water=vec3f(.072,.139,.169)+vec3f(.82,.83,.93)*c+.103*caustic*caustic*caustic;
+ let glow=media.y*(1.-smoothstep(.0,4.,point.y))*(.77+.23*tooth);
+ let illuminated=mix(c,water,submerged)*mix(vec3f(.69,.75,.9),vec3f(1.),climate.y)+vec3f(.14,.041,.013)*glow;
  return toLinear(mix(illuminated,illuminated*vec3f(.77,.715,.94)+vec3f(.009,.021,.057),eclipse));
 }
 ` + noiseCode
@@ -132,6 +136,8 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
       palette.fabric,
       varying(palette.atlas.sunlight.at(positionWorld).x),
       this.style,
+      positionWorld,
+      palette.media,
     )
     g.setAttribute('position', new BufferAttribute(this.pos, 3))
     g.setAttribute('dye', new BufferAttribute(this.dyes, 3))

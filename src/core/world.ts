@@ -1,3 +1,4 @@
+import { liquidLevel } from './fluid'
 import { classify, surface, type Surface } from './surface'
 import { type Signature, signature } from './config'
 import { PI, TAU, type V3, cell, clamp, mix, random, set, smooth, unit, v3 } from './math'
@@ -34,6 +35,7 @@ export class World implements Environment {
   readonly wing: number
   readonly glacial: number
   readonly mirror: boolean
+  readonly sea: number
   readonly streams: boolean
   private readonly ground = surface()
   readonly heightScale: number
@@ -58,7 +60,8 @@ export class World implements Environment {
       0.86,
       s.salinity * 0.94 + (1 - smooth(-7, 9, s.temperature)) * 0.74 + 0.28 * s.precipitation,
     )
-    this.mirror = s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83
+    this.sea = liquidLevel(s)
+    this.mirror = this.sea <= 0.01 && s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83
     this.streams = s.density * s.lift > 0.48 && s.wind + s.convection > 1
     this.heating = s.convection * (0.15 + 0.85 * smooth(-0.12, 0.65, this.sun.y))
     this.wing = smooth(0.25, 1.65, s.density * s.lift)
@@ -240,6 +243,21 @@ export class World implements Environment {
       vent *= Math.min(14, s.convection) * reach
     }
     const vertical = vent + thermal + 1.65 * climb * reach + 0.093 * wave * s.wind
+    // Momentum transfers through the interface and decays with depth.
+    // Deflection at the seabed lifts a current just as wind follows a ridge.
+    if (this.sea > 0 && y < this.sea + 0.31) {
+      const depth = this.sea - y
+      const part = smooth(-0.31, 1.15, depth)
+      const transfer = 0.31 / (1 + Math.max(0, depth) * 0.036)
+      wx *= mix(1, transfer, part)
+      wz *= mix(1, transfer, part)
+      return set(
+        out,
+        wx,
+        mix(vertical, transfer * (0.87 * climb * reach + 0.37 * thermal + 0.057 * wave * s.wind), part),
+        wz,
+      )
+    }
     return set(out, wx, vertical, wz)
   }
 
@@ -251,12 +269,14 @@ export class World implements Environment {
     let best = -Infinity,
       result = { x: 0, y: this.height(0, 0), z: 0, yaw: 0 }
     const air = this.wing > 0.5
+    const submerged = this.sea > 4
     for (let i = 0; i < 380; i++) {
       const x = Math.round((rng() - 0.5) * 1400),
         z = Math.round((rng() - 0.5) * 1400)
       const y = this.height(x, z)
       this.normal(x, z, n)
-      if (n.y < (air ? 0.984 : 0.972) || (!air && y > 1)) continue
+      if (submerged ? this.sea - y < 3.75 || n.y < 0.59 : n.y < (air ? 0.984 : 0.972) || (!air && y > 1))
+        continue
       this.windAt(x, y + 3, z, wind)
       for (let j = 0; j < 10; j++) {
         const yaw = ((j + rng() * 0.4) * TAU) / 10
@@ -267,7 +287,22 @@ export class World implements Environment {
           right = sample(105, 63),
           front = sample(125)
         let score = 0
-        if (air) {
+        if (submerged) {
+          // Start inside a current, with room for a diving stroke and
+          // an unobstructed ascent. Reward underwater headlands nearby.
+          const level = this.sea
+          const depth = level - y
+          const clearing = Math.min(level - sample(12), level - sample(33), level - sample(67))
+          const ridge = Math.max(sample(42, -23), sample(42, 23))
+          score =
+            2.3 * Math.min(26, clearing) +
+            Math.min(40, depth) -
+            0.4 * Math.abs(depth - 38) +
+            0.62 * Math.min(51, ridge - y) -
+            0.7 * Math.max(0, ridge - level - 4) +
+            wind.x * fx +
+            wind.z * fz
+        } else if (air) {
           const ridge = Math.max(0, sample(4) - y, sample(9) - y, sample(16) - y, sample(30) - y)
           const channel = Math.min(left, right) * 0.42 + Math.max(left, right) * 0.17
           const tail = wind.x * fx + wind.z * fz
@@ -305,7 +340,7 @@ export class World implements Environment {
         }
         if (score > best) {
           best = score
-          result = { x, y, z, yaw }
+          result = { x, y: submerged ? this.sea - Math.min(11.25, (this.sea - y) * 0.57) : y, z, yaw }
         }
       }
     }

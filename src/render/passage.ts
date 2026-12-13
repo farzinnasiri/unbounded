@@ -227,6 +227,14 @@ const dustCode = `
 fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
   let streak=step(1.5,style.x);
   let fire=clamp(style.x-2.*streak,0.,1.);
+  if(style.x< -2.5){
+    let u=q*vec2f(.98,1.05);
+    let r=length(u);
+    let shell=(1.-smoothstep(.72,1.,r))*(.089+.66*smoothstep(.43,.88,r));
+    let shine=1.-smoothstep(.05,.4,length(u-vec2f(-.37,.48)));
+    let c=mix(vec3f(.041,.61,.77),vec3f(.87,1.,.945),.42+.45*q.y+shine);
+    return vec4f(c*(.36+.7*climate.y),alpha*min(1.,shell+shine));
+  }
   if(style.x<-.5){
     let fleck=fract(sin(dot(floor(screen*vec2f(725.,1713.)),vec2f(32.3,124.87)))*137.843);
     let r=length(q*vec2f(1.03,.82));
@@ -326,6 +334,36 @@ class Flecks {
       // A hard, almost vertical touchdown still displaces salt or dust.
       const emission = Math.max(s.foot, s.shock)
       if (age < 0) continue
+      // Pockets of air leave the cloth on a stroke, then rise at their
+      // own speed while a local current carries the trail sideways.
+      if (s.swim > 0.04) {
+        const pressure = smooth(0.6, 9.3, Math.hypot(s.speed, s.vy))
+        const surge =
+          smooth(1.3, 7.5, Math.abs(s.vy)) *
+          (1 - smooth(0.11, 1.61, Math.abs(this.world.sea - s.y - 0.62)))
+        const amount = pressure + 0.82 * s.retune + surge * 1.6
+        const batch = 1 + Math.min(10, Math.floor(3.1 * amount))
+        for (let k = 0; k < batch; k++) {
+          const h = hash(seed + Math.imul(s.tick, 0x382cd) + k * 1213)
+          const u = (h & 1023) / 1024,
+            v = ((h >>> 10) & 1023) / 1024,
+            f = ((h >>> 20) & 1023) / 1024
+          if (u > 0.08 + amount * 0.75) continue
+          const sign = h & 0x40000000 ? -1 : 1
+          const side = sign * (0.09 + 0.071 * v + (k % 2 ? 0.56 * s.fabric : 0) + age * (f + 0.28))
+          const drift = 0.32 + 0.5 * u + age * (0.5 + v)
+          const x = s.x + side * s.sx + drift * s.sz + age * s.wx * 0.75
+          const z = s.z + side * s.sz - drift * s.sx + age * s.wz * 0.75
+          let y = s.y + 0.26 + 0.75 * v + age * (0.4 + 1.66 * f + s.wy * 0.63)
+          const spray = surge > 0.085 && k >= 3
+          if (spray)
+            y = this.world.sea + age * (0.52 + f * surge * 4.6 - 0.5 * age * this.world.spec.gravity)
+          else if (y >= this.world.sea) continue
+          const opacity = (1 - smooth(0.095, 0.417, age)) * (spray ? surge : s.swim) * (0.46 + 0.44 * v)
+          this.put(x, y, z, (0.017 + 0.039 * f) * (1 + 0.43 * age), spray ? 0 : -3, opacity)
+        }
+        continue
+      }
       // An adjustment frees a little dust from the boots or the loaded
       // hem. Wind carries it away from where the gesture happened.
       if (s.retune > 0.06 && age < 0.29) {
