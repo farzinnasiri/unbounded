@@ -229,7 +229,7 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f,pack:f32,level:f32)->
 
 const rockCode =
   `
-fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:f32,impact:vec4f,
+fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,screen:vec2f,reflected:vec3f,debug:vec2f,phase:f32,pitch:f32,scout:vec4f,castWeightHere:vec2f,impact:vec4f,
    patinaTex:vec4f,surfaceGrain:vec4f,hatch:vec4f,clouds:vec4f,leftSole:vec3f,rightSole:vec3f,faceX:vec4f,faceZ:vec4f,shade:vec2f,damp:vec4f,cover:vec4f,track:vec2f,localUV:vec2f,optic:vec4f,stoneKey:u32,ink:texture_2d<f32>,inkSampler:sampler) -> vec3f {
   let dir=p-eye;
   let dist=length(dir);
@@ -600,9 +600,10 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     }
     let attenuation=smoothstep(-.08,.16,sun.y)*smoothstep(-1.93,-1.47,gap)*
       (1.-smoothstep(15.,34.,gap))/(1.+max(0.,gap)*.152);
-    let penumbra=castWeightHere*attenuation*(.12+.88*clearSun);
+    let penumbra=castWeightHere.x*attenuation*(.12+.88*clearSun);
     c*=1.-vec3f(.73,.56,.45)*clamp(.74*occlude+.45*penumbra,0.,.82);
   }
+  c*=1.-castWeightHere.y*vec3f(.61,.47,.35);
   c*=mix(vec3f(.225,.335,.516),vec3f(1.),day);
   c+=vec3f(.092,.012,-.066)*(1.-smoothstep(.18,.6,sun.y))*day;
   c=mix(c,vec3f(1.12,.112+.756*ember*ember,.012+.35*ember*ember*ember)+.054*flux,ember);
@@ -652,7 +653,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let mineral=mix(vec3f(.29,.384,.761),vec3f(1.),.26+.74*clearSun);
     let glaze=clearSun*day*bottom*exp(-depth*.044)*(.54*net+.22*max(0.,swell));
     let reef=clamp(bottom*smoothstep(.41,2.,depth),0.,1.);
-    let stoneLight=floor*mineral*(.36+.64*day);
+    let stoneLight=floor*mineral*(.36+.64*day)*(1.-castWeightHere.y*vec3f(.79,.62,.47));
     let material=mix(c,stoneLight,reef)+(.69*refraction+.46*glaze)*vec3f(.75,.92,.72);
     // The wet band climbs the face with the incident swell.
     // The projected footprint keeps the pale edge legible at range.
@@ -838,7 +839,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
     const paperMap = texture(this.print)
     const mark = shader<'vec4'>(
       `
-fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3f) -> vec4f {
+fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3f,center:vec4f,crown:f32) -> vec4f {
   var track=vec4f(0.);
   if(max(abs(uv.x),abs(uv.y))<.495) {
     track=textureSampleLevel(map,s,uv+.5,0.);
@@ -847,14 +848,19 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
   let base=p.xz-person.xy+gap*sun.xz/max(.33,sun.y);
   var shade=0.;
   if(gap> -1.93 && gap<34. && dot(base,base)<64.) {
-    let v=base/36.+.5;
+    let v=base/36.+vec2f(.25,.5);
     let r=(max(gap,0.)*.034+.024)/36.;
     shade=.25*(textureSampleLevel(map,s,v+r*vec2f(-.78,-.46),0.).b
       +textureSampleLevel(map,s,v+r*vec2f(.46,-.78),0.).b
       +textureSampleLevel(map,s,v+r*vec2f(.78,.46),0.).b
       +textureSampleLevel(map,s,v+r*vec2f(-.46,.78),0.).b);
   }
-  return vec4f(track.rg,shade,track.a);
+  var root=0.;
+  let local=p.xz-round(center.xy*6.)/6.;
+  if(crown<.5 && dot(local,local)<900.){
+    root=textureSampleLevel(map,s,local/128.+vec2f(.75,.5),0.).b;
+  }
+  return vec4f(mix(track.r,track.a,crown),track.g,shade,root);
 }`,
       plate,
       sampler(plate),
@@ -862,6 +868,8 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       localUV,
       this.scout,
       this.sun,
+      region,
+      float(arch ? 1 : 0),
     )
     const s = this.world.spec
     const dry = s.precipitation <= 0.18 && s.precipitation + 0.22 * s.salinity <= 0.21
@@ -904,7 +912,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       arch ? float(0) : varying(float(t)),
       arch ? float(0.25) : varying(surface.field.w),
       this.scout,
-      mark.b,
+      mark.ba,
       this.impact,
       broad,
       grain,
@@ -917,7 +925,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       this.atlas.sunlight.at(positionWorld),
       damp,
       phases,
-      arch ? vec2(mark.a, mark.g) : mark.rg,
+      mark.rg,
       localUV,
       this.optics,
       uniform(s.seed, 'uint'),

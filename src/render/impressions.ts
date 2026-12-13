@@ -19,6 +19,7 @@ import { attribute, positionGeometry, uniform, varying, modelWorldMatrix, vec4 }
 import { MARKS, type Marks } from '../core/marks'
 import { HZ } from '../core/time'
 import { shader, type Pigments } from './materials'
+import type { Littoral } from './littoral'
 import type { Traveler } from './traveler'
 
 // Draw each scratch once onto a small overhead field sampled by printRock.
@@ -75,6 +76,8 @@ export class Impressions {
   private readonly ink = new InstancedBufferAttribute(new Float32Array(MARKS * 4), 4).setUsage(
     DynamicDrawUsage,
   )
+  private roots?: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
+  private shore?: Littoral
   private caster?: Mesh
   private readonly castMaterial = new MeshBasicNodeMaterial({
     depthWrite: false,
@@ -114,7 +117,8 @@ export class Impressions {
   // real wrists, boots, hat and cloth along the sun into a small portion
   // of it. Reuse the live vertex and index buffers, including their depth
   // corrections. The terrain reads this plate along the same light ray.
-  bind(traveler: Traveler, palette: Pigments) {
+  bind(traveler: Traveler, palette: Pigments, shore: Littoral) {
+    this.bindRoots(shore, palette)
     const m = this.castMaterial
     const model = traveler.mesh
     m.vertexNode = shader<'vec4'>(
@@ -122,7 +126,7 @@ export class Impressions {
 fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
   let local=(rotation*vec4f(p,0.)).xyz;
   let plane=local.xz-sun.xz/max(.33,sun.y)*(local.y+.012);
-  return vec4f(plane*vec2f(2.,-2.)/36.,.5,1.);
+  return vec4f(plane*vec2f(2.,-2.)/36.-vec2f(.5,0.),.5,1.);
 }`,
       model.material.positionNode!,
       modelWorldMatrix,
@@ -133,6 +137,61 @@ fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
     this.caster.frustumCulled = false
     this.scene.add(this.caster)
   }
+  // The left half of B holds the traveler. The other half holds soft
+  // ambient contacts for the visible shore. Both use the same max pass.
+  // Borrow the exact roots from the instanced plant draw. No separate
+  // CPU shadow list, texture or readback is needed.
+  private bindRoots(shore: Littoral, palette: Pigments) {
+    const g = new InstancedBufferGeometry()
+    const source = shore.mesh.geometry
+    g.setAttribute('position', this.geometry.getAttribute('position'))
+    g.setIndex(this.geometry.index)
+    g.setAttribute('anchor', source.getAttribute('anchor'))
+    g.setAttribute('clump', source.getAttribute('clump'))
+    const m = this.castMaterial.clone()
+    const root = attribute('anchor', 'vec4'),
+      local = attribute('clump', 'vec4')
+    m.vertexNode = shader<'vec4'>(
+      `
+fn footing(unit:vec3f,root:vec4f,local:vec4f,region:vec4f)->vec4f{
+  let origin=round(region.xy*6.)/6.;
+  let base=root.xz-origin;
+  let reach=length(base);
+  if(reach>29.5 || root.w<.19){return vec4f(2.,2.,.5,1.);}
+  let halfSpan=min(2.07,.24+root.w*select(.49,.69,local.z==5.));
+  let corner=(unit.xy*2.-1.)*halfSpan;
+  return vec4f((base+corner)*vec2f(2.,-2.)/128.+vec2f(.5,0.),.5,1.);
+}`,
+      positionGeometry,
+      root,
+      local,
+      this.region,
+    )
+    m.colorNode = shader<'vec4'>(
+      `
+fn cover(uv:vec2f,root:vec4f,local:vec4f,region:vec4f,sun:vec3f)->vec4f{
+  let q=uv*2.-1.;
+  let tuft=local.z==0.;
+  let tide=local.z==2. || local.z==3. || local.z==5.;
+  let shape=q+sun.xz*select(.24,.17,tide);
+  let dark=1.-smoothstep(.056,.57,length(q));
+  let shade=1.-smoothstep(.06,.77,length(shape));
+  let contact=dark*.57+shade*.48;
+  let range=1.-smoothstep(19.2,29.3,distance(root.xz,region.xy));
+  let weight=smoothstep(.19,.89,root.w)*range*select(.92,.66,tuft);
+  return vec4f(0.,0.,weight*contact,0.);
+}`,
+      varying(positionGeometry.xy),
+      root,
+      local,
+      this.region,
+      palette.sun,
+    )
+    this.roots = new Mesh(g, m)
+    this.roots.frustumCulled = false
+    this.scene.add(this.roots)
+    this.shore = shore
+  }
   update(m: Marks, x: number, z: number, seconds: number, traveler: Traveler, clearance: number) {
     const t = seconds * HZ
     const prints = m.count > 0 && m.expires >= t
@@ -140,7 +199,11 @@ fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
       this.caster.quaternion.copy(traveler.mesh.quaternion)
       this.caster.visible = traveler.world.sun.y > 0 && clearance < 38
     }
-    this.visible = prints || !!this.caster?.visible
+    if (this.roots && this.shore) {
+      this.roots.geometry.instanceCount = this.shore.mesh.geometry.instanceCount
+      this.roots.visible = this.roots.geometry.instanceCount > 0
+    }
+    this.visible = prints || !!this.caster?.visible || !!this.roots?.visible
     if (!this.visible) {
       this.geometry.instanceCount = 0
       return
@@ -182,6 +245,10 @@ fn caster(p:vec3f,rotation:mat4x4f,sun:vec3f)->vec4f{
     this.scene.clear()
     this.material.dispose()
     this.castMaterial.dispose()
+    if (this.roots) {
+      this.roots.geometry.dispose()
+      this.roots.material.dispose()
+    }
     this.geometry.dispose()
     this.plate.dispose()
   }

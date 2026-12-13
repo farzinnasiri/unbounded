@@ -67,12 +67,12 @@ export class Landscape {
     const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas, this.impressions))
     this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
-    this.impressions.bind(this.traveler, m)
     if (world.arches) {
       this.arches = new Arches(world.arches, m)
       this.scene.add(this.arches.root)
     }
     this.littoral = new Littoral(world, m)
+    this.impressions.bind(this.traveler, m, this.littoral)
     this.scene.add(this.littoral.mesh)
     this.passage = new Passage(world, m)
     if (world.sea > 0.01) {
