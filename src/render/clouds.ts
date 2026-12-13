@@ -57,17 +57,18 @@ fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  let r=clamp(.24+.54*bounce+.43*q.y+.29*speck+.074*fleck,.0,1.);
  let thin=1.-smoothstep(.0,.13,body);
  let rim=thin*smoothstep(.45,.87,bounce);
- let milk=smoothstep(.43,.58,r);
- var c=mix(vec3f(.025,.355,.532),vec3f(.37,.839,.778),smoothstep(.09,.55,r));
- c=mix(c,vec3f(.922,.939,.719),.84*milk);
- c=mix(c,vec3f(1.,.895,.554),.98*rim+.27*smoothstep(.66,.93,r));
- c=mix(c,vec3f(.41,.736,.753),.68*smoothstep(121.,440.,d));
+ let milk=smoothstep(.405,.458,r);
+ let moon=smoothstep(.19,.254,r);
+ var c=mix(vec3f(.135,.486,.627),vec3f(.538,.81,.799),moon);
+ c=mix(c,vec3f(1.02,.939,.749),milk);
+ c=mix(c,vec3f(1.,.965,.821),.73*rim+.23*smoothstep(.68,.74,r));
+ c=mix(c,vec3f(.627,.831,.794),.41*smoothstep(151.,440.,d));
  let steam=mix(vec3f(.207,.043,.115),vec3f(1.,.733,.457),r);
- c+=max(0.,c.b-c.r)*(optic.x*vec3f(.34,-.25,.04)+optic.y*vec3f(.45,-.04,-.15));
+ c+=max(0.,c.b-c.r)*(optic.x*vec3f(.09,.011,.071)+optic.y*vec3f(.45,-.04,-.15));
  c=mix(c,steam+.198*rim,media.y);
  let luma=mix(vec3f(.072,.086,.2),vec3f(1.),t.y);
- let alpha=smoothstep(-.16,.09,body)*(.56+.44*v)*life.z;
- return vec4f(c*luma*mix(vec3f(1.),vec3f(.35,.68,.88),shade),alpha*near*window);
+ let alpha=smoothstep(-.025,.016+fwidth(body),body)*(.86+.14*v)*life.z;
+ return vec4f(c*luma*mix(vec3f(1.),vec3f(.58,.794,.911),shade),alpha*near*window);
 }
 `
 const side = 137,
@@ -157,7 +158,7 @@ export class Clouds {
         w.windAt(ox, base, oz, wind)
         const humidity = clamp(0.38 * w.spec.density + 0.077 * wind.y - 0.34)
         if (rng() > humidity) continue
-        const size = 19 + 27 * rng()
+        const size = 24 + 29 * rng()
         const phase = rng() * 6
         const len = Math.hypot(wind.x, wind.z) || 1
         const count = quality === 'ultra' ? 9 : quality === 'balanced' ? 6 : 4
@@ -167,8 +168,8 @@ export class Clouds {
           const scale = (k === 0 ? 1.12 : 0.45 + 0.29 * rng()) * size
           const px = ox + (wind.x * along - wind.z * across) / len,
             pz = oz + (wind.z * along + wind.x * across) / len
-          const height = scale * (k === 0 ? 0.34 : 0.32 + 0.39 * rng())
-          const py = base + (k === 0 ? 0 : height * 0.35 + size * 0.28 * rng()) + along * wind.y * 0.016
+          const height = scale * (k === 0 ? 0.205 : 0.29 + 0.32 * rng())
+          const py = base + (k === 0 ? 0 : height * 0.33 + size * 0.21 * rng()) + along * wind.y * 0.016
           this.center.set([px, py, pz, scale], at)
           this.life.set([height, phase + rng() * 0.83, humidity * (0.43 + 0.39 * rng()), wind.y], at)
           this.flow.set([wind.x, wind.z, ox, oz], at)

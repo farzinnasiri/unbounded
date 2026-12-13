@@ -26,6 +26,7 @@ export class ChaseCamera {
   private sidelong = 0
   private readonly archCamera = new ArchCamera()
   private dive = 0
+  private crest = 0
   private jumpLag = 0
   private readonly ground = { x: 0, y: 1, z: 0 }
   private fresh = true
@@ -75,7 +76,8 @@ export class ChaseCamera {
     const c = this.lens
     const follow = (a: number, b: number, k: number) => (this.fresh || dt < 0 ? b : approach(a, b, k, dt))
     c.aspect = aspect
-    c.far = Math.max(2200, o.distance * 2.7)
+    const skyHeight = Math.max(0, (this.manual?.eye.y ?? p.y) - 205)
+    c.far = Math.max(2200, o.distance * 2.7, 2130 + 1.48 * skyHeight)
     if (this.manual) {
       c.position.copy(this.manual.eye)
       this.target.copy(this.manual.target)
@@ -101,6 +103,15 @@ export class ChaseCamera {
     // changes the canopy, not the camera's distance to the traveler.
     const drop = clamp(-1.5 * p.pitch + 0.16 * p.trim, -1, 1) * flight
     this.dive = follow(this.dive, reduced ? 0 : drop, 6.8)
+    // A tangent chase would look straight through the ankles toward
+    // the head. Rise above the flight line on a committed plunge, then
+    // unfold behind the shoulders as the canopy catches. Close to a
+    // racing surface keep the longer view needed to read the next lip.
+    const tip = smooth(0.13, 0.79, p.trim) * smooth(3, 13, -p.vy)
+    const free = smooth(0.48, 1.94, p.clearance / Math.max(4, -p.vy))
+    const plunge = flight * (1 - p.immersion) * tip * free
+    const swim = p.immersion * (1 - p.planing) * smooth(0.1, 0.95, p.airborneBlend)
+    this.crest = follow(this.crest, reduced ? 0 : plunge, 4.1)
     const rush = reduced ? 0 : clamp(p.surge, -1, 1)
     const heading = Math.atan2(p.vx, -p.vz)
     const drift = clamp(angle(heading - p.yaw), -0.8, 0.8) * smooth(1, 10, Math.hypot(p.vx, p.vz))
@@ -113,7 +124,8 @@ export class ChaseCamera {
       aheadYaw,
       Math.abs(aheadYaw) > Math.abs(this.sidelong) ? 8.5 : 1.65,
     )
-    const desired = trailYaw + this.sidelong
+    const shoulder = reduced ? 0 : swim * 0.331 + this.crest * 0.151
+    const desired = trailYaw + this.sidelong + shoulder
     const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
     const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
     const advance = clamp(orbit, -limit, limit)
@@ -134,7 +146,13 @@ export class ChaseCamera {
       fz = -Math.cos(bearing)
     this.boom = follow(
       this.boom,
-      -0.395 * fast + 0.69 * highSpeed + 2.63 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
+      -0.395 * fast +
+        0.69 * highSpeed +
+        2.63 * wing +
+        0.4 * rush +
+        0.22 * Math.max(0, this.dive) -
+        2.26 * this.crest -
+        2.93 * swim,
       7.2,
     )
     const reach = (7.57 + this.boom) * o.follow
@@ -147,9 +165,17 @@ export class ChaseCamera {
       clamp(p.pitch, -0.88, 0.8) * mix(0.32, 0.54, flight)
     this.pitch = follow(this.pitch, tilt, 3.8)
     const trail = reduced ? 0 : (0.046 * fast + 0.028 * highSpeed) * (1 - wing)
+    // Cresting a wave opens up the land below. Keep a little horizon
+    // on screen while the climb is steep, and yield fully to free look.
+    const overlook = smooth(194, 876, p.clearance) * (1 - 0.78 * this.crest) * (reduced ? 0.29 : 0.56)
     this.rise = follow(
       this.rise,
-      0.285 - trail + wing * 0.058 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
+      0.285 -
+        trail +
+        wing * 0.058 +
+        overlook +
+        0.512 * this.crest -
+        this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
       5,
     )
     const rise = clamp(mix(this.rise, 0.285, looking) + this.orbitPitch, -0.83, 1.42)
@@ -170,20 +196,24 @@ export class ChaseCamera {
     // Probe its swept arc 230 ms ahead as well. This second ray steers
     // the spring but never forces an abrupt change of the hard limit.
     const probes = Math.max(16, Math.ceil(back * 2.7))
+    // A clear ray to the collar can still bury both legs in the near
+    // bank. Trace the loaded shin as the lower edge of the view cone.
+    // Keep the eye pad small at the far end of that same cone.
+    const shin = Math.max(0, anchor - p.y - 0.61) * (1 - smooth(0.11, 0.97, p.clearance))
     let previousHeight = p.y - p.clearance
     for (let i = 1; i <= probes; i++) {
       const t = i / probes
       const h = world.height(p.x - fx * back * t, p.z - fz * back * t)
       const deltaHeight = Math.abs(h - previousHeight)
-      if (deltaHeight > 0.33 || Math.max(h, previousHeight) > anchor + t * high - 0.39) {
+      if (deltaHeight > 0.33 || Math.max(h, previousHeight) > anchor + t * high - 0.39 - shin * (1 - t)) {
         for (let k = 1; k <= 2; k++) {
           const u = (i - k / 3) / probes
           const sub = world.height(p.x - fx * back * u, p.z - fz * back * u)
-          extra = Math.max(extra, (sub + 0.46 - anchor) / u - high)
+          extra = Math.max(extra, (sub + 0.46 + shin * (1 - u) - anchor) / u - high)
         }
       }
       previousHeight = h
-      extra = Math.max(extra, (h + 0.46 - anchor) / t - high)
+      extra = Math.max(extra, (h + 0.46 + shin * (1 - t) - anchor) / t - high)
     }
     const aheadTime = 0.23
     const futureYaw =

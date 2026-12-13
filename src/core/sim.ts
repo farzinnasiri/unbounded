@@ -208,8 +208,15 @@ export function aerodynamics(
   // Limit line tension by feathering the wing, without adding thrust.
   const feather = 1 - 0.84 * smooth(0.2, 0.72, y / air)
   const cl = s.lift * angleOfAttack * (1 - 0.6 * p.flare) * feather
+  // A committed dive turns the folded mantle edge-on to the flow.
+  // As pressure builds, pull the wrists in. Otherwise even the small
+  // residual incidence on a wide sail would level a fast dive. Rolling
+  // extends the outside arm again, retaining some turning authority.
+  const pressure = airFraction * s.density * air * air
+  const tuck = smooth(0.66, 1.14, pitchInput) * smooth(1760, 6950, pressure)
+  const projected = p.spread * (1 - tuck * (0.824 - 0.12 * Math.abs(p.roll)))
   // Effective half-area per unit mass for a 65 kg traveler. Body drag remains when tucked.
-  const loading = airFraction * s.density * 0.021 * p.spread
+  const loading = airFraction * s.density * 0.021 * projected
   const accel = loading * cl * air * air
   const tension = 28 + 9 * p.burst
   const delivered = Math.min(3.2 * air, tension, accel)

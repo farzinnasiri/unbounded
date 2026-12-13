@@ -122,6 +122,25 @@ describe('world fields', () => {
     }
     expect(max).toBeGreaterThan(2 * min)
   })
+  it('carries lift above the thermals only where relief and cross-ridge wind can sustain a wave', () => {
+    const extrema = (changes: Partial<typeof defaults.wind>) => {
+      const world = new World({ ...defaults.wind, convection: 0, ...changes })
+      const wind = v3()
+      let up = -Infinity,
+        down = Infinity
+      for (let i = -20; i < 21; i++) {
+        const { y } = world.windAt(i * 31, 680, -i * 25, wind)
+        up = Math.max(y, up)
+        down = Math.min(y, down)
+      }
+      return { up, down }
+    }
+    const waves = extrema({})
+    expect(waves.up).toBeGreaterThan(5)
+    expect(waves.down).toBeLessThan(-5)
+    expect(extrema({ wind: 0 })).toEqual({ up: 0, down: 0 })
+    expect(extrema({ relief: 0 }).up).toBeLessThan(1)
+  })
   it('has a continuous wind field at thermal grid boundaries and includes still air', () => {
     const w = new World(defaults.wind)
     const still = new World({ ...w.spec, wind: 0, convection: 0 })

@@ -33,7 +33,11 @@ const stations = 37,
   side = 96,
   half = 3
 const n = 2 * half + 1,
-  capacity = n * n * streams
+  base = n * n * streams,
+  layers = 4,
+  spacing = 268,
+  firstCrest = 365,
+  capacity = base + layers * n * n
 const stride = stations * 12 // centre, tangent across the sheet and curvature, each packed as vec4
 const wind = v3()
 // Low-frequency terms are resolved at each station. Fine strokes still
@@ -54,7 +58,7 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:v
   let flooded=water*(1.-smoothstep(-2.,1.,eye.y-media.x));
   let submerged=water*(1.-smoothstep(-3.,3.,p.y-media.x));
   let path=1.-abs(submerged-flooded);
-  let view=smoothstep(9.,36.,dist)*(1.-smoothstep(119.,254.,dist))*path*mix(1.,.53,flooded);
+  let view=smoothstep(11.,36.,dist)*(1.-smoothstep(145.,251.,dist))*path*mix(1.,.53,flooded);
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
   return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
@@ -70,39 +74,36 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32,media:vec2f) -> ve
   let phase=life.x;
   let seed=life.y;
   let fold=u+band.x+sin(7.*u+16.*v-.22*time)*.039;
-  let stripe=fold*17.3+sin(u*9.+v*7.)*.6;
-  let grain=abs(fract(stripe)-.5);
-  let width=clamp(fwidth(stripe)*.81,.01,.57);
-  let fine=(1.-smoothstep(.009,.051+width,grain))*(1.-smoothstep(.04,.51,width));
+  // One wet stroke, torn at the edges, with a warmer line of
+  // pigment on the windward fold. Only a lifting column carries gold.
   let flow=phase-time;
-  let ridge=abs(fold+band.y);
-  let glint=1.-smoothstep(.002,.011+.72*fwidth(ridge),ridge);
-  let core=exp(-ridge*5.7);
-  let second=exp(-abs(fold-.51)*32.);
-  let pulse=.5+.5*cos(flow*.67+12.*u+seed*3.);
-  let beam=smoothstep(.67,.996,pulse)*smoothstep(.15,.91,.5+.5*cos(24.*u+3.*v+seed));
-  let fringe=1.-smoothstep(.47,1.,abs(u));
-  let ripples=smoothstep(.31,.77,.5+.5*cos(17.*fold+6.*v+.25*flow+seed));
-  // The strokes carry cool descending air, green level wind and the
-  // warmer flashes of updrafts. Distance keeps each ink at its own value.
-  let green=mix(vec3f(.002,.259,.329),vec3f(.014,.936,.531),core);
-  var c=mix(green,vec3f(.52,.909,.124),up*.64);
-  c=mix(c,vec3f(.015,.195,.716),down*.94);
-  let highlight=mix(vec3f(.34,1.,.768),vec3f(1.,.794,.224),up);
-  c=mix(c,highlight,clamp(glint*.97+fine*.20+beam*.28+second*.46,0.,1.));
-  var alpha=(.029+core*.51+glint*.65+second*.143+fine*.091+beam*.16+.043*ripples)*(.85+.26*pulse);
-  alpha*=.50+.60*smoothstep(.11,.82,.5+.5*cos(seed*2.7));
-  alpha*=band.z*fringe;
-  let cinder=mix(vec3f(.489,.052,.059),vec3f(1.,.886,.52),clamp(.19*core+.83*up+.65*glint+.2*beam,0.,1.));
+  let crest=fold+band.y;
+  let spread=clamp(fwidth(crest),.001,.4);
+  let head=.5+.5*cos(.94*flow+seed*3.1+1.6*fold);
+  let curl=.5+.5*sin(6.7*v+seed*1.7-.16*time);
+  let width=(.083+.093*curl+.047*head)*(.51+.54*up+.165*down);
+  let edge=abs(crest)-width;
+  let body=1.-smoothstep(-.032,.019+spread,edge);
+  let brush=smoothstep(.33,.9,.5+.5*cos(31.*crest+.34*flow+1.7*sin(13.*v+seed*.9)));
+  let glint=1.-smoothstep(.0,.027+.93*spread,abs(crest+width*.73));
+  let veil=exp(-abs(crest)*5.);
+  let haze=exp(-abs(fold-.51)*16.);
+  let fringe=1.-smoothstep(.46,1.,abs(u));
+  let flash=smoothstep(.66,.97,head);
+  let load=.24+.72*up+.45*down;
+  let sky=vec3f(.574,.907,.874);
+  let ivory=vec3f(1.,.954,.796);
+  let ochre=vec3f(1.,.66,.196);
+  var c=mix(sky,ivory,.34+.63*up);
+  c=mix(c,vec3f(.133,.622,.781),down*.93);
+  c=mix(c,ochre,up*clamp(glint*.86+.27*brush+.15*flash,0.,1.));
+  c=mix(c,vec3f(.999,.988,.836),.49*flash*body);
+  let cinder=mix(vec3f(.629,.193,.173),vec3f(1.,.868,.527),.6*up+.25*flash+.15*glint);
   c=mix(c,cinder,media.y);
-  // A pair of short golden ripples travels along real rising air. Let
-  // it keep some sky light even in the blue shadow below a ridge.
-  let bead=up*smoothstep(.87,.999,.5+.5*cos(flow*2.15+seed*3.9-3.*u));
-  let stitch=(.52*glint+.72*core+.39*second)*bead;
-  alpha+=band.z*fringe*stitch*.5;
-  c=mix(c,vec3f(1.,.936,.475),clamp(stitch+.23*up*core,0.,1.));
-  let glancing=mix(c,c*vec3f(.51,.76,.98),shade*(1.-.72*up));
-  return vec4f(glancing*(.36+.73*climate.y),clamp(alpha*(1.-.18*shade),0.,.78));
+  let light=mix(c,c*vec3f(.56,.78,.96),shade*(1.-.81*up));
+  let paint=.183*veil+.22*glint+.093*haze+body*(.18+.16*brush+.135*flash);
+  let alpha=band.z*fringe*load*paint*(.64+.43*curl);
+  return vec4f(light*(.36+.73*climate.y),clamp(alpha*(1.-.14*shade),0.,.77));
 }
 `
 
@@ -136,22 +137,28 @@ class Stream {
 
 class AirCell {
   readonly lines: Stream[]
-  pending = streams
+  pending = 0
+  layer = -1
   private rng = random(0)
   x = Infinity
   z = Infinity
-  constructor(readonly key: number) {
-    this.lines = Array.from({ length: streams }, (_, i) => new Stream(key * streams + i))
+  constructor(
+    readonly slot: number,
+    count: number,
+  ) {
+    this.lines = Array.from({ length: count }, (_, i) => new Stream(slot + i))
   }
-  reset(world: World, i: number, j: number) {
-    this.pending = streams
+  reset(world: World, i: number, j: number, layer: number) {
+    this.pending = this.lines.length
     this.x = i
     this.z = j
-    this.rng = random(cell(world.spec.seed + 73, i, j))
+    this.layer = layer
+    this.rng = random(cell(world.spec.seed + 73 + Math.imul(layer + 1, 0x6acd2575), i, j))
   }
   weave(world: World, data: Float32Array) {
     const { x: i, z: j, rng } = this
-    const s = streams - this.pending
+    const s = this.lines.length - this.pending
+    const high = this.layer >= 0
     const line = this.lines[s]
     let originX = (i + rng()) * side,
       originZ = (j + rng()) * side
@@ -164,9 +171,10 @@ class AirCell {
           : s === 2
             ? world.heightScale * (0.42 + 0.59 * rng()) + 10
             : world.heightScale * (1.12 + 0.85 * rng()) + 16
+    if (high) altitude = firstCrest + spacing * (this.layer + (rng() - 0.5) * 0.86)
     const phase = (line.phase = rng() * TAU)
-    const width = 9 + rng() * 16
-    const step = 5.7 + 2.6 * rng()
+    const width = (9 + rng() * 16) * (high ? 1.53 : 1)
+    const step = (5.7 + 2.6 * rng()) * (high ? 1.32 : 1)
     // Spend one of the four strands on the most readable rising
     // current in this cell. A buried seed used to hide valley exits.
     if (s === 2) {
@@ -250,7 +258,13 @@ function farFirst(a: Stream, b: Stream) {
   return b.depth - a.depth || a.slot - b.slot
 }
 export class Air {
-  private readonly cells = Array.from({ length: n * n }, (_, key) => new AirCell(key))
+  // Four rolling layers above the valley. Keep one stream per cell
+  // aloft and four by the ground, all in the same instanced draw.
+  private readonly cells = Array.from({ length: (layers + 1) * n * n }, (_, key) =>
+    key < n * n ? new AirCell(key * streams, streams) : new AirCell(base + key - n * n, 1),
+  )
+  private readonly active: AirCell[] = []
+  private sky = Infinity
   private readonly queue: AirCell[] = []
   private readonly visible: Stream[] = []
   private readonly frustum = new Frustum()
@@ -325,23 +339,44 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
   update(x: number, z: number, cam: PerspectiveCamera, immediate = false) {
     const sx = Math.floor(x / side),
       sz = Math.floor(z / side)
-    if (sx !== this.sx || sz !== this.sz) {
-      immediate ||= Math.abs(this.sx - sx) > 1 || Math.abs(this.sz - sz) > 1
+    const sky = Math.floor((cam.position.y - firstCrest) / spacing)
+    if (sx !== this.sx || sz !== this.sz || sky !== this.sky) {
+      immediate ||=
+        Math.abs(this.sx - sx) > 1 || Math.abs(this.sz - sz) > 1 || Math.abs(this.sky - sky) > 1
+      this.sky = sky
+      this.active.length = 0
       this.queue.length = 0
       this.sx = sx
       this.sz = sz
       for (let j = sz - half; j <= sz + half; j++)
         for (let i = sx - half; i <= sx + half; i++) {
           const key = (((i % n) + n) % n) + n * (((j % n) + n) % n)
-          const c = this.cells[key]
-          if (c.x !== i || c.z !== j) c.reset(this.world, i, j)
-          if (c.pending) this.queue.push(c)
+          for (let row = -1; row < layers; row++) {
+            const layer = row < 0 ? -1 : sky - 1 + row
+            if (row >= 0 && layer < 0) continue
+            // Stagger upper ribbons, with a different wind sample
+            // in each neighbouring column. No vertical stack of lines.
+            if (layer >= 0 && (i + j + layer) % 2 !== 0) continue
+            const c = this.cells[key + (1 + (layer % layers)) * n * n]
+            if (c.x !== i || c.z !== j || c.layer !== layer) c.reset(this.world, i, j, layer)
+            this.active.push(c)
+            if (c.pending) this.queue.push(c)
+          }
         }
-      const d = (c: AirCell) => ((c.x + 0.5) * side - x) ** 2 + ((c.z + 0.5) * side - z) ** 2
+      const d = (c: AirCell) =>
+        ((c.x + 0.5) * side - x) ** 2 +
+        ((c.z + 0.5) * side - z) ** 2 +
+        (c.layer < 0
+          ? Math.max(0, cam.position.y - 257)
+          : firstCrest + c.layer * spacing - cam.position.y) **
+          2
       this.queue.sort((a, b) => d(b) - d(a))
     }
     // A new cell is still outside the fade. Weave one filament per
-    // display update. Warps and paused test views are resolved at once.
+    // display update. Speed and diagonal crossings can bring in two
+    // edges at once. Allow a second line to keep the nearest cells ahead.
+    // Warps and paused test views are resolved at once.
+    let budget = this.queue.length > 13 ? 2 : 1
     while (this.queue.length) {
       const c = this.queue[this.queue.length - 1]
       c.weave(this.world, this.records.array as Float32Array)
@@ -352,10 +387,10 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
         if (immediate || this.records.updateRanges.length >= this.cells.length) {
           this.records.clearUpdateRanges()
           this.records.addUpdateRange(0, this.records.array.length)
-        } else this.records.addUpdateRange(c.key * streams * stride, streams * stride)
+        } else this.records.addUpdateRange(c.slot * stride, c.lines.length * stride)
         this.records.needsUpdate = true
       }
-      if (!immediate) break
+      if (!immediate && --budget === 0) break
     }
     this.cull(x, z, cam)
   }
@@ -367,12 +402,18 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
     const m = cam.matrixWorldInverse.elements
     const sorted = this.visible
     sorted.length = 0
-    for (const c of this.cells) {
+    for (const c of this.active) {
       if (c.pending) continue
       for (const line of c.lines) {
         const dx = line.x - x,
           dz = line.z - z
-        if (dx * dx + dz * dz >= 255 * 255 || !this.frustum.intersectsBox(line.bounds)) continue
+        if (
+          dx * dx + dz * dz >= 255 * 255 ||
+          !this.frustum.intersectsBox(line.bounds) ||
+          line.bounds.min.y > cam.position.y + 264 ||
+          line.bounds.max.y < cam.position.y - 264
+        )
+          continue
         const { min, max } = line.bounds
         line.depth = -m[2] * (min.x + max.x) - m[6] * (min.y + max.y) - m[10] * (min.z + max.z)
         sorted.push(line)

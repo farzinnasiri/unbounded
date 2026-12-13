@@ -83,9 +83,9 @@ fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
   a=max(a,max(dye,curl));
   a*=(1.-smoothstep(.81,1.14,abs(u)))*smoothstep(-.018,.0,signedAge);
   let mist=1.-smoothstep(.0,.97,abs(u));
-  let tipFade=1.-smoothstep(.045,.5,age);
+  let tipFade=1.-smoothstep(.037,.252,age);
   c=mix(c,vec3f(1.,.93,.63),wing);
-  a=mix(a,mist*.63*tipFade*tipFade,wing)*strength;
+  a=mix(a,mist*.54*tipFade*tipFade,wing)*strength;
   return vec4f(toLinear(c)*(.35+.65*climate.y),a);
 }
 ` + noiseCode
@@ -210,7 +210,7 @@ export class Tracks {
         const fy = tip.y + (s.y - src.y) - (s.bank - src.bank) * side * 0.83 + s.wy * drift
         const fz = tip.z + (s.z - src.z) + local * s.sz - origin * src.sz + s.wz * drift
         for (let l = -1; l <= 1; l += 2) {
-          const radius = l * (0.021 + 0.019 * age)
+          const radius = l * (0.017 + 0.017 * age)
           out[j++] = fx + s.sx * radius
           out[j++] = fy + radius * 0.38
           out[j++] = fz + s.sz * radius

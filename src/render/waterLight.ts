@@ -12,10 +12,10 @@ fn mapEdge(delta:vec2f,rangeM:f32) -> f32 {
 // the same atmospheric light all the way to the coast.
 fn airLayer(dist:f32,mist:f32,climate:vec4f,heat:f32,optic:vec4f,sundust:f32,coast:f32) -> vec4f {
   let loom=climate.x;
-  let fogColor=mix(mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom),vec3f(.817,.251,.175),heat);
+  let fogColor=mix(mix(vec3f(.163,.714,.914),vec3f(.274,.603,.656),loom),vec3f(.817,.251,.175),heat);
   let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
-  let fog=1.-exp(-dist*climate.z*(1.+loom*mist*1.6)*(1.-.23*coast));
-  let tinted=fogColor+optic.x*vec3f(.063,-.134,.05)+optic.y*vec3f(.481,.016,-.345);
+  let fog=1.-exp(-dist*climate.z*(1.+loom*mist*.95)*(1.-.23*coast));
+  let tinted=fogColor+optic.x*vec3f(.082,-.036,.059)+optic.y*vec3f(.367,.011,-.21);
   let rimLight=horizon+optic.x*vec3f(.192,-.035,-.048)+optic.y*vec3f(.143,-.11,-.23);
   // Over hot water, cooler spray tempers the dry ochre in the lower air.
   let spray=coast*heat*(1.-smoothstep(.4,1.94,dist*climate.z));

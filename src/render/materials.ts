@@ -118,7 +118,9 @@ fn inWater(d:vec3f,eye:vec3f,sun:vec3f,lens:f32,climate:vec4f,optic:vec4f)->vec3
 const skyUV = `
 fn cloudUV(dir:vec3f,eye:vec3f,wind:vec3f,t:vec4f)->vec2f {
   let d=normalize(dir);
-  let coords=eye.xz+d.xz*(635.-min(eye.y,430.))/(.08+max(d.y,.0))-wind.xz*t.w;
+  let deck=max(64.,eye.y-156.)/(.068+max(-d.y,0.));
+  let upper=max(205.,635.-min(eye.y,430.))/(.08+max(d.y,.0));
+  let coords=eye.xz+d.xz*select(upper,deck,d.y<0.)-wind.xz*t.w;
   return coords*vec2f(.00020,.00038);
 }`
 
@@ -137,7 +139,8 @@ fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,
   // Gradients are taken by the caller before branching at the horizon.
   var skyTex=vec4f(.5);
   var wisp=vec4f(.5);
-  if(h>.024) {
+  let below=smoothstep(.011,.248,-d.y)*smoothstep(153.,546.,eye.y);
+  if(h>.024 || below>.0) {
     let zoom=vec2f(1.7,5.1);
     skyTex=textureSampleGrad(ink,s,uv,dx,dy);
     wisp=textureSampleGrad(ink,s,uv*zoom,dx*zoom,dy*zoom);
@@ -147,7 +150,11 @@ fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,
   let threshold=.625-.053*loom;
   let form=moisture-threshold;
   let aw=min(.045,2.1*length(abs(dx)+abs(dy)))+.002;
-  let clear=smoothstep(.024,.135,h);
+  // Distant downward rays cross the lower cloud deck. These are the
+  // same strokes on both sides of the last terrain ring.
+  let seaLight=mix(vec3f(.28,.612,.701),vec3f(.172,.463,.612),smoothstep(.15,.83,-d.y));
+  c=mix(c,seaLight*(.21+.79*day),below);
+  let clear=max(smoothstep(.024,.135,h),below);
   let cloud=smoothstep(-aw,aw,form)*clear;
   let rim=1.-smoothstep(.001,.036,form);
   let high=smoothstep(.4,.645,skyTex.y+.39*(wisp.g-.5)+.28*f);
@@ -197,8 +204,8 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,wind:vec3f,eye:vec3f
 ` + skyLight
 
 // Temperature, slope and wind packing mirror classify() in core/surface.
-// Evaluate at shared surface vertices so a moving contact never chases
-// a screen-space noise threshold. Texture fibres only trim the edge.
+// Evaluate on the interpolated field, per pixel. Computing a sharp
+// snow threshold at coarse vertices left sawteeth along distant slopes.
 const phaseCode = `
 fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f,pack:f32,level:f32)->vec4f {
   let n=normalize(vec3f(a.x,a.w,a.y));
@@ -247,14 +254,18 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   // through both plates at the same elevation.
   let wall=smoothstep(.071,.43,slope);
   let split=n.x*n.x/max(.0001,dot(n.xz,n.xz));
-  let plates=mix(faceZ,faceX,split);
-  let grainMap=mix(surfaceGrain,plates,.82*wall);
+  // Let the irregular, larger pigment islands carry the value at
+  // distance. Small repeated fibres should disappear into their wash.
+  let grainWeight=.12+.88*(1.-smoothstep(19.,127.,dist));
+  let plates=mix(patinaTex.yzxw,mix(faceZ,faceX,split),grainWeight);
+  let grit=mix(patinaTex.zxyw,surfaceGrain,grainWeight);
+  let grainMap=mix(grit,plates,.82*wall);
   let pigment=patinaTex.x-.5;
   let wash=grainMap.x-.5;
   let chip=grainMap.y-.5;
   let dry=grainMap.z-.5;
   let grain=rand2(screen*vec2f(1135.,2280.))-.5;
-  let brush=(hatch.x-.5)*.81+(hatch.y-.5)*.29;
+  let brush=((hatch.x-.5)*.81+(hatch.y-.5)*.29)*grainWeight;
   let scatter=wash*.143+chip*.09+dry*.032;
   let bed=p.y+pigment*3.1+wash*.38;
   let edge=abs(fract(bed*.073)-.5);
@@ -351,30 +362,35 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   // floor of a canyon where direct light may never reach the slope.
   let growth=0.;
   if(growth>0.) {
+    // Exposed tables turn from cool moss to sun-baked oats. The
+    // change follows the broad drainage pattern, not a row of stripes.
     let windward=-dot(n.xz,vapor.xy)/max(1.,length(vapor.xy));
-    let scarp=clamp(slope*1.58,0.,1.);
-    let slab=bed*.042+.14*slip+.097*dry+.12*pigment;
-    let vein=abs(fract(slab)-.32);
-    let lip=1.-smoothstep(.032,.071+aa*.39,vein);
-    let reef=1.-smoothstep(.09,.24+aa*.37,vein);
-    let grove=smoothstep(-.19,.16,pigment+.54*slip+.16*knot+.2*windward);
-    let washout=smoothstep(.72,.93,n.y+.066*slip+.08*pigment);
-    let sward=smoothstep(-.07,.15,pigment+.61*wash+.16*brush+.092*seam);
-    let rise=smoothstep(8.,154.,p.y+31.*pigment+11.*slip);
-    let jade=vec3f(.047,.544,.535)+vec3f(.005,.204,.062)*grove;
-    let cobalt=vec3f(.074,.262,.567)+vec3f(.052,.15,.07)*rise;
-    let stone=mix(cobalt,jade,.17+.5*grove+.22*soleil);
-    var faceRock=mix(stone,vec3f(.44,.872,.753),.34*reef+.17*grove+.17*rise);
-    faceRock=mix(faceRock,vec3f(.995,.872,.567),lip*(.22+.25*rise+.16*windward));
-    let swale=mix(vec3f(.111,.438,.392),vec3f(.224,.721,.503),.49*sward+.43*grove);
-    let grainland=mix(vec3f(.968,.684,.281),vec3f(1.,.945,.707),.3+.64*sward);
-    let crest=smoothstep(.57,.84,rise+.47*grove+.11*wash);
-    var table=mix(swale,grainland,clamp(.17*sward+.87*crest+.19*seam,0.,1.));
-    table+=vec3f(.18,.239,.045)*sward*soleil;
-    let alt=mix(faceRock,table,washout);
-    let cuts=clamp(.056*seam+.086*striae*scarp+.108*lip-.071*splits,-.1,.23);
-    let light=alt*(.76+.18*soleil+.12*crisp)+cuts+.13*pigment+.162*wash+.11*chip+.085*dry;
-    loomRock=mix(loomRock,light,growth*(.57+.32*(1.-rise)));
+    let rise=smoothstep(4.,118.,p.y+45.*pigment+11.*slip);
+    let cleft=.71*slip+.37*knot+.13*chip+.62*pigment;
+    let grove=smoothstep(-.018,.132,cleft+.083*windward);
+    let ledge=p.y*.132+1.6*pigment+.294*slip+.26*knot+.063*dry;
+    let bench=1.-smoothstep(.017,.077+min(.08,fwidth(ledge)),abs(fract(ledge)-.43));
+    let caps=smoothstep(.57,.742,n.y+.16*slip+.082*wash+.11*pigment);
+    let groveTop=smoothstep(.33,.86,rise+.6*pigment-.25*windward+.57*grove);
+    let drought=smoothstep(-.06,.146,1.3*pigment+.24*brush+.48*wash-.21*windward+.123*rise);
+    let broken=.143*wash+.071*brush+.093*chip+.083*slip;
+    let sidelight=smoothstep(-.032,.071,direct+broken+.064*cleft);
+    let topLight=clamp(.17+.71*sidelight+.16*crisp,0.,1.);
+    let faceWarm=mix(vec3f(.631,.586,.404),vec3f(.996,.866,.614),.23+.72*drought);
+    let shaleBlue=mix(vec3f(.081,.262,.315),vec3f(.138,.485,.492),.31+.46*rise+.16*grove);
+    let slopeLight=mix(shaleBlue,faceWarm,sidelight*(.43+.4*grove+.14*rise));
+    let vertical=mix(vec3f(.068,.377,.317),vec3f(.426,.651,.248),.17+.59*sidelight+.19*grove);
+    let faceRock=mix(slopeLight,vertical,grove*groveTop*(.22+.42*windward*windward));
+    let moss=mix(vec3f(.086,.383,.241),vec3f(.522,.751,.272),topLight);
+    let oat=mix(vec3f(.657,.587,.233),vec3f(1.026,.851,.334),topLight);
+    let turf=mix(moss,oat,drought*.93);
+    let chalk=vec3f(1.05,.945,.742);
+    let sward=mix(turf,chalk,clamp(.67*seam+.22*smoothstep(.12,.23,slip+brush)+.073*groveTop,0.,.75));
+    let ridge=bench*(.047+.145*grove)*grainWeight*(1.-caps)*(1.-smoothstep(.035,.22,aa));
+    let alt=mix(faceRock,sward,caps);
+    let relief=broken*(.69+.6*close)+.18*pigment+ridge-.046*splits;
+    loomRock=mix(loomRock,alt+relief,growth*(.946-.096*close));
+
   }
   var c=mix(basin,loomRock,loom);
   // A lake on the ochre tables can be half frozen. The scoured face
@@ -413,24 +429,38 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   // A fissure opens where the cooling skin is thin. The hottest
   // portions keep radiating after sundown.
   let heat=0.;
-  let flux=sin(.11*p.x+.32*p.z+1.39*climate.w+6.*pigment);
-  let vein=abs(wash*.97+.143*chip+.042*dry+.036*flux+.031*brush+.342*pigment);
-  let fissure=(1.-smoothstep(.008,.053+min(.032,fwidth(vein)),vein))*(.81+.19*flux);
-  let ember=clamp(magma*(.031+1.08*fissure+.086*seam+.13*brush+.24*chip),0.,1.);
-  let basalt=mix(vec3f(.071,.061,.132),vec3f(.48,.169,.138),.78*crisp+.17*brush)+.124*slip+.093*dry+.026*chip;
-  c=mix(c,basalt+vec3f(.27,.076,.012)*splits+.13*floorBand*wall,heat*.96);
-  c+=vec3f(.16,.047,.012)*magma*(.8+.2*flux);
+  // Fractured plates above a hotter, slower-moving channel.
+  // Local grain breaks the rim. It never determines the path by itself.
+  let t=climate.w;
+  let fault=vec2f(.036*p.x+.021*p.z+.021*a.z,.048*p.z-.022*p.x+.017*a.z);
+  let u=fault.x;
+  let v=fault.y;
+  let strainHeat=sin(1.38*v-.47*u)+.83*sin(.7*u+.9*v);
+  let shear=sin(1.27*u+1.53*strainHeat)+.41*sin(2.27*v+.74*strainHeat);
+  let joint=sin(2.01*v+.56*strainHeat)+.37*sin(1.71*u+.033*a.z);
+  let vein=min(abs(shear),abs(joint)*1.87+.12+.122*sin(1.04*u+.87*v));
+  let flux=sin(3.1*u-.39*t+2.18*v+.61*sin(1.73*v+.66*t));
+  let aaRiver=min(.17,fwidth(vein));
+  let rind=dot(surfaceGrain.xy-vec2f(.5),vec2f(.16,.21));
+  let hot=1.-smoothstep(.082,.201+aaRiver,vein+.079*wash+.09*chip+rind*close);
+  let skinLight=1.-smoothstep(.065,.39,vein);
+  let channel=hot*(.78+.18*flux+.108*wash+.163*smoothstep(-.4,.4,joint)-.62*rind*close);
+  let ember=clamp(magma*(.01+.31*skinLight+.79*channel+.06*seam),0.,1.);
+  let clinker=vec3f(.061,.048,.118)+vec3f(.35,.076,.031)*skinLight*magma;
+  let baked=mix(vec3f(.135,.076,.152),vec3f(.652,.215,.106),.92*crisp);
+  let basalt=mix(baked,clinker,magma)+.16*slip+.113*dry+.065*chip;
+  c=mix(c,basalt+vec3f(.25,.056,.039)*splits+.13*floorBand*wall,heat*.98);
   let overcast=smoothstep(.56,.62,clouds.r+.16*(clouds.g-.5));
   c*=mix(1.,.81,overcast*(.35+.65*loom));
   // A cool sky still lights the faces in the lee of a ridge. Deep
   // brine reflects the actual shaded scenery, so tint its base less.
-  let enclosure=hollow*(.10+.11*loom);
+  let enclosure=hollow*(.088+.054*loom);
   let castWeight=shadow*(1.-.66*wet*(1.-loom));
-  let cool=mix(vec3f(.42,.695,.90),vec3f(.235,.54,.754),loom);
+  let cool=mix(vec3f(.51,.714,.91),vec3f(.235,.54,.754),loom);
   let bounce=mix(vec3f(.018,.056,.084),vec3f(.002,.067,.117),loom);
   let lush=growth*loom*(1.-wet)*(1.-snow)*(1.-frozen);
-  let fillSky=mix(cool,vec3f(.395,.724,.857),lush);
-  let indirect=bounce+lush*vec3f(.017,.041,.046);
+  let fillSky=mix(cool,vec3f(.605,.807,.916),lush);
+  let indirect=mix(bounce,vec3f(.049,.087,.084),lush);
   c=mix(c,c*fillSky+indirect,castWeight);
   c*=1.-enclosure*vec3f(1.,.79,.58);
   // Ice faces break into planes of cobalt in shade and ivory on the
@@ -487,8 +517,8 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   if(pack>.0){
     // Carved blue-green edge, translucent ledge and a warm, dry crust.
     let z=p.y-waterLevel;
-    let shelf=pack*smoothstep(-5.,-.2,z)*(1.-smoothstep(1.51,2.4,z));
     let scarp=1.-smoothstep(.76,.97,n.y);
+    let shelf=pack*smoothstep(-5.-49.*scarp,-.2,z)*(1.-smoothstep(1.51,2.4,z));
     let cleft=smoothstep(.57,.65,plates.r+.31*(plates.g-.5));
     let chalk=vec3f(1.06,1.022,.961)+.076*(wash+.62*brush+.3*dry)+.21*fractures;
     let polish=mix(vec3f(.77,.89,1.),chalk,.59+.36*crisp);
@@ -569,6 +599,17 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let uv=cloudUV(dir,eye,vec3f(vapor.x,0.,vapor.y),climate);
   let dx=dpdx(uv);
   let dy=dpdy(uv);
+  if (eye.y>220. && p.y<264. && d.y<-.01) {
+    // Tall rock rises through the same lower cloud layer seen in
+    // the distance. A canopy that passes through loses sight of it.
+    let mist=textureSampleGrad(ink,inkSampler,uv,dx,dy);
+    let drift=textureSampleGrad(ink,inkSampler,uv*vec2f(1.7,5.1),dx*vec2f(1.7,5.1),dy*vec2f(1.7,5.1));
+    let wash=.82*mist.x+.115*mist.y+.063*mist.z+.2*(drift.x-.5);
+    let form=smoothstep(.606-.051*loom,.641-.051*loom,wash);
+    let cover=smoothstep(215.,421.,eye.y)*(1.-smoothstep(105.,246.,p.y))*smoothstep(.041,.15,-d.y);
+    let color=mix(vec3f(.639,.853,.841),vec3f(.997,.937,.782),smoothstep(.43,.64,mist.y+.32*drift.g));
+    c=mix(c,color*(.17+.83*day),cover*form*.53);
+  }
   if(far>0.) {
     let light=skyWash(dir,sun,climate,screen,eye,vec2f(sea,heat),optic,ink,inkSampler,uv,dx,dy);
     c=mix(c,light,far);
@@ -660,7 +701,7 @@ export class Pigments {
       )
     const uv = positionWorld.xz.add(positionWorld.y.mul(vec2(0.38, 0.57)))
     const broad = texture(this.print, uv.mul(0.0028))
-    const grain = texture(this.print, uv.mul(0.085).add(broad.xy.mul(0.14)))
+    const grain = texture(this.print, uv.mul(vec2(0.064, 0.081)).add(broad.xy.mul(0.51)))
     const streaks = texture(this.print, uv.mul(vec2(0.03, 0.36)).add(grain.xy.mul(0.052)))
     // The pore pattern changes the waterline, colour and reflected lobe
     // together. A deep pool stays glassy even under a rough salt print.
@@ -794,8 +835,8 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       shade,
       this.soles[0],
       this.soles[1],
-      texture(this.print, positionWorld.zy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
-      texture(this.print, positionWorld.xy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
+      texture(this.print, positionWorld.zy.mul(vec2(0.052, 0.049)).add(broad.xy.mul(0.48))),
+      texture(this.print, positionWorld.xy.mul(vec2(0.029, 0.054)).add(broad.yx.mul(0.42))),
       this.atlas.sunlight.at(positionWorld),
       damp,
       phases,
@@ -807,12 +848,14 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
     )
     return m
   }
-  update(x: number, z: number, seconds: number, distance: number, flags: DebugFlags) {
+  update(x: number, z: number, seconds: number, distance: number, flags: DebugFlags, height = 0) {
     const w = this.world,
       s = w.spec
     this.atlas.sunlight.update(x, z)
     this.focus.value.set(x, z)
-    this.climate.value.set(1 - w.glacial, w.daylight, s.haze * 0.00187, seconds)
+    // A long diagonal through thin air scatters less than a ray of
+    // equal length along the floor of a mist-filled basin.
+    this.climate.value.set(1 - w.glacial, w.daylight, (s.haze * 0.00173) / (1 + height * 0.0032), seconds)
     this.vapor.value.set(this.wind.value.x, this.wind.value.z, distance)
     this.debug.value.set(+flags.chunks, +flags.lod)
   }

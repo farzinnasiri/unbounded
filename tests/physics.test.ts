@@ -82,6 +82,22 @@ describe('fixed-step integrator', () => {
     expect(start.y - held.y).toBeGreaterThan(45)
     expect(held.trim).toBeGreaterThan(0.95)
   })
+  it('keeps descending at high dynamic pressure until the rider asks for a pullout', () => {
+    const s = new Simulation(field(defaults.wind), origin, 1)
+    s.place({ ...origin, y: 520 }, v3(0, -29, -56))
+    s.p.airTime = 3
+    s.p.trim = 1
+    s.p.spread = 1
+    const e = energy(s)
+    run(s, 2, { drive: 1 })
+    expect(s.p.vy).toBeLessThan(-20)
+    expect(s.p.y).toBeLessThan(470)
+    expect(energy(s)).toBeLessThan(e)
+    run(s, 2.1, { drive: -1 })
+    expect(s.p.vy).toBeGreaterThan(5)
+    expect(s.p.vz).toBeLessThan(-10)
+    expect(energy(s)).toBeLessThan(e)
+  })
   it('directs a single kick away from the face that caught the rider', () => {
     const s = new Simulation(
       field({}, (x) => Math.max(0, 5 * x)),

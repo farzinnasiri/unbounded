@@ -13,6 +13,33 @@ import { makeRider } from '../scripts/roam'
 import { v3 } from '../src/core/math'
 
 describe('portrait view on steep approaches', () => {
+  it('turns the knee out of a bridge pier when a steep bank pins the other side', () => {
+    const w = new World(synthesize(40))
+    const sim = new Simulation(w, w.launch(), 0.38)
+    const ride = makeRider(w.spec)
+    for (let i = 0; i < 1800; ++i) sim.step(ride(sim))
+    const { p } = sim
+    const n = w.normal(p.x, p.z, v3(), p.y)
+    const camera = new ChaseCamera()
+    camera.update(w, p, preferences, -1, 402 / 874)
+    const r = new Rig()
+    const joint = new Vector3()
+    const normal = v3()
+    expect(w.arches!.gap(p.x, p.y, p.z, normal)).toBeLessThan(0.03)
+    expect(n.y).toBeLessThan(0.57)
+    for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+      r.pose(w, p, w.windAt(p.x, p.y + 0.9, p.z, sim.wind), n, sim.tick * DT, camera.lens, style)
+      for (const l of r.limbs) {
+        for (const point of [l.knee3, l.elbow3, l.shoulder3, l.hand3]) {
+          r.worldPoint(joint, p, point.x, point.y, point.z)
+          expect(w.arches!.gap(joint.x, joint.y, joint.z, normal)).toBeGreaterThan(0.05)
+          expect(joint.y).toBeGreaterThan(w.height(joint.x, joint.z))
+        }
+        joint.copy(l.ankle3).y += 0.058
+        expect(l.knee3.distanceTo(joint)).toBeCloseTo(0.49, 5)
+      }
+    }
+  })
   it('folds the wing before a cliff touch and stays clear while pushing away', () => {
     // At 831.3 s of the 20-minute Wind Loom route this bank has a grade
     // of about 9:1. Altitude under the boots can increase by four metres

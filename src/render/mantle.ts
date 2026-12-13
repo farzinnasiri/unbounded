@@ -216,23 +216,27 @@ export class Mantle {
         // The wet train is a narrow trailing fin. It follows the
         // spine down on entry and streams below the feet on a breach.
         if (swim > 0) {
-          const s = 1.02 * drag + 0.69 * t
+          const s = 0.65 * drag + 0.56 * t
           tx = mix(
             tx,
-            neck.x + u * (0.245 + 0.19 * h + 0.13 * act.sweep) + 0.27 * breeze * drag + 0.083 * t * wave,
+            neck.x +
+              u * (0.179 + 0.12 * h + 0.102 * act.sweep) +
+              0.177 * breeze * drag +
+              0.106 * t * wave +
+              (0.12 * kite + 0.23 * runner - 0.34 * ibis) * t2,
             swim,
           )
           ty = mix(
             ty,
             neck.y +
               0.057 +
-              0.19 * h +
+              0.092 * h +
               s * (r.pelvis.y - neck.y) +
               (0.21 * wave - 0.083 * e + 0.069 * crest) * t2 +
               0.061 * dist,
             swim,
           )
-          tz = mix(tz, neck.z + 0.078 + s * (r.pelvis.z - neck.z) + (0.41 + 0.24 * blade) * t, swim)
+          tz = mix(tz, neck.z + 0.048 + s * (r.pelvis.z - neck.z) + (0.136 + 0.167 * blade) * t, swim)
         }
         const center = 1 - smooth(0.05, 0.82, e)
         const air = (1 - swim) * r.glide
@@ -297,6 +301,12 @@ export class Mantle {
           )
         }
         ty = Math.max(0.105 - Math.min(1.2, p.clearance), ty)
+        if (r.nearRock) {
+          r.slide(this.point.set(tx, ty, tz), 0.079 + t * 0.046)
+          tx = this.point.x
+          ty = this.point.y
+          tz = this.point.z
+        }
         const o = r.project(this.point, tx, ty, tz)
         b.dot(o.x, o.y, 0, u, t, o.z)
         if ((i === 0 || i === bands) && j === 1) r.worldPoint(this.tips[i ? 1 : 0], p, tx, ty, tz)
@@ -336,12 +346,13 @@ export class Mantle {
         t * (wave * (curl * 0.54 + wavelet) + 0.123 * r.action.fall) +
         0.12 * t * Math.sin(q * 0.35 - 4.2 * t)
       const dz = (top ? 0 : 0.19) + reach * t + 0.16 * arc * curl - 0.42 * r.action.dive * t
-      const o = r.project(
-        this.point,
+      const tail = this.point.set(
         base.x + dx,
         base.y + dy + t * (0.83 * r.action.dive + swim * (r.pelvis.y - r.chest.y) * 1.96),
         base.z + dz,
       )
+      if (r.nearRock) r.slide(tail, 0.092)
+      const o = r.project(tail, tail.x, tail.y, tail.z)
       // The hat crown is a painted ellipse on the head. Match its
       // exact pin in projection and ease into the free length.
       const pin = top ? 1 - smooth(0, 0.28, t) : 0

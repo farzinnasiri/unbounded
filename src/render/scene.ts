@@ -126,14 +126,18 @@ export class Landscape {
     this.camera.update(this.world, p, o, dt, aspect)
     const cam = this.camera.lens
     const focus = this.camera.manual ? cam.position : p
+    // View distance is the ground setting. At altitude let one more
+    // already budgeted LOD ring carry the view towards the horizon.
+    const height = Math.max(0, focus.y - Math.max(205, this.world.sea + 100))
+    const distance = Math.min(2840, o.distance + height * 1.72)
     this.ocean?.update(cam.position.x, cam.position.z, cam.far)
     this.littoral.update(focus.x, focus.z, p, cam, o.quality, dt <= 0)
-    this.arches?.update(cam, o.distance)
+    this.arches?.update(cam, distance)
     this.air?.update(focus.x, focus.z, cam, dt <= 0)
     this.clouds?.update(focus.x, focus.z, o.quality)
     if (this.clouds)
       this.clouds.mesh.visible = this.world.sea <= 0.01 || cam.position.y > this.world.sea - 1.3
-    this.terrain.update(focus.x, focus.z, o.distance)
+    this.terrain.update(focus.x, focus.z, distance)
     this.terrain.cull(cam)
     m.scout.value.set(p.x, p.z, p.y, p.planing)
 
@@ -147,7 +151,7 @@ export class Landscape {
         : smooth(1.7, 9.2, sim.impactSpeed) * (1 - smooth(0.08, 0.81, elapsed))
     const radius = weight ? 0.19 + Math.sqrt(this.world.spec.gravity * 0.47) * elapsed : 0
     m.impact.value.set(impact.x, impact.z, radius, weight)
-    m.update(focus.x, focus.z, time, o.distance, flags)
+    m.update(focus.x, focus.z, time, distance, flags, height)
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
     this.traveler.update(p, wind, sim.n, time, cam, o.traveler)

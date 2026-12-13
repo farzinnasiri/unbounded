@@ -112,6 +112,16 @@ describe('phase and mechanical response', () => {
     expect(same.glacial).toBe(mixed.glacial)
     expect(same.surfaceAt(9, -3, up, surface())).toEqual(mixed.surfaceAt(9, -3, up, surface()))
   })
+  it('heats air and resists sliding more above an open fissure than on its cooling crust', () => {
+    const w = level({ geothermal: 1, convection: 14 }, -4, 0).world as World
+    const lava = w.surfaceAt(-8, 0, up, surface())
+    const crust = w.surfaceAt(0, 0, up, surface())
+    expect(substance(lava)).toBe('Lava')
+    expect(substance(crust)).toBe('Rock')
+    expect(lava.plough).toBeGreaterThan(2 * crust.plough)
+    expect(lava.brine + crust.brine).toBe(0)
+    expect(w.windAt(-8, 0, 0, v3()).y).toBeGreaterThan(w.windAt(0, 0, 0, v3()).y + 3)
+  })
   it('plays one change of texture across a boundary and keeps melt separate from splashes', () => {
     const sim = level()
     const w = sim.world as World
@@ -127,7 +137,9 @@ describe('phase and mechanical response', () => {
     expect(struck.filter((k) => k === 'crush')).toHaveLength(1)
     expect(struck.filter((k) => k === 'splash')).toHaveLength(0)
     const hot = level({ geothermal: 0.99 }, -4, 0)
-    hot.place({ ...here, y: 4 })
+    // The test bed is flat. Fall onto a fissure, not a basalt plate.
+    hot.place({ ...here, x: -8, y: 4 })
+    expect(substance(hot.surface)).toBe('Lava')
     for (let i = 0; i < HZ * 2; i++) {
       hot.step(neutral())
       cues.update(hot, (k) => struck.push(k))

@@ -597,6 +597,7 @@ async function journey() {
   assert.ok(Number.isInteger(seconds) && Number.isInteger(step) && step >= 1 && seconds >= step)
   for (const [i, spec] of runs.entries()) {
     const name = String(spec.atlas ?? spec.family)
+    if (process.env.QA_ONLY && !process.env.QA_ONLY.split(',').includes(name)) continue
     await api('load', spec)
     await api('options', { quality: 'ultra', resolution: 1, adaptive: false, traveler: travelers[i % 3] })
     await api('reset')
@@ -1079,6 +1080,74 @@ try {
       trials.push({ code, results, gpu })
     }
     await json('measurements', trials)
+  } else if (mode === 'gully') {
+    await api('pause')
+    for (const [code, t] of [
+      [40, 15],
+      [19195, 60],
+    ]) {
+      const spec = synthesize(code)
+      await api('load', spec)
+      await api('options', { traveler: 'ibis', adaptive: false, resolution: 1 })
+      await api('reset')
+      const start = await api('state')
+      const { route, summary } = planRide(spec, t, start.pose.tune)
+      const end = await api('replay', route)
+      assert.deepEqual(end.pose, summary.finalPose)
+      console.log(code, end.view)
+      await snapshot(code + '-base')
+      await api('shadows', false)
+      await snapshot(code + '-unlit')
+      const p = end.pose
+      const { x, y, z } = p
+      for (const [k, v] of [0, 0.5, 1, 1.5].entries()) {
+        const a = p.yaw + Math.PI * v
+        await api('camera', {
+          eye: { x: x - 2.6 * Math.sin(a), z: z + 2.6 * Math.cos(a), y: y + 3.1 },
+          target: { x, y: y + 1, z },
+        })
+        await snapshot(code + '-look' + k)
+      }
+      await api('shadows', true)
+      await api('camera', null)
+    }
+  } else if (mode === 'soar') {
+    await api('pause')
+    await api('load', defaults.wind)
+    await api('options', { traveler: 'kite', adaptive: false, resolution: 1 })
+    await api('reset')
+    const { pose: start } = await api('state')
+    let top = start.y
+    const samples = []
+    const shot = async (label) => {
+      const reading = await api('state')
+      assert.equal(reading.recoveries, 0)
+      await snapshot(label)
+      samples.push({ label, ...reading })
+    }
+    await shot('opening')
+    for (let i = 0; i < 36; i++) {
+      const p = (
+        await api('advance', 60, {
+          drive: i < 2 ? 1 : i < 4 ? 0.1 : i < 14 ? -0.95 : 0,
+          burst: i < 5,
+          tune: 0.79,
+        })
+      ).pose
+      top = Math.max(top, p.y)
+      if ([2, 4, 8, 11, 16, 19, 24, 35].includes(i)) await shot('climb-' + String(i).padStart(2, '0'))
+    }
+    assert.ok(top > start.y + 160)
+    // Keep the same world and look from either side of the scrolling
+    // layer boundaries. Include a far jump and a return to the same air.
+    for (const y of [360, 371, 550, 627, 640, 900, 1200, 961, 650, 550]) {
+      await api('place', { ...start, y }, { x: -22, y: -6, z: -12 })
+      await api('advance', 80, { tune: 0.85, drive: 0.15 })
+      await shot('high-' + y + '-' + samples.length)
+    }
+    assert.deepEqual(samples.at(-1).pose, samples[11].pose)
+    await json('flight', samples)
+    console.log('Peak gain', Math.round(top - start.y), 'm, ceiling views', samples.length)
   } else if (mode === 'traverse') {
     // Visit the difficult contacts at phone scale using real game inputs.
     await api('pause')

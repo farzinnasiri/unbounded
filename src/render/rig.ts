@@ -29,6 +29,42 @@ class Limb {
   readonly shoulder3 = new Vector3()
 }
 
+// The heightfield and the arch can meet at a narrow cleft. Resolve both
+// contacts in figure space, without sampling the world at every cloth vertex.
+class ContactPlane {
+  private readonly n = new Vector3()
+  private readonly tangent = new Vector3()
+  offset = Infinity
+  set(n: V3, offset: number, cy: number, sy: number) {
+    this.n.set(n.x * cy + n.z * sy, n.y, n.z * cy - n.x * sy)
+    this.offset = offset
+  }
+  slide(q: Vector3, margin: number) {
+    const blocked = margin - this.offset - this.n.dot(q)
+    if (blocked > 0) q.addScaledVector(this.n, blocked)
+  }
+  // The joint may rotate on the circle perpendicular to the limb axis.
+  // Choose the closest feasible angle. Both bones keep their lengths.
+  bend(q: Vector3, axis: Vector3, from: Vector3, half: number, margin: number) {
+    const blocked = margin - this.offset - this.n.dot(q)
+    if (blocked <= 0) return
+    const t = this.tangent.copy(this.n).addScaledVector(axis, -axis.dot(this.n))
+    const gain = t.length()
+    if (gain < 0.0001) return
+    t.multiplyScalar(1 / gain)
+    q.sub(from).addScaledVector(axis, -half)
+    const radius = q.length()
+    const old = q.dot(t)
+    const normal = Math.min(radius, old + blocked / gain)
+    q.addScaledVector(t, -old)
+    if (q.lengthSq() < 1e-10) q.crossVectors(t, axis)
+    q.setLength(Math.sqrt(Math.max(0, radius * radius - normal * normal)))
+      .addScaledVector(t, normal)
+      .add(from)
+      .addScaledVector(axis, half)
+  }
+}
+
 export class Rig {
   readonly action = new Gesture()
   readonly limbs = [new Limb(), new Limb()]
@@ -46,6 +82,15 @@ export class Rig {
   readonly up = new Vector3()
   readonly back = new Vector3()
   private readonly rock = new Vector3()
+  private readonly bed = new Vector3()
+  private readonly floor = new ContactPlane()
+  private readonly pier = new ContactPlane()
+  private readonly hipSocket = new Vector3()
+  nearRock = false
+  slide(q: Vector3, margin: number) {
+    if (this.floor.offset < 3) this.floor.slide(q, margin + 0.047 * Math.min(1.6, q.x * q.x + q.z * q.z))
+    if (this.pier.offset < 3) this.pier.slide(q, margin)
+  }
   private readonly ray = new Vector3()
   private readonly delta = new Vector3()
   cy = 1
@@ -113,6 +158,15 @@ export class Rig {
     // puts the head through it. Bow under the soffit or set a shoulder
     // against the wall, leaving the planted feet on their actual marks.
     const facingRock = this.rock.set(0, 0, 0)
+    const flank = world.arches?.gap(p.x, p.y + 0.82, p.z, facingRock) ?? Infinity
+    this.pier.set(facingRock, flank - 0.808 * facingRock.y, cy, sy)
+    // On the shoulder of an arch the support normal belongs to the pier.
+    // The true bed may still rise into the arm and hem on the opposite side.
+    const under = flank < 3 ? world.normal(p.x, p.z, this.bed) : n
+    const space = flank < 3 ? p.y - world.height(p.x, p.z) : p.clearance
+    this.floor.set(under, under.y > 0.995 ? Infinity : (space + 0.012) * under.y, cy, sy)
+    this.nearRock = this.floor.offset < 3 || this.pier.offset < 3
+    facingRock.set(0, 0, 0)
     const gap = world.arches?.gap(p.x, p.y + 1.63, p.z, facingRock) ?? Infinity
     const pressure = smooth(0.85, 0, gap)
     const duck = pressure * Math.max(0, -facingRock.y)
@@ -381,6 +435,11 @@ export class Rig {
       knee.x += (hipX + a.x) * 0.5
       knee.y += (hipY + a.y + 0.058) * 0.5
       knee.z += (hipZ + a.z) * 0.5
+      if (this.nearRock) {
+        const socket = this.hipSocket.set(hipX, hipY, hipZ)
+        this.floor.bend(knee, axis, socket, length * 0.5, 0.071)
+        this.pier.bend(knee, axis, socket, length * 0.5, 0.071)
+      }
       this.project(l.knee, knee.x, knee.y, knee.z)
       // A planted shoe follows the heading. In the air the toes
       // point along the actual shin, even when the knee folds sharply.
@@ -407,6 +466,7 @@ export class Rig {
               0.14 * p.carveLoad -
               act.windup),
       )
+      if (this.nearRock) this.slide(shoulder, 0.076)
       this.project(l.shoulder, shoulder.x, shoulder.y, shoulder.z)
       const inside = Math.max(0, side * p.carveLoad),
         outside = Math.max(0, -side * p.carveLoad)
@@ -510,6 +570,7 @@ export class Rig {
       // Keep the wrist pin inside arm's reach even at full extension.
       // Bend two equal bones into a plane behind the upper arm. Bias the
       // elbow down as the sail takes tension, and out to brace on landing.
+      if (this.nearRock) this.slide(hand, 0.055)
       axis.subVectors(hand, shoulder)
       const reach3 = Math.max(0.001, axis.length())
       const extension = Math.min(0.707, reach3)
@@ -526,6 +587,10 @@ export class Rig {
         .multiplyScalar(Math.sqrt(0.356 ** 2 - 0.25 * extension * extension))
         .addScaledVector(shoulder, 0.5)
         .addScaledVector(hand, 0.5)
+      if (this.nearRock) {
+        this.floor.bend(elbow, axis, shoulder, extension * 0.5, 0.109)
+        this.pier.bend(elbow, axis, shoulder, extension * 0.5, 0.061)
+      }
       this.project(l.hand, hand.x, hand.y, hand.z)
       this.project(l.elbow, elbow.x, elbow.y, elbow.z)
     }

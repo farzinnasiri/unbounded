@@ -3,7 +3,7 @@ import { optics } from './optics'
 import { ArchField } from './arches'
 import { uplift } from './province'
 import { iceCover, liquidLevel } from './fluid'
-import { classify, surface, type Surface } from './surface'
+import { classify, fissure, surface, type Surface } from './surface'
 import { type Signature, signature } from './config'
 import { PI, TAU, type V3, cell, clamp, mix, random, set, smooth, unit, v3 } from './math'
 
@@ -277,7 +277,7 @@ export class World implements Environment {
     const c = fromY === undefined ? undefined : this.arches?.column(x, z)
     let bed = this.bed(x, z)
     if (c && fromY! >= c.center && fromY! >= c.top - 1) bed = Math.max(bed, c.top)
-    return classify(this.spec, bed, n, this.sun, this.air, out, this.pack, this.sea)
+    return classify(this.spec, bed, n, this.sun, this.air, out, this.pack, this.sea, x, z)
   }
   grip(x: number, z: number, n: V3) {
     return this.surfaceAt(x, z, n, this.ground).grip
@@ -326,7 +326,27 @@ export class World implements Environment {
     const climb = (dx * wx + dz * wz) / (1 + dx * dx + dz * dz)
     wx -= 0.77 * reach * dx * climb
     wz -= 0.77 * reach * dz * climb
-    const thermal = this.thermal(x, z, y) * (1 - smooth(105, 330, altitude))
+    // Tilted convective cores feed into long standing waves aloft.
+    // The hills set their spacing. A crosswind bends the crest and
+    // the ascending branch slows the mean flow. Follow a crest along
+    // its length to climb or cross it to dive through its lee.
+    // Most plumes disperse in the lower layer. Only the hottest part
+    // of a core punches through into the stronger wind above it.
+    const buoyancy = this.thermal(x, z, y)
+    const core = this.wing * smooth(0.18, 0.57, buoyancy / Math.max(0.1, this.heating))
+    const thermal = buoyancy * (1 - smooth(105, 330 + 311 * core, altitude))
+    const upper = this.blocking * smooth(155, 337, altitude)
+    let swell = 0
+    if (upper > 0) {
+      const along = u * a.x + v * a.z
+      const across = u * a.z - v * a.x
+      const high = (y - this.sea) * this.inv
+      const front = 4.77 * along + this.waves[2] + 1.11 * sin(2.6 * across + this.waves[6])
+      const strength = (upper * s.wind) / (1 + 0.051 * high * high)
+      swell = strength * (1.07 * sin(front + 1.45 * high) + 0.18 * cross)
+      wx -= a.x * swell * 0.304
+      wz -= a.z * swell * 0.304
+    }
     // Heat over exposed melt bends the same columns that carry the
     // ribbons and move the wing. Advection tilts their roots downwind.
     let vent = 0
@@ -337,9 +357,12 @@ export class World implements Environment {
         smooth(0.34, 0.94, s.geothermal) *
         (1 - smooth(-0.84, 1.52, bed)) *
         (0.36 + 0.64 * clamp(-bed * 0.077))
-      vent *= Math.min(14, s.convection) * reach
+      if (vent > 0) {
+        const fault = fissure(x - a.x * lee, z - a.z * lee, bed)
+        vent *= Math.min(14, s.convection) * reach * (1.35 - 0.63 * smooth(0.085, 0.39, fault))
+      }
     }
-    const vertical = vent + thermal + 1.65 * climb * reach + 0.093 * wave * s.wind
+    const vertical = vent + thermal + swell + 1.65 * climb * reach + 0.093 * wave * s.wind
     // Momentum transfers through the interface and decays with depth.
     // Deflection at the seabed lifts a current just as wind follows a ridge.
     if (this.sea > 0 && y < this.sea + 0.31) {

@@ -1,4 +1,4 @@
-import { angle, clamp } from '../core/math'
+import { angle, clamp, smooth, v3 } from '../core/math'
 import type { Environment } from '../core/world'
 import type { ArchField } from '../core/arches'
 import type { Pose } from '../core/sim'
@@ -16,6 +16,8 @@ export class ArchCamera {
   private candidateYaw = 0
   private candidateRise = 0
   private preview = false
+  private readonly ground = v3()
+  private clearance = 0
   reset() {
     this.tracking = false
   }
@@ -87,6 +89,14 @@ export class ArchCamera {
     yaw: number,
     rise: number,
   ) {
+    // Where a pier meets a bank, even a clear ray to the ankles can
+    // graze the foreground and obscure a hand or the hem of the sail.
+    const altitude = y - w.height(x, z)
+    this.clearance = 0
+    if (altitude < 2.8) {
+      const n = w.normal(x, z, this.ground)
+      this.clearance = smooth(2.8, 1, altitude) * smooth(0.86, 0.47, n.y) * Math.min(0.29, 0.78 * n.y)
+    }
     this.wantYaw = yaw
     this.wantRise = rise
     this.score = Infinity
@@ -156,13 +166,23 @@ export class ArchCamera {
       const n = Math.ceil(length * 3.4)
       // A solved bearing can cross a new ridge. Check the same bed
       // as the chase lens before accepting a candidate rotation.
+      const shin = clamp(y - world.height(px, pz) - 0.63, 0, 0.42)
       let slope = -Infinity
       for (let i = 1; i <= n; i++) {
         const r = (length * i) / n
-        slope = Math.max(slope, (world.height(px + x * r, pz + z * r) - y + 0.42) / r)
+        slope = Math.max(
+          slope,
+          (world.height(px + x * r, pz + z * r) - y + 0.42 + shin * (1 - i / n)) / r,
+        )
       }
       floor = Math.max(floor, Math.atan(slope))
     } else floor = clamp((world.height(px, pz) - y) / length, -1.45, 0.9)
+    if (this.clearance > 0) {
+      const n = this.ground
+      const across = n.x * x + n.z * z
+      const guard = Math.asin(this.clearance / Math.hypot(n.y, across)) - Math.atan2(across, n.y)
+      if (guard < high || low < 1.54) floor = Math.max(floor, guard)
+    }
     const over = Math.max(floor, low, this.wantRise)
     const under = clamp(this.wantRise, floor, high)
     const upper = over <= 1.54 ? (over - this.wantRise) ** 2 : Infinity
