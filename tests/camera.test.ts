@@ -83,7 +83,7 @@ describe('chase camera', () => {
       p.pitch = -1.2166 * Math.cos(frame * 0.021)
       p.yaw = point.yaw + (frame / 360) * 2 * Math.PI
       chase.update(world, p, preferences, 1 / 60, 402 / 874)
-      expect(camera.position.distanceTo(center)).toBeCloseTo(6.14, 4)
+      expect(camera.position.distanceTo(center)).toBeCloseTo(7.57, 4)
       const focus = center.clone().project(camera)
       expect(Math.abs(focus.y)).toBeLessThan(0.49)
       expect(focus.z).toBeLessThan(1)

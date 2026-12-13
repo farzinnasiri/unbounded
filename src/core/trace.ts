@@ -2,6 +2,7 @@ import { clamp, smooth } from './math'
 import type { V3 } from './math'
 import type { Pose } from './sim'
 import type { Environment } from './world'
+import { print, setFeet, skin } from './stance'
 
 // Traversal history lives in simulation time. A replay, a 30 Hz render and
 // a 120 Hz screen leave the same track. No object is created on a tick.
@@ -36,17 +37,14 @@ function stamp() {
     speed: 0,
     tick: 0,
     path: 0,
+    a: print(),
+    b: print(),
     ground: new Float64Array(5),
+    strength: new Float64Array(5),
   }
 }
 export type Footprint = ReturnType<typeof stamp>
 export const span = 1.17
-// Maintain the right-foot lead. The right boot swings out to take
-// the weight on a left carve, reducing its fore-aft offset.
-export const skateLead = (stance: number, carve: number) =>
-  0.024 + 0.364 * stance + 0.23 * Math.min(0, carve)
-export const skateOffset = (side: number, carve: number) =>
-  Math.max(0, -side * carve) * (side > 0 ? 0.227 : 0.126)
 export class Trace {
   private readonly rows = Array.from({ length: HISTORY }, stamp)
   private head = 0
@@ -57,7 +55,7 @@ export class Trace {
   ago(i: number) {
     return this.rows[(this.head - 1 - i + HISTORY) % HISTORY]
   }
-  write(world: Environment, p: Pose, wind: V3, tick: number, path: number) {
+  write(world: Environment, p: Pose, wind: V3, tick: number, path: number, normal: V3) {
     if (tick % TRACE_TICKS !== 0) return
     const s = this.rows[this.head]
     const before = this.count ? this.ago(0).tune : p.tune
@@ -85,19 +83,19 @@ export class Trace {
     s.sz = Math.sin(p.yaw)
     s.dx = s.speed > 1 ? -p.vz / s.speed : s.sx
     s.dz = s.speed > 1 ? p.vx / s.speed : s.sz
-    const stance =
-      smooth(2, 12, s.speed) * (0.78 + 0.19 * Math.min(0.86, Math.abs(0.71 * p.roll + 0.115 * p.lateral)))
-    // Resolve the staggered feet onto the cross section normal to travel.
-    // The greater the sideslip the closer together the two cuts can be.
-    const carve = p.carveLoad * (1 - p.airborneBlend)
-    const along = skateLead(stance, carve)
-    const spacing =
-      (0.127 + 0.168 * stance) * (s.dx * s.sx + s.dz * s.sz) + along * (s.dx * s.sz - s.dz * s.sx)
-    s.lead = along * (s.dx * s.sx + s.dz * s.sz) + (0.127 + 0.168 * stance) * (s.dz * s.sx - s.dx * s.sz)
-    const axis = s.dx * s.sx + s.dz * s.sz
-    s.left = -spacing - 0.02 * stance - skateOffset(-1, carve) * axis
-    s.right = spacing - 0.02 * stance + skateOffset(1, carve) * axis
-    s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) : 0
+    if (p.grounded) setFeet(world, p, normal, s.a, s.b)
+    else {
+      s.a.x = s.b.x = p.x
+      s.a.y = s.b.y = p.y
+      s.a.z = s.b.z = p.z
+      s.a.lift = s.b.lift = 0
+    }
+    // Project the exact lateral separation and lead into the plane
+    // perpendicular to travel, even when skidding sideways.
+    s.left = (s.a.x - p.x) * s.dx + (s.a.z - p.z) * s.dz
+    s.right = (s.b.x - p.x) * s.dx + (s.b.z - p.z) * s.dz
+    s.lead = 0.5 * ((s.b.x - s.a.x) * s.dz - (s.b.z - s.a.z) * s.dx)
+    s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) * smooth(0.57, 0.84, normal.y) : 0
     s.wing =
       p.airborneBlend *
       clamp(p.spread * 1.18) *
@@ -106,8 +104,19 @@ export class Trace {
     if (s.foot > 0)
       for (let k = 0; k < 5; k++) {
         const lateral = (k * 0.5 - 1) * span
-        s.ground[k] = k === 2 ? p.y : world.height(p.x + s.dx * lateral, p.z + s.dz * lateral)
+        const h = skin(world, p.x + s.dx * lateral, p.z + s.dz * lateral)
+        // Water always stays on the pan. A single bank sample must never
+        // draw a vertical sheet between the trace and the top of a rock.
+        const delta = h - p.y
+        const reach = 0.067 + Math.abs(lateral) * 0.62
+        const max = reach * (1 - s.wet)
+        s.strength[k] =
+          (1 - smooth(0.45 * reach, reach, Math.abs(delta))) * (1 - s.wet * smooth(0.008, 0.1, h))
+        s.ground[k] = p.y + clamp(delta, -max, max)
       }
-    else s.ground.fill(p.y)
+    else {
+      s.ground.fill(p.y)
+      s.strength.fill(0)
+    }
   }
 }

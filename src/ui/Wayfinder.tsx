@@ -1,13 +1,14 @@
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { titles, type Family } from '../core/config'
+import { travelers, titles, type Attire, type Family } from '../core/config'
 import type { Journal } from '../core/journal'
 import { Button, shared, color } from './labControls'
 
 type Props = {
   journal: Journal
   onWorld: (family: Family) => void
+  onTraveler: (choice: Attire) => void
   close: () => void
   lab: () => void
   onMark: () => void
@@ -40,7 +41,63 @@ export function Sign({ family, size = 23 }: { family: Family; size?: number }) {
     </Svg>
   )
 }
-export function Wayfinder({ journal, onWorld, close, lab, onMark, onReturn, restart, randomize }: Props) {
+// Small silhouettes match the three cuts of the moving drawing.
+function Crest({ id }: { id: Attire }) {
+  return (
+    <Svg width={72} height={57} viewBox="0 0 84 66" fill="none">
+      {id === 'ibis' ? (
+        <>
+          <Path fill="#1e1928" d="M25 25Q49 12 74 23Q68 31 51 31L48 39L32 46L31 31L8 30Z" />
+          <Path fill="#ad4e31" d="M38 26L56 25L50 35L42 36Z" />
+          <Path fill="#ef4126" d="M5 30L42 12Q58 14 78 22Q51 19 5 30Z" />
+          <Path fill="#a71f23" d="M42 12Q65 15 78 22L52 22Z" />
+          <Path d="M42 12Q30 2 17 10T2 6" stroke="#fe5a39" strokeWidth={2} />
+          <Circle cx={42} cy={12} r={2.2} fill="#ffdb85" />
+          <Path fill="#ec3821" d="M31 33L50 34L56 31L54 40L74 57L28 63L9 56L33 41Z" />
+          <Path fill="#991925" d="M29 36L53 40L33 44L21 50L50 44L27 64L9 56L32 42Z" />
+          <Path d="M44 47Q47 64 58 45Q48 58 44 47Z" fill="#ffcb68" />
+        </>
+      ) : id === 'kite' ? (
+        <>
+          <Path fill="#f45326" d="M22 22 Q30 4 69 7 Q54 19 54 42L30 44Z" />
+          <Path fill="#ffca66" d="M29 26 Q43 11 67 8Q53 19 53 41L37 41Z" />
+          <Path fill="#280f21" d="M32 26Q42 15 58 14L51 39L37 42Z" />
+          <Path fill="#ffda87" d="M40 23L42 26L40 30L38 26ZM49 24L50 26L49 28L48 26Z" />
+          <Path d="M71 7q6-3 9 2q-6 2-9-2Z" stroke="#ffd889" strokeWidth={1.6} />
+          <Path fill="#a81921" d="M21 21Q39 42 51 36L76 54L41 58L5 55L29 37Z" />
+          <Path fill="#ff491d" d="M50 34L25 53L8 60L34 55L54 62L77 55L60 42Z" />
+          <Path d="M17 56L55 34" stroke="#ffe1a0" strokeWidth={1.6} />
+        </>
+      ) : (
+        <>
+          <Path fill="#d78c59" d="M31 16L55 17L51 27L55 31L51 32L48 39L41 39L37 47L26 40L31 34Z" />
+          <Path fill="#9c4937" d="M28 24L37 25L37 32L46 39L37 45L27 39Z" />
+          <Path
+            fill="#101728"
+            d="M30 37Q21 27 24 20Q11 25 6 19Q18 19 24 12L17 11Q28 4 41 8Q48 3 55 10L63 9Q61 15 55 15Q64 18 58 23Q56 16 48 19Q41 18 36 27L33 23L32 34Z"
+          />
+          <Path d="M16 17Q30 10 34 14M37 9Q48 12 38 16" stroke="#35516a" strokeWidth={1.7} />
+          <Circle cx={33} cy={31} r={2.1} stroke="#ffc363" strokeWidth={1.6} />
+          <Path d="M27 33L41 40L59 36L57 43L72 57L28 63L8 55L24 42L18 37L24 37Z" fill="#ff4a26" />
+          <Path d="M23 39L47 42L66 48L42 46L11 56L29 45Z" fill="#9e1725" />
+          <Circle cx={37} cy={54} r={5} stroke="#ffd775" strokeWidth={1.6} />
+        </>
+      )}
+    </Svg>
+  )
+}
+
+export function Wayfinder({
+  journal,
+  onWorld,
+  onTraveler,
+  close,
+  lab,
+  onMark,
+  onReturn,
+  restart,
+  randomize,
+}: Props) {
   const inset = useSafeAreaInsets()
   const current = journal.current,
     page = journal.pages[current]
@@ -76,6 +133,32 @@ export function Wayfinder({ journal, onWorld, close, lab, onMark, onReturn, rest
                 </Text>
               </Pressable>
             ))}
+          </View>
+          <View style={styles.worlds}>
+            {(Object.keys(travelers) as Attire[]).map((id) => {
+              const chosen = journal.options.traveler === id
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityLabel={travelers[id]}
+                  accessibilityState={{ selected: chosen }}
+                  onPress={() => onTraveler(id)}
+                  style={({ pressed }) => [
+                    styles.choice,
+                    chosen && styles.current,
+                    pressed && shared.dim,
+                  ]}
+                >
+                  <Crest id={id} />
+                  <Text
+                    style={{ color: chosen ? color.brass : color.ivory, fontSize: 13, fontWeight: '600' }}
+                  >
+                    {travelers[id]}
+                  </Text>
+                </Pressable>
+              )
+            })}
           </View>
           <View style={styles.actions}>
             <Button title="New seed" onPress={randomize} />
@@ -136,6 +219,17 @@ const styles = StyleSheet.create({
     paddingVertical: 17,
     paddingHorizontal: 13,
     gap: 7,
+  },
+  choice: {
+    flex: 1,
+    borderRadius: 17,
+    backgroundColor: '#143947',
+    borderColor: color.line,
+    borderWidth: 1.2,
+    alignItems: 'center',
+    paddingBottom: 9,
+    paddingTop: 3,
+    gap: 3,
   },
   current: { borderColor: color.brass },
   name: {

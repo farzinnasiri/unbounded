@@ -17,7 +17,8 @@ import type { World } from '../core/world'
 
 // Eight tiles across. Every ring is snapped by TWO tiles so its boundary
 // aligns exactly to full cells of the next ring, even west/south of zero.
-export const BASE = 0.625
+import { PITCH } from '../core/stance'
+export const BASE = PITCH
 export const levelsFor = (meters: number) =>
   Math.max(1, Math.ceil(Math.log2(meters / (3 * CELLS * BASE))) + 1)
 export interface Tile {

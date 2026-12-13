@@ -81,8 +81,11 @@ export function signature(value: unknown): Signature {
   }
   return result
 }
+export const travelers = { sirocco: 'Sirocco', ibis: 'Ibis', kite: 'Kite' } as const
+export type Attire = keyof typeof travelers
 export type Quality = 'eco' | 'balanced' | 'ultra'
 export type Options = {
+  traveler: Attire
   volume: number
   haptics: boolean
   sensitivity: number
@@ -96,6 +99,7 @@ export type Options = {
   reducedMotion: boolean
 }
 export const preferences: Options = {
+  traveler: 'ibis',
   volume: 0.78,
   haptics: true,
   sensitivity: 1,

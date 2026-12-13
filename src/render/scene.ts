@@ -122,7 +122,7 @@ export class Landscape {
     m.update(focus.x, focus.z, time, o.distance, flags)
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
-    this.traveler.update(p, wind, sim.n, time, cam)
+    this.traveler.update(p, wind, sim.n, time, cam, o.traveler)
     this.passage.tracks.update(trace, time, this.traveler.tips, p)
     this.passage.flecks.update(p, trace, time, wind, o.reducedMotion || !!this.camera.manual)
   }

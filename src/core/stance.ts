@@ -1,0 +1,75 @@
+import type { Environment } from './world'
+import type { Pose } from './sim'
+import { clamp, smooth, type V3 } from './math'
+
+// Gameplay contact uses the analytic bed. A thin print on that bed has
+// to meet the actual triangle at each boot, especially across a shoreline.
+// The near ring is split along (+x, -z), including at negative addresses.
+export const PITCH = 0.3125
+export const STRIDE_LENGTH = 1.56
+export function skin(w: Environment, x: number, z: number) {
+  const x0 = Math.floor(x / PITCH) * PITCH,
+    z0 = Math.floor(z / PITCH) * PITCH
+  const u = (x - x0) / PITCH,
+    v = (z - z0) / PITCH
+  const b = w.height(x0 + PITCH, z0),
+    c = w.height(x0, z0 + PITCH)
+  if (u + v <= 1) return w.height(x0, z0) * (1 - u - v) + b * u + c * v
+  return w.height(x0 + PITCH, z0 + PITCH) * (u + v - 1) + b * (1 - v) + c * (1 - u)
+}
+
+export function print() {
+  return { x: 0, y: 0, z: 0, lift: 0 }
+}
+export type Print = ReturnType<typeof print>
+
+// The same two points drive the skeleton, contact shadows, tracks and spray.
+// Moving the heel back during the support phase keeps it planted through
+// one half of the stride. At speed the right boot takes the lead.
+export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Print) {
+  const cy = Math.cos(p.yaw),
+    sy = Math.sin(p.yaw)
+  const speed = Math.hypot(p.vx, p.vy, p.vz)
+  const ground = 1 - p.airborneBlend
+  const curve = smooth(2.2, 12, speed) * ground
+  const walking = smooth(0.08, 1.3, speed) * (1 - curve) * ground * smooth(0.52, 0.76, n.y)
+  const weight = p.carveLoad * ground
+  const atRest = (1 - smooth(0.09, 1.63, speed)) * ground
+  const edge = (p.tune - 0.38) * (1 - smooth(0.18, 1.4, w.spec.density * w.spec.lift)) * atRest
+  const fold = smooth(0.944, 0.54, n.y) * ground
+  for (let k = 0; k < 2; k++) {
+    const f = k ? right : left
+    const sign = k ? 1 : -1
+    const stride = (p.gait / (2 * Math.PI) + k * 0.5) % 1
+    const swing = clamp(2 * (stride - 0.25))
+    const plant = stride < 0.25 ? stride : stride > 0.75 ? stride - 1 : 0.25 - 0.5 * smooth(0, 1, swing)
+    const out = Math.max(0, -sign * weight)
+    const spread = 0.118 + (0.109 - 0.045 * fold) * curve + 0.262 * out + 0.124 * edge
+    const stagger = 0.021 + 0.32 * curve + 0.126 * atRest + 0.107 * Math.abs(weight)
+    const lateral = sign * spread - 0.024 * curve
+    const depth = (STRIDE_LENGTH * plant * walking - sign * stagger + 0.042 * curve) * (1 - 0.9 * fold)
+    let dx = cy * lateral - sy * depth,
+      dz = sy * lateral + cy * depth
+    // Minimal rotation from the horizontal into the tangent plane.
+    const tilt = (dx * n.x + dz * n.z) / (1 + n.y)
+    dx -= n.x * tilt
+    dz -= n.z * tilt
+    const y = p.y - p.clearance
+    let h = y
+    if (ground > 0.001) {
+      h = skin(w, p.x + dx, p.z + dz)
+      // A sharp lip may be taller than a shin. Retract this foot
+      // along the support plane instead of stretching it up the wall.
+      if (Math.abs(h - y) > 0.34) {
+        const retreat = 0.29 / Math.abs(h - y)
+        dx *= retreat
+        dz *= retreat
+        h = skin(w, p.x + dx, p.z + dz)
+      }
+    }
+    f.lift = walking * (0.148 + 0.033 * Math.sin(2 * Math.PI * swing)) * Math.sin(Math.PI * swing)
+    f.x = p.x + dx
+    f.z = p.z + dz
+    f.y = p.y + ground * clamp(h - y, -0.38, 0.38) + f.lift
+  }
+}

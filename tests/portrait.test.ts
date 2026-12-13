@@ -136,7 +136,16 @@ it('settles into a loaded turn on either edge without dipping the hem into the s
       const index = ix.getX(i)
       const y = points.getY(index)
       top = Math.max(top, y)
-      if (cut.getY(index) >= 0) hem = Math.min(hem, y)
+      if (cut.getY(index) >= 0) {
+        // Undo the view-plane projection, as the footing shader does,
+        // before checking clearance against the horizontal brine.
+        const x = points.getX(index),
+          z = points.getZ(index)
+        const v = traveler.mesh.position.clone().sub(camera.lens.position)
+        const eye = v.applyQuaternion(camera.lens.quaternion.clone().invert()).negate()
+        const actual = new Vector3(x, y, 0).lerp(eye, z / eye.z).applyQuaternion(camera.lens.quaternion)
+        hem = Math.min(hem, actual.y + 0.012)
+      }
     }
     heights.push(top)
     if (frame > 0) step = Math.max(step, Math.abs(top - last))

@@ -143,7 +143,7 @@ export class Tracks {
         data[k++] = d
         data[k++] = s.path
         data[k++] = age + (clamp(2.6 * d, -1, 1) * delay - forward) / Math.max(s.speed, 4)
-        data[k++] = s.foot
+        data[k++] = s.foot * s.strength[u]
       }
       for (let side = -1; side <= 1; side += 2) {
         // Keep the tip attached in the actual camera basis at emission.

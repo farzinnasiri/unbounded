@@ -82,6 +82,7 @@ export function readJournal(json: string | null): Journal {
         if (Number.isFinite(o[key]))
           book.options[key] = clamp(o[key], acceptable[key][0], acceptable[key][1])
       }
+      if (o.traveler === 'sirocco' || o.traveler === 'kite') book.options.traveler = o.traveler
       if (o.quality === 'eco' || o.quality === 'balanced') book.options.quality = o.quality
       if (typeof o.adaptive === 'boolean') book.options.adaptive = o.adaptive
       if (typeof o.haptics === 'boolean') book.options.haptics = o.haptics

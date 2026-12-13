@@ -19,8 +19,8 @@ import type { Environment, Launch } from './world'
 // Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
 export const HZ = 120
 export const DT = 1 / HZ
-// One stride, from left heel strike to left heel strike, in metres.
-export const STRIDE_LENGTH = 1.56
+import { STRIDE_LENGTH } from './stance'
+export { STRIDE_LENGTH } from './stance'
 export type Input = { steer: number; drive: number; tune: number; brake: boolean; jump?: boolean }
 export const neutral = (tune = 0.4): Input => ({ steer: 0, drive: 0, tune, brake: false, jump: false })
 export type Pose = {
@@ -582,7 +582,7 @@ export class Simulation {
     const stride = length(v) * DT
     if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
     this.distance += Math.hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
-    this.trace.write(w, p, this.wind, this.tick, this.distance)
+    this.trace.write(w, p, this.wind, this.tick, this.distance, n)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {
       this.anchor.x = p.x
       this.anchor.y = p.y

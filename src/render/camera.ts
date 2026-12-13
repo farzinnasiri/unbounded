@@ -86,10 +86,10 @@ export class ChaseCamera {
       fz = -Math.cos(bearing)
     this.boom = follow(
       this.boom,
-      0.14 * fast + 2.54 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
+      -0.395 * fast + 2.63 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
       7.2,
     )
-    const reach = (6.14 + this.boom) * o.follow
+    const reach = (7.57 + this.boom) * o.follow
     const ahead = world.height(p.x + fx * reach * 1.45, p.z + fz * reach * 1.45)
     const path = Math.atan2(ahead - p.y, reach * 1.45)
     // Close to a slope, lead along its tangent. In free flight, follow
@@ -101,10 +101,10 @@ export class ChaseCamera {
     const trail = reduced ? 0 : 0.046 * fast * (1 - wing)
     this.rise = follow(
       this.rise,
-      0.303 - trail + wing * 0.094 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
+      0.285 - trail + wing * 0.058 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
       5,
     )
-    const rise = clamp(mix(this.rise, 0.303, looking) + this.orbitPitch, -0.83, 1.42)
+    const rise = clamp(mix(this.rise, 0.285, looking) + this.orbitPitch, -0.83, 1.42)
     const high = reach * Math.sin(rise)
     const back = reach * Math.cos(rise)
     // Keep every sample on the segment from the shoulders to the eye

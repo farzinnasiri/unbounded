@@ -134,7 +134,7 @@ const timing = async (name) => {
     })
     assert.equal(s.recoveries, 0)
     assert.equal(s.feedback.state, 'running')
-    assert.ok(t.latest.chunks <= 352 && t.latest.chunks > 0)
+    assert.ok(t.latest.chunks <= 400 && t.latest.chunks > 0)
     if (seconds > 90)
       console.log(
         name,
@@ -348,7 +348,7 @@ async function stress(family) {
         field.max < (far ? 0.9 : 0.15) && field.mean < (far ? 0.03 : 0.006),
         JSON.stringify({ family, i, x, z, field }),
       )
-      assert.ok(latest.chunks <= 352 && latest.chunks >= 304)
+      assert.ok(latest.chunks <= 400 && latest.chunks >= 352)
       records.push({ i, seed: spec.seed, x, z, options, field, sunlight, latest })
     }
     await api('reset')
@@ -576,6 +576,23 @@ const stepUI = async () => {
   assert.ok(sound.peak > 0.001 && sound.peak < 0.96 && sound.state === 'running')
   await click('Worlds')
   await snapshot('worlds')
+  const original = await grabWorld()
+  assert.equal(original.options.traveler, 'ibis')
+  await api('pause')
+  for (const [title, key] of [
+    ['Sirocco', 'sirocco'],
+    ['Ibis', 'ibis'],
+    ['Kite', 'kite'],
+  ]) {
+    await click(title)
+    await controls.waitFor()
+    const dressed = await grabWorld()
+    assert.equal(dressed.options.traveler, key)
+    assert.deepEqual(dressed.pose, original.pose)
+    assert.equal(dressed.tick, original.tick)
+    await click('Worlds')
+  }
+  await api('resume')
   const marked = await grabWorld()
   const route = [{ ticks: 120, input: { drive: 1, steer: 0.3 } }]
   const mix = await api('soundtrack', route)
@@ -682,6 +699,7 @@ const stepUI = async () => {
   const saved = await grabWorld()
   assert.deepEqual(saved.world, draft)
   assert.equal(saved.options.quality, 'balanced')
+  assert.equal(saved.options.traveler, 'kite')
   assert.ok(
     Object.values(saved.flags).every((value) => !value),
     'Debug lines must reset on fresh launch',
@@ -772,6 +790,50 @@ try {
       await api('pause')
       await api('reset')
       if (process.env.QA_SEED) await api('seed', Number(process.env.QA_SEED))
+      if (mode === 'wardrobe') {
+        const { pose: at } = await api('state')
+        const camera = async (angle, pitch = 0.075, reach = 4.2) => {
+          const x = at.x,
+            y = at.y + 1.03,
+            z = at.z,
+            yaw = at.yaw + angle
+          return api('camera', {
+            eye: { x: x - Math.sin(yaw) * reach, y: y + reach * pitch, z: z + Math.cos(yaw) * reach },
+            target: { x, y, z },
+          })
+        }
+        for (const id of ['ibis', 'sirocco', 'kite']) {
+          await api('options', { traveler: id, quality: 'ultra', resolution: 1, adaptive: false })
+          const shot = (pose) => snapshot(family + '-' + id + '-' + pose)
+          await api('reset')
+          await shot('rear')
+          if (family === 'salt') {
+            for (const [pose, angle] of [
+              ['face', Math.PI + 0.36],
+              ['profile', -1.42],
+              ['back', 0],
+            ]) {
+              await camera(angle)
+              await shot(pose)
+            }
+            await api('reset')
+            await api('advance', 255, { drive: 1, tune: 0.9 })
+            await shot('run')
+            await api('advance', 96, { drive: 0.64, tune: 0.83, steer: -0.87 })
+            await shot('lean')
+            await api('advance', 49, { jump: true, tune: 0.88 })
+            await shot('pop')
+          } else {
+            await api('advance', 185, { jump: true, tune: 0.8 })
+            await shot('lift')
+            await api('advance', 200, { drive: 0.83, tune: 0.75 })
+            await shot('dive')
+            await api('advance', 87, { steer: 0.82, drive: -0.53, tune: 0.97 })
+            await shot('bank')
+          }
+        }
+        continue
+      }
       if (mode === 'film') {
         await takeFilm({ page, api, family, output, json })
         continue

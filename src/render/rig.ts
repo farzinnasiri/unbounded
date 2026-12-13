@@ -1,0 +1,243 @@
+import { Vector3, type PerspectiveCamera } from 'three/webgpu'
+import type { World } from '../core/world'
+import { clamp, mix, smooth, type V3 } from '../core/math'
+import { speed, type Pose } from '../core/sim'
+import { print, setFeet } from '../core/stance'
+
+// Positions in the rig are in metres, relative to the rider. X is right,
+// Y is up, and Z is aft. Project once per joint to place the brush strokes.
+// Keep their distance to the viewing plane for occlusion and reflections.
+class Limb {
+  readonly foot = print()
+  readonly ankle = new Vector3()
+  readonly toe = new Vector3()
+  readonly hip = new Vector3()
+  readonly knee = new Vector3()
+  readonly shoulder = new Vector3()
+  readonly elbow = new Vector3()
+  readonly hand = new Vector3()
+  readonly ankle3 = new Vector3()
+  readonly knee3 = new Vector3()
+  readonly hand3 = new Vector3()
+  readonly shoulder3 = new Vector3()
+}
+
+export class Rig {
+  readonly limbs = [new Limb(), new Limb()]
+  readonly hip = new Vector3()
+  readonly neck = new Vector3()
+  readonly brow = new Vector3()
+  readonly pin = new Vector3()
+  readonly chest = new Vector3()
+  readonly pelvis = new Vector3()
+  readonly head = new Vector3()
+  readonly eye = new Vector3()
+  readonly right = new Vector3()
+  readonly up = new Vector3()
+  readonly back = new Vector3()
+  private readonly ray = new Vector3()
+  private readonly delta = new Vector3()
+  cy = 1
+  sy = 0
+  side = 0
+  view = 1
+  lean = 0
+  glide = 0
+  fold = 0
+  gust = 0
+  fast = 0
+  rush = 0
+  wall = 0
+  wind = 0
+  span = 2
+  visible = 2
+  phase = 0
+  // Convert a physical joint into local coordinates on the camera plane.
+  project(o: Vector3, x: number, y: number, z: number) {
+    const a = this.right,
+      b = this.up,
+      c = this.back
+    const px = x * a.x + y * a.y + z * a.z,
+      py = x * b.x + y * b.y + z * b.z,
+      depth = x * c.x + y * c.y + z * c.z
+    const eye = this.eye
+    const k = eye.z / Math.max(0.35, eye.z - depth)
+    return o.set(eye.x + (px - eye.x) * k, eye.y + (py - eye.y) * k, depth)
+  }
+  worldPoint(o: Vector3, p: Pose, x: number, y: number, z: number) {
+    return o.set(p.x + x * this.cy - z * this.sy, p.y + y + 0.012, p.z + x * this.sy + z * this.cy)
+  }
+  private basis(o: Vector3, cam: PerspectiveCamera, i: number) {
+    const d = this.delta.setFromMatrixColumn(cam.matrixWorld, i)
+    return o.set(this.cy * d.x + this.sy * d.z, d.y, -this.sy * d.x + this.cy * d.z)
+  }
+  pose(world: World, p: Pose, w: V3, n: V3, time: number, cam: PerspectiveCamera) {
+    const cy = (this.cy = Math.cos(p.yaw)),
+      sy = (this.sy = Math.sin(p.yaw))
+    this.basis(this.right, cam, 0)
+    this.basis(this.up, cam, 1)
+    this.basis(this.back, cam, 2)
+    const v = this.ray.subVectors(cam.position, this.delta.set(p.x, p.y + 0.012, p.z))
+    const dx = v.x * cy + v.z * sy,
+      dz = -v.x * sy + v.z * cy
+    v.set(dx, v.y, dz)
+    this.eye.set(v.dot(this.right), v.dot(this.up), v.dot(this.back))
+    this.visible = this.eye.z / cam.projectionMatrix.elements[0]
+    this.span = Math.min(2.34, this.visible * 0.83)
+    const view = Math.hypot(dx, dz) || 1
+    this.side = dx / view
+    this.view = dz / view
+    const a = this.limbs[0],
+      b = this.limbs[1]
+    setFeet(world, p, n, a.foot, b.foot)
+    const along = (p.vx - w.x) * sy - (p.vz - w.z) * cy
+    const cross = (w.x - p.vx) * cy + (w.z - p.vz) * sy
+    const velocity = speed(p)
+    const wall = (this.wall = smooth(0.82, 0.31, n.y) * smooth(1.05, 0.06, p.clearance))
+    const flight = p.airborneBlend
+    const glide = (this.glide = flight * world.wing * (1 - wall * 0.87))
+    const fast = (this.fast = smooth(2, 14, velocity))
+    const stride =
+      smooth(0.16, 1.58, velocity) * (1 - smooth(2.4, 6.6, velocity)) * (1 - flight) * (1 - wall)
+    const step = Math.sin(p.gait) * stride
+    const reach =
+      flight *
+      (1 - world.wing) *
+      smooth(0.06, 0.32, p.airTime) *
+      smooth(0.052, 0.37, p.clearance / Math.max(3, -p.vy))
+    const sprint = fast * (1 - flight)
+    const sit = Math.abs(p.carveLoad)
+    const wind = (this.wind = p.cloth)
+    const gust = (this.gust = smooth(0, 10, Math.hypot(w.x, w.y, w.z)))
+    this.phase = p.flutter
+    this.rush = smooth(-1, 23, along)
+    const grip = (1 - smooth(0.5, 2, velocity)) * (1 - world.wing) * (p.tune - 0.38)
+    const lean = (this.lean = clamp(
+      mix(p.roll * 0.61 + p.lateral * 0.082 + p.carveLoad * 0.27, p.roll * 0.89, glide),
+      -0.99,
+      0.99,
+    ))
+    const high = glide * smooth(0.08, 0.85, 0.39 * p.trim - 0.88 * p.pitch)
+    const width = (this.fold = clamp(
+      glide * clamp(0.24 + 1.01 * p.spread) + (1 - flight) * world.wing * p.tune * (0.162 + 0.102 * gust),
+    ))
+    const bend = Math.sin(lean)
+    const turning = Math.abs(bend)
+    const rest = (1 - fast) * (1 - stride) * (1 - flight)
+    const sway = 0.013 * Math.sin(1.73 * time) + 0.041 * step
+    const bank = lean * (0.32 + 0.34 * sprint + 0.47 * glide)
+    const braceX = wall * (n.x * cy + n.z * sy),
+      braceZ = wall * (n.z * cy - n.x * sy)
+    const hx =
+      0.139 * bend + 0.094 * p.carveLoad - 0.044 * rest - 0.14 * glide * bend + sway + 0.132 * braceX
+    const hz = 0.009 + 0.108 * sprint + 0.112 * sit + 0.137 * glide + 0.125 * braceZ
+    const breath = 0.009 * Math.sin(time * 2.35) + 0.022 * stride * Math.cos(2 * p.gait)
+    let hy =
+      1.048 +
+      breath -
+      0.135 * sprint -
+      0.109 * sit -
+      0.14 * turning -
+      0.218 * p.landing -
+      0.085 * grip -
+      0.117 * wall -
+      0.047 * glide
+    for (let k = 0; k < 2; k++) {
+      const l = this.limbs[k],
+        sign = k * 2 - 1
+      const x = l.foot.x - p.x,
+        z = l.foot.z - p.z
+      const fx = mix(x * cy + z * sy, sign * (0.063 + 0.022 * Math.sin(time * 3.1)) - 0.19 * bend, glide)
+      const fz = mix(z * cy - x * sy, 0.5 + 0.28 * high + 0.078 * sign, glide)
+      const fy =
+        mix(
+          l.foot.y - p.y + 0.04,
+          0.139 + 0.281 * high + 0.056 * sign + 0.021 * Math.cos(p.flutter * 0.8 + sign),
+          glide,
+        ) +
+        reach * (0.186 - 0.115 * sign) +
+        wall * (0.078 + 0.047 * sign)
+      l.ankle3.set(fx, fy, fz)
+      const span = (hx + sign * 0.083 - fx) ** 2 + (hz - fz) ** 2
+      hy = Math.min(hy, fy + Math.sqrt(Math.max(0.26, 1.056 ** 2 - span)) + 0.114 * glide)
+    }
+    const pelvis = this.pelvis.set(hx, hy, hz)
+    this.project(this.hip, hx, hy, hz)
+    // The spine rotates about the hips. Its length stays constant through
+    // both edge changes and the release of a loaded turn.
+    const tip = 0.024 + 0.252 * sprint + 0.15 * sit + 0.11 * p.landing + 0.48 * glide + 0.345 * high
+    const spine = this.delta
+      .set(
+        0.6 * bend + 0.185 * braceX + 0.038 * rest,
+        Math.max(0.32, Math.cos(lean) * Math.cos(tip)),
+        -Math.sin(tip) + 0.3 * braceZ,
+      )
+      .normalize()
+      .multiplyScalar(0.584)
+    const neck = this.chest.copy(pelvis).add(spine)
+    this.project(this.neck, neck.x, neck.y, neck.z)
+    this.head.copy(neck).addScaledVector(spine, 0.175)
+    this.head.y += 0.073
+    this.head.z -= 0.043 + 0.045 * fast
+    this.project(this.brow, this.head.x, this.head.y, this.head.z)
+    this.project(this.pin, this.head.x + 0.022 * bend, this.head.y + 0.175, this.head.z)
+    for (let k = 0; k < 2; k++) {
+      const l = this.limbs[k],
+        side = k * 2 - 1
+      const hipX = hx + side * 0.083,
+        hipY = hy + 0.035 * bend * side,
+        hipZ = hz - 0.019 * side
+      const a = l.ankle3
+      this.project(l.ankle, a.x, a.y, a.z)
+      this.project(l.toe, a.x + side * 0.054, a.y - 0.015 + 0.076 * glide, a.z - 0.146 + 0.195 * glide)
+      this.project(l.hip, hipX, hipY, hipZ)
+      // Two bone knee with a forward, slightly outward bending plane.
+      const axis = this.delta.set(a.x - hipX, a.y + 0.058 - hipY, a.z - hipZ)
+      const length = axis.length()
+      axis.multiplyScalar(1 / Math.max(0.001, length))
+      const hinge = l.knee3.set(side * (0.33 + 0.36 * sprint) + 0.22 * bend, 0.02, -1)
+      hinge.addScaledVector(axis, -hinge.dot(axis)).normalize()
+      hinge.multiplyScalar(Math.sqrt(Math.max(0.0005, 0.479 ** 2 - 0.25 * length * length)))
+      const knee = hinge
+      knee.x += (hipX + a.x) * 0.5
+      knee.y += (hipY + a.y + 0.058) * 0.5
+      knee.z += (hipZ + a.z) * 0.5
+      this.project(l.knee, knee.x, knee.y, knee.z)
+      const shoulder = l.shoulder3.set(
+        neck.x + side * 0.208 * Math.cos(bank),
+        neck.y - 0.068 - side * 0.202 * Math.sin(bank),
+        neck.z + side * (0.107 * step + 0.13 * sprint + 0.068 * wind),
+      )
+      this.project(l.shoulder, shoulder.x, shoulder.y, shoulder.z)
+      const inside = Math.max(0, side * p.carveLoad),
+        outside = Math.max(0, -side * p.carveLoad)
+      const spread = width * 0.98 + 0.13 * (1 - width) * p.spread
+      const arm = 0.085 + 0.263 * sprint + 0.228 * outside + 0.11 * reach + 0.067 * inside
+      const low = 0.628 - 0.095 * sprint - 0.21 * outside + 0.09 * inside - 0.219 * reach
+      const reachX = neck.x + side * 0.91 * Math.cos(bank)
+      const reachY =
+        neck.y +
+        0.058 -
+        0.91 * side * Math.sin(bank) +
+        0.08 * p.flare +
+        0.036 * side * Math.sin(p.flutter - 0.2 * side)
+      const hand = l.hand3.set(
+        mix(shoulder.x + side * arm + 0.19 * braceX, reachX, spread),
+        mix(shoulder.y - low + 0.183 * wall - 0.025 * side * Math.sin(p.flutter), reachY, spread),
+        mix(
+          shoulder.z + side * 0.365 * step + 0.04 + 0.194 * sprint + 0.266 * outside - 0.127 * inside,
+          neck.z + 0.112,
+          spread,
+        ),
+      )
+      this.project(l.hand, hand.x, hand.y, hand.z)
+      this.project(
+        l.elbow,
+        (hand.x + shoulder.x) * 0.5 + side * (0.052 + 0.04 * sprint),
+        (hand.y + shoulder.y) * 0.5 + 0.026 - 0.124 * spread - 0.02 * inside,
+        (hand.z + shoulder.z) * 0.5 + 0.128 + 0.08 * outside,
+      )
+    }
+    this.wind = clamp(wind + 0.215 * Math.tanh(cross * 0.082), -1, 1)
+  }
+}

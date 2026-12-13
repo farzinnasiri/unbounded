@@ -190,6 +190,10 @@ function Play({ retry }: { retry: () => void }) {
         <Wayfinder
           journal={book}
           onWorld={visit}
+          onTraveler={(choice) => {
+            game.options.traveler = choice
+            close()
+          }}
           close={close}
           lab={openLab}
           onMark={() => {
