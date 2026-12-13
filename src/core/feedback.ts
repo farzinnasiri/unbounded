@@ -21,7 +21,17 @@ export type Cue =
   | 'splash'
   | 'drop'
   | 'cross'
+  | 'well'
 export type PlayCue = (kind: Cue, strength: number, tick: number) => void
+
+// The acceleration which departs from uniform down, in local g.
+// Use the actual force at the boot even when the visible shell is overhead.
+function bend(s: Simulation) {
+  if (!s.world.recurrence || s.tick === 0) return 0
+  const g = s.world.spec.gravity
+  const a = s.forces.gravity
+  return Math.hypot(a.x, a.y + g, a.z) / g
+}
 
 // Edge-triggered, with hysteresis measured in simulation ticks. The same
 // pass over a ridge should make one impact at any display refresh rate.
@@ -40,6 +50,8 @@ export class ContactCues {
   private submerged = false
   private riding = false
   private inlet = -HZ
+  private turning = false
+  private flexed = -HZ
   private layer = ''
   private changed = -HZ
   private stride = 0
@@ -60,11 +72,14 @@ export class ContactCues {
               ? 'splash'
               : 'land'
     const step = Math.floor(2 * footfall(p))
+    const curve = bend(s)
     if (tick !== this.last + 1 || this.last < 0) {
       this.opening = this.landed = this.lastEdge = -HZ
       this.loaded = this.diving = this.rising = false
       this.riding = draft(p, wind) > 0.43
       this.inlet = tick - 2 * HZ
+      this.turning = curve > 0.38
+      this.flexed = -HZ
       this.turn = 0
       this.skating = wet
       this.planing = p.planing >= 0.41
@@ -75,6 +90,14 @@ export class ContactCues {
     }
     this.last = tick
     const sp = speed(p)
+    if (curve < 0.097) this.turning = false
+    if (curve > 0.38 && !this.turning) {
+      this.turning = true
+      if (sp > 2 && tick - this.flexed > HZ * 1.42) {
+        this.flexed = tick
+        play('well', 0.37 + 0.39 * smooth(2, 56, sp), tick)
+      }
+    }
     if (s.sea > 0 && (this.submerged ? p.immersion < 0.24 : p.immersion > 0.66)) {
       this.submerged = !this.submerged
       if (tick - this.landed > HZ * 0.31 && Math.abs(p.vy) > 1.42) {
@@ -231,6 +254,10 @@ export class Resonance {
   water = 0
   stroke = 0
   draft = 0
+  atmosphere = 1
+  impedance = 1
+  gravityBend = 0
+  ratio = 1
   sample(s: Simulation) {
     const { wind, p, surface } = s
     const relX = wind.x - p.vx,
@@ -239,15 +266,20 @@ export class Resonance {
     const airspeed = Math.hypot(relX, relY, relZ)
     const cross = relX * Math.cos(p.yaw) + relZ * Math.sin(p.yaw)
     const groundSpeed = Math.hypot(p.vx, p.vz)
-    this.air = smooth(1, 38, airspeed)
-    this.high = smooth(27, 85, airspeed)
+    const laws = s.world.spec
+    this.atmosphere = smooth(0, 0.35, laws.density)
+    this.gravityBend = Math.sign(laws.polarity) * smooth(0, 1.22, bend(s))
+    this.impedance = clamp(Math.sqrt(laws.specificGravity * laws.viscosity), 0.2, 2.4)
+    this.ratio = 1 + laws.recursion * ((7 / 12) * laws.roundness - 0.25)
+    this.air = this.atmosphere * smooth(1, 38, airspeed)
+    this.high = this.atmosphere * smooth(27, 85, airspeed)
     this.release = p.burst
     this.water = p.immersion
     this.draft = draft(p, wind)
     this.stroke =
       p.immersion *
       smooth(0.06, 13.3, Math.hypot(s.forces.stroke.x, s.forces.stroke.y, s.forces.stroke.z))
-    this.flow = smooth(0, 20, Math.hypot(wind.x, wind.y, wind.z))
+    this.flow = this.atmosphere * smooth(0, 20, Math.hypot(wind.x, wind.y, wind.z))
     this.wing = p.airborneBlend * p.spread
     this.turn = clamp(p.lateral * 0.67, -1, 1)
     this.ground = Math.max(p.planing, (1 - smooth(0.02, 0.36, p.clearance)) * smooth(1, 22, groundSpeed))

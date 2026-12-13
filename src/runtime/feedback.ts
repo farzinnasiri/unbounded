@@ -12,6 +12,7 @@ const pattern: Partial<Record<Cue, readonly [number, number, number]>> = {
   move: [0.54, 0.41, 0],
   burst: [1, 0.41, 0.095],
   cross: [0.85, 0.22, 0.19],
+  well: [0.77, 0.13, 0.177],
   jump: [0.94, 0.78, 0.035],
   brake: [0.91, 0.37, 0.051],
   tune: [0.59, 0.78, 0],

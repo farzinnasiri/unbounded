@@ -9,6 +9,7 @@ export function spectrum(s: Signature) {
   return `
 fn axisTint() -> f32 {return ${warm};}
 fn offsetStar() -> f32 {return ${salt};}
+fn airGlow() -> f32 {return smoothstep(0.,1.3, ${s.density.toFixed(5)});}
 fn twilight(d:vec3f,sun:vec3f)->vec3f {
   let roundness=axisTint();
   let rise=sqrt(clamp(d.y,0.,1.));
@@ -19,7 +20,11 @@ fn twilight(d:vec3f,sun:vec3f)->vec3f {
   let edge=mix(lip,vec3f(1.09,.86,.514),.14+.69*light);
   let band=mix(cobalt,midnight,smoothstep(.33,.85,rise));
   let grad=mix(edge,band,smoothstep(.025,.601,rise));
-  return grad+.17*vec3f(1.,.51,.22)*light;
+  // No scattering column above an airless bed. The orange horizon
+  // narrows to a sharp glint and the stars reach all the way down.
+  let space=mix(vec3f(.024,.014,.078),vec3f(.014,.036,.089),roundness);
+  let rim=exp(-92.*abs(d.y))*.42*edge;
+  return mix(space+rim,grad,airGlow())+.17*vec3f(1.,.51,.22)*light;
 }
 fn solventPigment()->vec3f{
  let density=${s.specificGravity.toFixed(5)};
@@ -65,7 +70,7 @@ fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,
  c+=wash*sheen*(.35+.81*tissue.x)+dust*.081+grain*.021;
  // Two stereographic scales of fixed stars. The narrow ring is the
  // projection of a tilted great circle, fixed in space when orbiting.
- let heavens=smoothstep(.014,.22,d.y);
+ let heavens=smoothstep(.002,.016+.204*airGlow(),d.y)*(1.43-.43*airGlow());
  let dome=d.xz/max(.33,1.+d.y);
  for(var i=0;i<2;i++){
    let point=dome*select(117.,41.,i==1)+spin*29.;

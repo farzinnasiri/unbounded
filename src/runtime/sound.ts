@@ -13,6 +13,7 @@ type Voice = keyof Waves
 const stroke: Record<Cue, Voice> = {
   move: 'tap',
   cross: 'lift',
+  well: 'chime',
   tune: 'brass',
   detent: 'brass',
   jump: 'tap',
@@ -171,21 +172,23 @@ export class Soundscape {
     source.buffer = this.table[voice]
     const variation = 1 + 0.09 * Math.sin(tick * 5.91)
     source.playbackRate.value =
-      kind === 'cross'
-        ? 0.86 + 0.21 * tune
-        : kind === 'burst'
-          ? 1.42
-          : kind === 'breach'
-            ? 1.67
-            : voice === 'brass'
-              ? 0.68 + 0.55 * tune
-              : kind === 'drop'
-                ? 1.39
-                : kind === 'catch'
-                  ? 0.74
-                  : kind === 'brake'
-                    ? 0.63
-                    : variation
+      kind === 'well'
+        ? 0.338
+        : kind === 'cross'
+          ? 0.86 + 0.21 * tune
+          : kind === 'burst'
+            ? 1.42
+            : kind === 'breach'
+              ? 1.67
+              : voice === 'brass'
+                ? 0.68 + 0.55 * tune
+                : kind === 'drop'
+                  ? 1.39
+                  : kind === 'catch'
+                    ? 0.74
+                    : kind === 'brake'
+                      ? 0.63
+                      : variation
     level.gain.setValueAtTime(strength * (kind === 'detent' ? 0.42 : 0.84), t)
     source.connect(level)
     source.start(t)
@@ -217,11 +220,12 @@ export class Soundscape {
     // high band blooms just above terrain and the lower tone returns at pullout.
     // Closing the air pocket removes the hiss at the surface. Pressure
     // remains audible as a slower breath that follows the swimming stroke.
-    this.cutoff.set(17950 * Math.exp(-3.14 * f.water), t, 0.047)
+    const damping = clamp(2.31 + 0.83 * f.impedance, 2.36, 3.98)
+    this.cutoff.set(17950 * Math.exp(-damping * f.water), t, 0.047)
     this.rumble.play(
       t,
       113 + 152 * wind + 68 * f.high + 36 * slow - 54 * f.melt * f.ground - 39 * f.water,
-      (0.046 +
+      (0.046 * f.atmosphere +
         0.085 * f.flow +
         0.44 * wind +
         0.19 * f.dive +
@@ -237,13 +241,13 @@ export class Soundscape {
     this.air.play(
       t,
       522 + 1074 * wind + 638 * f.high + 93 * gust,
-      (0.009 + 0.025 * f.flow + 0.143 * wind + 0.072 * f.high + 0.097 * f.dive) * gust,
+      (0.009 * f.atmosphere + 0.025 * f.flow + 0.143 * wind + 0.072 * f.high + 0.097 * f.dive) * gust,
       0.43 + 0.28 * f.turn,
     )
     this.stream.play(
       t,
       1770 + 2450 * wind + 522 * f.rush,
-      (0.006 + 0.026 * wind + 0.076 * f.rush + 0.046 * f.dive) * chop,
+      (0.006 * f.atmosphere + 0.026 * wind + 0.076 * f.rush + 0.046 * f.dive) * chop,
       -0.47 + 0.31 * f.turn,
     )
     this.cut.play(
@@ -266,12 +270,18 @@ export class Soundscape {
       0.5 * f.turn,
       0.016,
     )
+    // The string in the hem bends down near attractive masses, up
+    // under repulsion. This cue survives the loss of air in a vacuum.
+    const warp = Math.abs(f.gravityBend)
     const tonic =
       146.83 *
+      f.ratio *
+      (1 - 0.263 * f.gravityBend) *
       (1 + 0.5 * f.release + 0.13 * f.high) *
       (1 - 0.335 * f.water) *
       (1 + 0.012 * Math.sin(0.43 * t) + 0.06 * loaded + 0.037 * edge)
     const body =
+      0.042 * warp +
       0.004 * slow * f.flow +
       0.019 * f.release +
       0.012 * edge +
@@ -283,7 +293,7 @@ export class Soundscape {
     this.fifth.play(
       t,
       tonic * 1.501,
-      0.34 * body + 0.027 * f.draft + 0.021 * f.lift * (0.63 + 0.37 * slow),
+      0.021 * warp + 0.34 * body + 0.027 * f.draft + 0.021 * f.lift * (0.63 + 0.37 * slow),
     )
   }
   samplePeak() {

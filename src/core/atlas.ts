@@ -100,23 +100,27 @@ export function synthesize(code: number): Signature {
     s.recursion = 0.48 + 0.52 * order
     s.roundness = smooth(0.18, 0.82, curvature)
     s.gravity = 1.94 + 4.23 * mass
-    s.density = 1.32 + 1.93 * pressure
+    // Weak gravity under intense sunlight lets the atmosphere escape.
+    // The remaining gas sustains both lift and the visible currents.
+    // At the limit, leaps follow the local potential without a wing.
+    const retainedAir = 1 - smooth(0.39, 0.67, sun - 0.68 * mass - 0.38 * gas)
+    s.density = (1.32 + 1.93 * pressure) * retainedAir
     s.lift = 0.88 + 0.66 * gas
     s.drag = 0.18 + 0.28 * age
     s.family = s.density * s.lift > 1 ? 'wind' : 'salt'
     s.geothermal *= 0.24
-    s.haze = 0.37 + 0.39 * pressure
+    s.haze = 0.12 + (0.25 + 0.39 * pressure) * retainedAir
     s.relief = 18 + 62 * stress
-    s.wind = 3.2 + 11 * rotation
-    s.convection = 8.5 + 13.4 * order
+    s.wind = (3.2 + 11 * rotation) * retainedAir
+    s.convection = (8.5 + 13.4 * order) * retainedAir
     s.friction = 0.015 + 0.035 * mantle
     s.hour = 7.16 + 9.84 * sun
-    s.precipitation = 0.58 + 0.34 * inventory
+    s.precipitation = (0.58 + 0.34 * inventory) * retainedAir
     s.specificGravity = 0.095 + 2.16 * solvent * solvent
     s.viscosity = 0.05 + 1.58 * inertia * inertia
     s.freezeAt = -257 + 282 * sample()
     s.temperature = Math.min(65, s.freezeAt + 5.2 + 27 * heat)
-    s.tide = water > 0.62 - 0.38 * s.roundness ? 21 + 48 * water : 0
+    s.tide = water > 0.62 - 0.38 * s.roundness ? (21 + 48 * water) * smooth(0, 0.55, retainedAir) : 0
     s.basin = 0.08 + 0.36 * (1 - stress)
     const polarity = sample() * 2 - 1
     s.polarity = Math.sign(polarity) * (0.32 + 0.68 * Math.abs(polarity)) * (0.54 + 0.46 * s.roundness)

@@ -11,9 +11,9 @@ import { Button, shared, color } from './labControls'
 
 // A few published addresses make the space legible on a first visit.
 // They pass through the exact same generator as a code entered by hand.
-export const chart = [19195, 1799, 5, 3452207199, 3271682946, 2853008715, 6, 40, 47, 3241070133].map(
-  synthesize,
-)
+export const chart = [
+  19195, 1799, 5, 3452207199, 3271682946, 2853008715, 6, 40, 47, 3241070133, 3489661085,
+].map(synthesize)
 const dyes = {
   Lattice: ['#ffda90', '#ca86ad', '#664c99', '#2a2556'],
   Orrery: ['#ffd772', '#ed865f', '#54385f', '#17425c'],

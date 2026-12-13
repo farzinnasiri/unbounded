@@ -13,7 +13,7 @@ export function trajectories(seconds: number) {
   for (const spec of [
     defaults.salt,
     defaults.wind,
-    ...[5, 6, 40, 47, 734, 19195, 1799, 3452207199, 3271682946, 2853008715].map(synthesize),
+    ...[5, 6, 40, 47, 734, 19195, 1799, 3452207199, 3271682946, 2853008715, 3489661085].map(synthesize),
   ]) {
     const world = new World(spec)
     const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38

@@ -1,12 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import { ContactCues, Resonance, type Cue } from '../src/core/feedback'
 import { makeVoices } from '../src/core/voices'
+import { synthesize } from '../src/core/atlas'
 import { World } from '../src/core/world'
 import { Simulation, neutral, HZ } from '../src/core/sim'
 import { defaults } from '../src/core/config'
 import { v3 } from '../src/core/math'
 
 describe('sound and haptic drivers', () => {
+  it('bends the hem tone with local gravity even without an atmosphere', () => {
+    for (const [code, sign] of [
+      [3489661085, 1],
+      [3271682946, -1],
+    ]) {
+      const world = new World(synthesize(code)),
+        sim = new Simulation(world, world.launch(), 0.5)
+      const res = new Resonance(),
+        cues = new ContactCues(),
+        ticks: number[] = []
+      let peak = 0
+      for (let t = 0; t < 960; t++) {
+        sim.step({ ...neutral(0.5), drive: 1, burst: true })
+        cues.update(sim, (cue, _, tick) => {
+          if (cue === 'well') ticks.push(tick)
+        })
+        res.sample(sim)
+        peak = Math.max(peak, res.gravityBend * sign)
+      }
+      expect(peak).toBeGreaterThan(0.8)
+      expect(ticks).toHaveLength(1)
+      if (!world.spec.density) {
+        expect(world.wing).toBe(0)
+        expect(world.sea).toBe(0)
+        expect(res.air + res.flow + res.high).toBe(0)
+        expect(sim.forces.lift).toEqual(v3())
+        expect(sim.forces.drag).toEqual(v3())
+        expect(sim.p.clearance).toBeGreaterThan(50)
+      } else {
+        expect(res.air).toBeGreaterThan(0.8)
+      }
+    }
+  })
   it('generates repeatable, finite one-shot voices with silent boundaries', () => {
     const a = makeVoices(),
       b = makeVoices()

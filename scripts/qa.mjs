@@ -1132,10 +1132,10 @@ try {
     await api('pause')
     await api('options', { traveler: 'ibis', quality: 'ultra', resolution: 1, adaptive: false })
     const reports = []
-    for (const code of [3452207199, 3271682946, 2853008715, 3241070133, 3057393255]) {
+    for (const code of [3452207199, 3271682946, 2853008715, 3241070133, 3057393255, 3489661085]) {
       const world = new World(synthesize(code))
       const field = world.recurrence
-      const tune = world.sea > 1 ? 0.5 : 0.79
+      const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38
       const sim = new Simulation(world, world.launch(), tune)
       await api('discover', code)
       await api('reset')
