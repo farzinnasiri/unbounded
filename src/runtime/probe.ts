@@ -97,6 +97,7 @@ export function attachProbe(game: Game) {
     forces: JSON.parse(JSON.stringify(game.sim.forces)),
     suspended: game.suspended,
     crossing: !!game.land.crossing,
+    threshold: game.approach ?? null,
     view: { eye: game.land.camera.lens.position.toArray(), target: game.land.camera.target.toArray() },
   })
   const step = (ticks: number, inputs?: Partial<Input>) => {

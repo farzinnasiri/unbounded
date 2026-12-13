@@ -1,5 +1,6 @@
 import { sin, cos } from './numeric'
 import { cell, clamp, hash, mix, set, smooth, unit, type V3 } from './math'
+import { threshold, type Threshold } from './threshold'
 import type { World } from './world'
 
 // A resistant bed over a more soluble one. Wind opens a window across
@@ -21,6 +22,7 @@ export class Arch {
   span = 0
   ratio = 1
   table = false
+  threshold?: Threshold
   crown = 0
   height = 0
   reach = 0
@@ -31,6 +33,7 @@ export class Arch {
     this.i = i
     this.j = j
     this.active = false
+    this.threshold = undefined
     const s = w.spec
     const h = cell(s.seed + 1879, i, j)
     if (random(h, 0) > s.undercut) return
@@ -119,6 +122,7 @@ export class Arch {
     }
     this.height = peak
     this.active = true
+    this.threshold = threshold(w, this, hash(h + 0x9ca5c3a9))
   }
   // Returns an axial section for a point ahead of or behind the
   // opening as well as inside the rock. Useful for the pressure field.

@@ -12,6 +12,7 @@ import { Controls } from '../core/controls'
 import { RideRecorder } from '../core/recording'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
+import { approaching, threaded, type Threshold } from '../core/threshold'
 import { carry } from '../core/crossing'
 import { Crossing } from '../render/crossing'
 import { Landscape } from '../render/scene'
@@ -53,6 +54,10 @@ export class Game {
   private playing = true
   private disposed = false
   inWater = false
+  approach?: Threshold
+  onApproach?: (near: boolean) => void
+  onThread?: (code: number) => void
+  private departure?: Threshold
   private reserve = 1
   onReserve?: (value: number) => void
   onMedium?: (swimming: boolean) => void
@@ -199,6 +204,13 @@ export class Game {
       this.inWater = swimming
       this.onMedium?.(swimming)
     }
+    const field = this.land.world.arches
+    const here = field && !this.trial && !this.land.crossing ? approaching(field, p) : undefined
+    if (this.approach !== here) {
+      this.approach = here
+      this.onApproach?.(!!here)
+      if (here && dt > 0) this.feedback.threshold(this.sim)
+    }
     const o = this.options,
       info = this.metrics.live
     const cap = o.quality === 'ultra' ? 3 : o.quality === 'balanced' ? 2 : 1.45
@@ -319,6 +331,11 @@ export class Game {
       const input = route ? route.read() : this.controls.read()
       this.recorder.write(this.sim, input, this.options.sensitivity)
       this.sim.step(input, this.options.sensitivity)
+      // Read both ends of every solver step, even in a late display
+      // callback. The scene itself isn't replaced until after submission.
+      const field = this.land.world.arches
+      if (input.burst && field && !route && !this.land.crossing && !this.departure)
+        this.departure = threaded(field, this.sim.previous, this.sim.p, input)
     }
     this.feedback.step(this.sim)
   }
@@ -351,6 +368,11 @@ export class Game {
       this.draw()
       if (delta > 0)
         this.metrics.append(delta, ticks, middle - start, now() - middle, this.options.adaptive)
+      if (this.departure) {
+        const { code } = this.departure
+        this.departure = undefined
+        this.onThread?.(code)
+      }
       if (end) this.play(false)
       if (this.trial) {
         this.trial.record(delta, s.tick, this.metrics)

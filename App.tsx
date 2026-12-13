@@ -17,7 +17,7 @@ import { useKeepAwake } from 'expo-keep-awake'
 import { defaults, type Signature } from './src/core/config'
 import { nextWorld } from './src/core/crossing'
 import { chart } from './src/ui/Destinations'
-import { chartTitle } from './src/core/atlas'
+import { chartTitle, synthesize } from './src/core/atlas'
 import {
   arrival,
   readJournal,
@@ -174,6 +174,13 @@ function Play({ retry }: { retry: () => void }) {
     if ((target.atlas ?? target.family) === book.current) close()
     else void load(pageFor(book, target)?.world ?? target, true)
   }
+  useEffect(() => {
+    if (!game || busy || menu) return
+    game.onThread = (code) => visit(synthesize(code))
+    return () => {
+      game.onThread = undefined
+    }
+  }, [game, busy, menu, visit])
   const cross = () => {
     if (!game || busy || game.land.crossing) return
     visit(nextWorld(book, chart, Math.floor(Math.random() * 4294967296)))

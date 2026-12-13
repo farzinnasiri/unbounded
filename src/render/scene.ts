@@ -142,7 +142,7 @@ export class Landscape {
     const distance = Math.min(2840, o.distance + height * 1.72)
     this.ocean?.update(cam.position.x, cam.position.z, cam.far, trace.splash, time, o.reducedMotion)
     this.littoral.update(focus.x, focus.z, p, cam, o.quality, dt < 0)
-    this.arches?.update(cam, distance)
+    this.arches?.update(cam, distance, p.burst)
     this.air?.update(focus.x, focus.z, cam, dt < 0, time, Math.hypot(p.vx, p.vz))
     this.clouds?.update(focus.x, focus.z, o.quality)
     if (this.clouds)

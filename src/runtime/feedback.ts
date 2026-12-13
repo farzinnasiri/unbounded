@@ -141,6 +141,12 @@ export class Feedback {
       /* A missing actuator must not block the rest of the lab. */
     }
   }
+  private lastThreshold = -1000
+  threshold(s: Simulation) {
+    if (s.tick >= this.lastThreshold && s.tick - this.lastThreshold < 240) return
+    this.lastThreshold = s.tick
+    this.play('chime', 0.62, s.tick)
+  }
   cross(s: Simulation) {
     this.tune = s.world.spec.gravity / 13
     this.play('cross', 0.81, s.tick)

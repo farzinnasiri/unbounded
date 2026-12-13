@@ -21,6 +21,7 @@ import {
 import type { ArchShade } from './sunlight'
 import { attribute, positionGeometry, varying, vec2, vec4 } from 'three/tsl'
 import { SECTIONS, type ArchField, type Arch } from '../core/arches'
+import { Thresholds } from './thresholds'
 import { TAU } from '../core/math'
 import { type Pigments, shader } from './materials'
 
@@ -267,6 +268,7 @@ export class Arches {
   readonly shadow?: StoneShadow
   private readonly mirror: boolean
   readonly root = new Group()
+  private readonly thresholds: Thresholds
   private readonly stone: MeshBasicNodeMaterial
   private readonly depth = new MeshBasicNodeMaterial({ colorWrite: false })
   private readonly near: Rings
@@ -279,6 +281,8 @@ export class Arches {
     p: Pigments,
   ) {
     this.mirror = p.world.mirror
+    this.thresholds = new Thresholds(p)
+    this.root.add(this.thresholds.mesh)
     const light = p.atlas.sunlight.arches
     if (light) this.shadow = new StoneShadow(field, light)
     this.stone = p.ground(null, true, { position, field: rockSection })
@@ -286,7 +290,7 @@ export class Arches {
     this.near = new Rings(80, 16, this.stone, this.depth, this.root)
     this.far = new Rings(22, 121, this.stone, this.depth, this.root)
   }
-  update(view: PerspectiveCamera, distance: number) {
+  update(view: PerspectiveCamera, distance: number, power = 0) {
     this.shadow?.align(view)
     const eye = view.position
     const pitch = this.field.pitch
@@ -297,6 +301,7 @@ export class Arches {
       this.clip.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse),
       view.coordinateSystem,
     )
+    this.thresholds.begin(power)
     this.near.begin()
     this.far.begin()
     for (let j = z - shell; j <= z + shell; j++) {
@@ -311,15 +316,18 @@ export class Arches {
           !this.frustum.intersectsSphere(this.bounds.set(this.bounds.center.set(s.x, mid, s.z), reach))
         )
           continue
+        if (s.threshold && dist < 600) this.thresholds.add(s.threshold)
         if (Math.hypot(eye.x - s.x, eye.z - s.z) < pitch * 0.85) this.near.add(s)
         else this.far.add(s)
       }
     }
+    this.thresholds.finish()
     this.near.finish()
     this.far.finish()
   }
   dispose() {
     this.shadow?.dispose()
+    this.thresholds.dispose()
     this.near.dispose()
     this.far.dispose()
     this.stone.dispose()

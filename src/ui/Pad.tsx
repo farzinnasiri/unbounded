@@ -171,14 +171,18 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)
   const wing = game.land.world.wing > 0.5
+  const [gate, setGate] = useState(!!game.approach)
   const [sea, setSea] = useState(game.inWater)
   useEffect(() => {
     charge.setValue(game.sim.p.reserve)
     game.onReserve = (v) => charge.setValue(v)
+    game.onApproach = setGate
+    setGate(!!game.approach)
     game.onMedium = setSea
     setSea(game.inWater)
     return () => {
       game.onReserve = undefined
+      game.onApproach = undefined
       game.onMedium = undefined
     }
   }, [game, charge])
@@ -313,7 +317,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Pr
           </Animated.View>
           <Text style={styles.label}>{sea ? 'DIVE' : wing ? 'TUCK' : 'DRIFT'}</Text>
         </View>
-        <Action x={p.action} y={p.burst} radius={p.button} pressed={burst} charge={charge} />
+        <Action x={p.action} y={p.burst} radius={p.button} pressed={burst} charge={charge} gate={gate} />
         <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump water={sea} />
         <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} />
       </View>
@@ -337,6 +341,7 @@ function Action({
   radius,
   pressed,
   charge,
+  gate,
   jump,
   water,
 }: {
@@ -345,6 +350,7 @@ function Action({
   radius: number
   pressed: Animated.Value
   charge?: Animated.Value
+  gate?: boolean
   jump?: boolean
   water?: boolean
 }) {
@@ -413,7 +419,12 @@ function Action({
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        {charge ? (
+        {gate ? (
+          <Path
+            d="M16 21C9 21 5 17 5 11S9 1 15 1 25 6 25 11Q25 16 21 19M11 11H28M22 6L28 11 22 16"
+            stroke={gold}
+          />
+        ) : charge ? (
           <Path d="M17 1 6 13H14L12 22 25 9H16L17 1Z" strokeWidth={1.6} fill={gold} />
         ) : jump ? (
           <Path d="M3 13Q11 9 15 3Q19 9 27 13 M8 18L15 12L22 18 M15 12V21" />
@@ -421,7 +432,9 @@ function Action({
           <Path d="M5 4Q0 11 5 18 M25 4Q30 11 25 18 M11 16V6 M19 16V6" strokeWidth={2.8} />
         )}
       </Svg>
-      <Text style={styles.label}>{charge ? 'SURGE' : jump ? (water ? 'KICK' : 'JUMP') : 'BRAKE'}</Text>
+      <Text style={styles.label}>
+        {gate ? 'CROSS' : charge ? 'SURGE' : jump ? (water ? 'KICK' : 'JUMP') : 'BRAKE'}
+      </Text>
     </Animated.View>
   )
 }

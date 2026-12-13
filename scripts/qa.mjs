@@ -1047,7 +1047,113 @@ try {
   else if (mode === 'ui') await stepUI()
   else if (mode === 'links') await testLinks()
   else if (mode === 'discover') await discoveries()
-  else if (mode === 'cross') {
+  else if (mode === 'threshold') {
+    await api('pause')
+    await api('options', { traveler: 'sirocco', quality: 'ultra', resolution: 1, adaptive: false })
+    const salt = new World(defaults.salt)
+    const ring = salt.arches.get(1, 2).threshold
+    const velocity = { x: ring.az * 26, y: 0, z: -ring.ax * 26 }
+    const start = (d) => ({
+      x: ring.x - d * ring.az,
+      z: ring.z + d * ring.ax,
+      y: 0,
+      yaw: Math.atan2(ring.az, ring.ax),
+    })
+    for (const d of [132, 64, 28, 8]) {
+      const aim = await api('place', start(d), velocity)
+      await snapshot('approach-' + d)
+      if (d < 90) assert.equal(aim.threshold?.code, ring.code)
+    }
+    await api('place', start(22), velocity)
+    await api('resume')
+    await page.waitForFunction(
+      (g) => {
+        const { pose } = globalThis.__unbounded.state()
+        return (pose.x - g.x) * g.az - (pose.z - g.z) * g.ax > 9
+      },
+      ring,
+      { timeout: 5000 },
+    )
+    assert.equal((await api('state')).world.atlas, undefined)
+    await api('pause')
+    const entry = await api('place', start(54), velocity)
+    assert.equal(entry.threshold?.code, ring.code)
+    await page.getByText('CROSS', { exact: true }).waitFor({ timeout: 3000 })
+    await api('resume')
+    await page.keyboard.down('f')
+    await page.waitForFunction(() => globalThis.__unbounded.state().input.burst)
+    await page.waitForFunction(() => globalThis.__unbounded.state().speed > 38)
+    await snapshot('burst')
+    await page.waitForFunction((code) => globalThis.__unbounded.state().world.atlas === code, ring.code, {
+      timeout: 5000,
+    })
+    await page.keyboard.up('f')
+    await page.waitForFunction(() => globalThis.__unbounded.state().tick > 48)
+    await snapshot('enter')
+    await page.waitForFunction(() => !globalThis.__unbounded.state().crossing)
+    await api('pause')
+    const arrival = await api('state')
+    assert.equal(arrival.feedback.cues.cross, 1)
+    assert.equal(arrival.world.atlas, ring.code)
+    assert.equal(arrival.recoveries, 0)
+    await snapshot('arrival')
+    console.log(
+      'Coast stayed in Salt Print. Held Surge traveled to',
+      ring.code,
+      'speed',
+      arrival.speed.toFixed(2),
+    )
+    await json('flight', { entry, ring, arrival })
+    // A real atlas address with a passage reachable in one gesture.
+    // Use the ordinary sheet, then the on-screen Surge button throughout.
+    const choose = (name) => page.getByRole('button', { name, exact: true }).click()
+    await api('resume')
+    await choose('Worlds')
+    await choose(chartTitle(synthesize(1799)))
+    await page.waitForFunction(() => {
+      const t = globalThis.__unbounded.state()
+      return t.world.atlas === 1799 && !t.crossing
+    })
+    // The last crossing carried our altitude. Return to this address's
+    // own launch before trying the one-thumb route.
+    await choose('Worlds')
+    await choose('Return to start')
+    await controls.waitFor()
+    await snapshot('ice')
+    const { action, burst } = pads(viewport.width, viewport.height)
+    const touch = !desktop && !safari ? await context.newCDPSession(page) : undefined
+    if (touch) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: action, y: burst, id: 1 }],
+      })
+    } else {
+      await page.mouse.move(action, burst)
+      await page.mouse.down()
+    }
+    await page.waitForFunction(() => globalThis.__unbounded.state().input.burst, {}, { timeout: 2000 })
+    await page.waitForFunction(
+      () => globalThis.__unbounded.state().threshold !== null,
+      {},
+      { timeout: 5300 },
+    )
+    const target = (await api('state')).threshold.code
+    await snapshot('ice-run')
+    await page.waitForFunction((code) => globalThis.__unbounded.state().world.atlas === code, target, {
+      timeout: 5600,
+    })
+    if (touch) {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await touch.detach()
+    } else await page.mouse.up()
+    await page.waitForFunction(() => !globalThis.__unbounded.state().crossing)
+    const exit = await api('state')
+    assert.ok(!exit.input.burst)
+    assert.equal(exit.feedback.cues.cross, 1)
+    console.log('Button-only crossing', chartTitle(exit.world), target, exit.speed.toFixed(2))
+    await snapshot('ice-sky')
+    await json('single-touch', exit)
+  } else if (mode === 'cross') {
     await api('pause')
     await api('options', { traveler: 'ibis', quality: 'ultra', resolution: 1, adaptive: false })
     await api('reset')
