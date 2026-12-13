@@ -1,6 +1,6 @@
 import { Arch, ArchField, Section } from './arches'
 import { TAU, cell, clamp, hash, random, set, smooth, unit, v3, type V3 } from './math'
-import { atan2, cos, sin } from './numeric'
+import { atan2, cos, sin, cube } from './numeric'
 import type { World, Launch } from './world'
 
 // A cell is a production rule, not a 3D asset. Subdividing a solid
@@ -66,7 +66,7 @@ export class Formation extends Arch {
     this.spacing = (2 * this.span) / N
     this.reach = this.span * (this.orbs ? 2.08 : Math.SQRT2)
     const base = w.sea + 0.008 * pitch
-    this.y = base + size * (0.52 + 1.96 * rng()) + pitch * 0.34 * rng() ** 3
+    this.y = base + size * (0.52 + 1.96 * rng()) + pitch * 0.34 * cube(rng())
     this.height = this.y + this.reach
     this.crown = this.y + this.span
     if (this.orbs) {

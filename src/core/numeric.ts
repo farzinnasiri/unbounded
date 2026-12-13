@@ -39,6 +39,15 @@ export const sin = (x: number) => wave(x, 0)
 export const cos = (x: number) => wave(x, 1)
 export const hypot = (x: number, y: number, z = 0) => Math.sqrt(x * x + y * y + z * z)
 
+// Exponentiation can take different libm paths even for small integer
+// powers. Fixed multiplication order keeps a grazing hit on a quartic
+// pier identical in JavaScriptCore, V8 and Hermes.
+export const cube = (v: number) => v * v * v
+export function fourth(v: number) {
+  const square = v * v
+  return square * square
+}
+
 // The odd series shared by atan (alternating) and atanh. Reductions
 // at the two call sites keep |t| below 0.2.
 function odd(t: number, square: number) {

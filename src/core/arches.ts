@@ -1,4 +1,4 @@
-import { sin, cos } from './numeric'
+import { sin, cos, cube, fourth } from './numeric'
 import { cell, clamp, hash, mix, set, smooth, unit, type V3 } from './math'
 import { threshold, type Threshold } from './threshold'
 import type { World } from './world'
@@ -176,9 +176,9 @@ export class Section {
     // gradient by k. k=4 gives chamfered corners on a table.
     const q = this.depth / a.ratio
     const v = y - this.center
-    const vertical = a.table ? v * v * v : v
-    const forward = (a.table ? q * q * q : q) / a.ratio
-    const radial = a.table ? this.radius ** 3 : this.radius
+    const vertical = a.table ? cube(v) : v
+    const forward = (a.table ? cube(q) : q) / a.ratio
+    const radial = a.table ? cube(this.radius) : this.radius
     const cross =
       -(forward * (s[o + 3] - s[o]) + vertical * (s[o + 4] - s[o + 1]) + radial * (s[o + 5] - s[o + 2])) /
       a.spacing
@@ -234,7 +234,7 @@ export class ArchField {
     const c = this.sample
     if (Math.abs(c.depth) >= c.width) return
     const q = c.depth / c.width
-    const y = c.radius * (c.arch.table ? Math.sqrt(Math.sqrt(1 - q ** 4)) : Math.sqrt(1 - q * q))
+    const y = c.radius * (c.arch.table ? Math.sqrt(Math.sqrt(1 - fourth(q))) : Math.sqrt(1 - q * q))
     c.top = c.center + y
     c.bottom = c.center - y
     if (c.top <= 0) return
@@ -257,7 +257,7 @@ export class ArchField {
     const length = Math.sqrt(out.x ** 2 + out.y ** 2 + out.z ** 2)
     if (length < 1e-8) return Infinity
     unit(out)
-    if (c.arch.table) return (q ** 4 + d ** 4 - c.radius ** 4) / (4 * length)
+    if (c.arch.table) return (fourth(q) + fourth(d) - fourth(c.radius)) / (4 * length)
     return (q * q + d * d - c.radius * c.radius) / (2 * length)
   }
   flow(x: number, y: number, z: number, wind: V3) {

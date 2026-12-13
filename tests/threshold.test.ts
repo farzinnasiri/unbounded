@@ -37,6 +37,29 @@ describe('passages in the rock', () => {
       threaded(field, point(gate, -10, gate.radius * 1.5), point(gate, 10, -gate.radius * 1.5), surge),
     ).toBe(gate)
   })
+  it('reaches the two trailheads from rest even if one thumb lands half a second late', () => {
+    for (const [code, destination] of [
+      [1799, 1852097756],
+      [3452207199, 3456763911],
+    ]) {
+      const world = new World(synthesize(code))
+      const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38
+      for (const delay of code === 1799 ? [0] : [-60, -30, 0, 30, 60]) {
+        const sim = new Simulation(world, world.launch(), tune)
+        const input = neutral(tune)
+        let found: Threshold | undefined
+        for (let i = 0; i < 960 && !found; i++) {
+          input.drive = code === 1799 ? 0 : +(i >= delay)
+          input.burst = i >= -delay
+          sim.step(input)
+          found = threaded(world.arches!, sim.previous, sim.p, input)
+        }
+        expect(found?.code).toBe(destination)
+        expect(speed(sim.p)).toBeGreaterThan(60)
+        expect(sim.recoveries).toBe(0)
+      }
+    }
+  })
   it('retains the destination and leaves room at the feet and crown after streaming', () => {
     let count = 0
     for (const spec of [defaults.salt, defaults.wind, synthesize(19195)]) {

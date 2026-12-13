@@ -13,9 +13,11 @@ pnpm exec esbuild scripts/bench-scene.ts --bundle --platform=browser --target=es
   --banner:js='var self=globalThis,performance={now:timer},console={warn:print,error:print,log:print},navigator={userAgent:"react-native"};' \
   --outfile="$scratch/perf.js"
 # The very same rider has to take the same path in native release bytecode.
-QA_SECONDS=120 pnpm exec tsx scripts/qa-motion.mjs --reference > "$scratch/expected"
+seconds=${QA_SECONDS:-120}
+[[ "$seconds" =~ ^[1-9][0-9]{0,3}$ && "$seconds" -le 3600 ]] || { echo 'Set QA_SECONDS to an integer from 1 through 3600.'; exit 1; }
+QA_SECONDS="$seconds" pnpm exec tsx scripts/qa-motion.mjs --reference > "$scratch/expected"
 pnpm exec esbuild scripts/trajectories.ts --bundle --platform=browser --target=es2019 --minify \
-  --global-name=Motion --footer:js='var tracks=Motion.trajectories(120);Object.keys(tracks).forEach(function(k){print(k+" "+tracks[k].join(","))});' \
+  --global-name=Motion --footer:js='var tracks=Motion.trajectories('"$seconds"');Object.keys(tracks).forEach(function(k){print(k+" "+tracks[k].join(","))});' \
   --outfile="$scratch/verify.js"
 cd "$scratch"
 "$compiler" -O -w -emit-binary verify.js -out verify.hbc
@@ -32,4 +34,4 @@ echo "Hermes $version · count / p50 / p95 / p99 / max in ms"
 ./runner perf.hbc
 ./runner verify.hbc > actual
 cmp expected actual
-echo "Hermes and Node agreed on every second of $(wc -l <actual | tr -d ' ') two-minute rides."
+echo "Hermes and Node agreed on every second of $(wc -l <actual | tr -d ' ') rides of ${seconds}s."

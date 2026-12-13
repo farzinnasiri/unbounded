@@ -2,6 +2,7 @@ import { region, synthesize } from './atlas'
 import type { Signature } from './config'
 import { currentPage, type Journal } from './journal'
 import { clamp, random } from './math'
+import { sin, cos, hypot } from './numeric'
 import type { Simulation } from './sim'
 
 // Keep the address space stable. Bias exploration towards different
@@ -58,11 +59,11 @@ export function carry(origin: Simulation, to: Simulation) {
   const from = origin.p
   const { x, y, z, yaw } = to.p
   const delta = yaw - from.yaw
-  const c = Math.cos(delta)
-  const s = Math.sin(delta)
+  const c = cos(delta)
+  const s = sin(delta)
   const velocity = { x: from.vx * c - from.vz * s, y: from.vy, z: from.vx * s + from.vz * c }
   const sea = to.world.sea ?? 0
-  const active = Math.hypot(from.vx, from.vy, from.vz) > 1.5
+  const active = hypot(from.vx, from.vy, from.vz) > 1.5
   const ground = to.world.height(x, z, y)
   // High flyers keep their height above the surface. Surfing or
   // swimming into liquid meets the surface instead of the seafloor.
