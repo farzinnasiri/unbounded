@@ -378,17 +378,37 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let drought=smoothstep(-.06,.146,1.3*pigment+.24*brush+.48*wash-.21*windward+.123*rise);
     let broken=.143*wash+.071*brush+.093*chip+.083*slip;
     let sidelight=smoothstep(-.032,.071,direct+broken+.064*cleft);
-    let topLight=clamp(.17+.71*sidelight+.16*crisp,0.,1.);
-    let faceWarm=mix(vec3f(.631,.586,.404),vec3f(.996,.866,.614),.23+.72*drought);
-    let shaleBlue=mix(vec3f(.081,.262,.315),vec3f(.138,.485,.492),.31+.46*rise+.16*grove);
+    let topLight=clamp(.19+.64*sidelight+.19*crisp,0.,1.);
+    let faceWarm=mix(vec3f(.491,.502,.321),vec3f(1.034,.91,.659),.19+.78*drought);
+    let shaleBlue=mix(vec3f(.032,.212,.244),vec3f(.093,.412,.397),.21+.53*rise+.17*grove);
     let slopeLight=mix(shaleBlue,faceWarm,sidelight*(.43+.4*grove+.14*rise));
     let vertical=mix(vec3f(.068,.377,.317),vec3f(.426,.651,.248),.17+.59*sidelight+.19*grove);
     let faceRock=mix(slopeLight,vertical,grove*groveTop*(.22+.42*windward*windward));
-    let moss=mix(vec3f(.086,.383,.241),vec3f(.522,.751,.272),topLight);
-    let oat=mix(vec3f(.657,.587,.233),vec3f(1.026,.851,.334),topLight);
-    let turf=mix(moss,oat,drought*.93);
-    let chalk=vec3f(1.05,.945,.742);
-    let sward=mix(turf,chalk,clamp(.67*seam+.22*smoothstep(.12,.23,slip+brush)+.073*groveTop,0.,.75));
+    // Two scales of flattened straw. Local patches keep their roots
+    // while the front of a gust runs down the valley. Align its phase
+    // with the stalks in grow() instead of scrolling a ground texture.
+    let windSpeed=length(vapor.xy);
+    let axis=(vapor.xy+vec2f(.005,0.))/max(.005,windSpeed);
+    let fetch=dot(p.xz,axis);
+    let flank=dot(p.xz,vec2f(-axis.y,axis.x));
+    let force=clamp(.13*windSpeed,0.,1.);
+    let gust=sin(climate.w*(.94+.079*windSpeed)+.27*fetch+2.6*pigment+.036*flank);
+    let field=vec2f(flank+.7*sin(.23*fetch+.34*flank)+.23*gust*force,fetch+.21*p.y);
+    let swath=field*vec2f(.119,.038)+vec2f(.11,.04)*pigment;
+    let seedHeads=textureSampleGrad(ink,inkSampler,swath,dpdx(swath),dpdy(swath));
+    let stroke=(seedHeads.a-.5)*close;
+    let bent=field*vec2f(.0137,.0069)+.031*pigment+.0053*force*gust;
+    let sweep=textureSampleGrad(ink,inkSampler,bent,dpdx(bent),dpdy(bent));
+    let fur=sweep.a-.5;
+    let rows=.23*fur+.14*stroke+.39*pigment+.19*slip+.18*wash+.026*gust*force;
+    let moss=mix(vec3f(.066,.339,.257),vec3f(.411,.731,.301),topLight);
+    let oat=mix(vec3f(.633,.511,.142),vec3f(1.024,.801,.28),topLight);
+    let straw=smoothstep(.025,.177,.66*rows+.121*drought+.079*rise-.031*windward);
+    let turf=mix(moss,oat,straw);
+    let chalk=vec3f(1.032,.966,.799);
+    let lit=clamp(.37*seam+.28*smoothstep(.089,.206,rows)+.57*smoothstep(.108,.24,stroke)+.097*groveTop,0.,.91);
+    let tip=(.16+.42*close)*stroke+.28*fur;
+    let sward=mix(turf,chalk,lit)+vec3f(1.,.95,.49)*tip;
     let ridge=bench*(.047+.145*grove)*grainWeight*(1.-caps)*(1.-smoothstep(.035,.22,aa));
     let alt=mix(faceRock,sward,caps);
     let relief=broken*(.69+.6*close)+.18*pigment+ridge-.046*splits;

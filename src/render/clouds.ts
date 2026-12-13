@@ -27,38 +27,48 @@ const placement = `
 fn tuft(local:vec3f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f)->vec3f {
  let time=t.w;
  let pulse=sin(life.y+time*.072);
- let x=local.x*center.w*(1.+pulse*.041);
- let y=local.y*life.x*(1.-pulse*.055);
- let drift=sin(time*.1+life.y)*gust.xyz*.59;
- let crop=smoothstep(.72,1.51,distance(eye,center.xyz)/center.w);
- return center.xyz+drift+(basis[0].xyz*x+basis[1].xyz*y)*crop;
+ // Project the wind-aligned axes onto the camera plane. The two
+ // screen axes of the ellipse factor its projected covariance.
+ let flow=gust.xyz+vec3f(.001,0.,0.);
+ let axis=normalize(flow);
+ let lateral=normalize(vec3f(-flow.z,0.,flow.x));
+ let rise=cross(axis,lateral);
+ let stretch=vec3f(center.w*(1.+pulse*.041),center.w*.628,life.x*(1.-pulse*.055));
+ let r=basis[0].xyz;
+ let u=basis[1].xyz;
+ let x=vec3f(dot(r,axis),dot(r,lateral),dot(r,rise))*stretch;
+ let y=vec3f(dot(u,axis),dot(u,lateral),dot(u,rise))*stretch;
+ let tilt=dot(y,normalize(x));
+ let dx=local.x*length(x);
+ let dy=local.x*tilt+local.y*sqrt(max(.001,dot(y,y)-tilt*tilt));
+ let drift=sin(time*.1+life.y)*flow*.41;
+ let crop=smoothstep(.57,1.43,distance(eye,center.xyz)/center.w);
+ return center.xyz+drift+(r*dx+u*dy)*crop;
 }`
 const light = `
 fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye:vec3f,sun:vec3f,grain:vec4f,focus:vec2f,shade:f32,media:vec2f,optic:vec4f)->vec4f {
- let q=local*1.4;
- let crown=q+vec2f(.16*asin(q.x*.68),0.);
- let lean=.14*sin(3.*life.y);
- let a=crown*vec2f(1.,.91)+vec2f(lean,-.106);
- let b=vec2f(q.x-.575,q.y+.12)*vec2f(1.59,1.66);
- let h=vec2f(q.x+.643,q.y+.065)*vec2f(1.67,1.53);
- let l=vec2f(q.x-.067,q.y+.485)*vec2f(.87,2.52);
+ let lean=sin(3.*life.y);
  let d=distance(center.xyz,eye);
  let openAir=1.-step(.01,media.x)*(1.-smoothstep(-1.3,1.3,eye.y-media.x));
  let window=(1.-smoothstep(288.,398.,distance(gust.zw,focus)))*openAir;
- let near=smoothstep(.71,2.4,d/center.w);
+ let near=smoothstep(1.05,2.93,d/center.w);
  let speck=grain.x-.5;
  let fleck=grain.y-.5;
- let m=min(min(dot(a,a),dot(b,b)),min(dot(h,h),dot(l,l)));
- let body=1.-m+.76*speck+.28*fleck+.064*(grain.z-.5);
+ let stroke=grain.w-.5;
+ let q=1.28*local+vec2f(.16*lean*local.y,.091*speck);
+ let chip=.53*speck+.18*fleck+.137*stroke+.038*(grain.z-.5);
+ let foot=smoothstep(.21,.76,-q.y);
+ let p=q*vec2f(1.,1.+.62*foot);
+ let flank=vec2f(q.x-.48*lean,q.y+.12)*vec2f(1.47,1.41);
+ let body=1.-min(dot(p,p),dot(flank,flank))+chip;
  let v=clamp(sqrt(max(body,0.)),0.,1.);
- let centerNormal=select(select(l,h,m==dot(h,h)),select(a,b,m==dot(b,b)),m==dot(a,a)||m==dot(b,b));
- let n=normalize(basis[0].xyz*centerNormal.x+basis[1].xyz*centerNormal.y+basis[2].xyz*v);
+ let n=normalize(basis[0].xyz*(q.x+.67*speck)+basis[1].xyz*(1.17*q.y+.43*fleck)+basis[2].xyz*v);
  let bounce=.5+.5*dot(n,sun);
  let r=clamp(.24+.54*bounce+.43*q.y+.29*speck+.074*fleck,.0,1.);
  let thin=1.-smoothstep(.0,.13,body);
  let rim=thin*smoothstep(.45,.87,bounce);
- let milk=smoothstep(.405,.458,r);
- let moon=smoothstep(.19,.254,r);
+ let milk=smoothstep(.468,.522,r);
+ let moon=smoothstep(.263,.347,r);
  var c=mix(vec3f(.135,.486,.627),vec3f(.538,.81,.799),moon);
  c=mix(c,vec3f(1.02,.939,.749),milk);
  c=mix(c,vec3f(1.,.965,.821),.73*rim+.23*smoothstep(.68,.74,r));
@@ -67,7 +77,7 @@ fn scud(local:vec2f,center:vec4f,life:vec4f,gust:vec4f,basis:mat4x4f,t:vec4f,eye
  c+=max(0.,c.b-c.r)*(optic.x*vec3f(.09,.011,.071)+optic.y*vec3f(.45,-.04,-.15));
  c=mix(c,steam+.198*rim,media.y);
  let luma=mix(vec3f(.072,.086,.2),vec3f(1.),t.y);
- let alpha=smoothstep(-.025,.016+fwidth(body),body)*(.86+.14*v)*life.z;
+ let alpha=smoothstep(-.025,.016+fwidth(body),body)*(.81+.19*v)*(1.-.56*foot)*life.z;
  return vec4f(c*luma*mix(vec3f(1.),vec3f(.58,.794,.911),shade),alpha*near*window);
 }
 `
@@ -114,7 +124,7 @@ export class Clouds {
       cameraPosition,
     )
     const uv = local
-      .mul(0.19)
+      .mul(0.317)
       .add(wool.y)
       .sub(gust.xy.mul(palette.climate.w.mul(0.00089)))
     m.colorNode = shader<'vec4'>(
@@ -153,25 +163,32 @@ export class Clouds {
         const rng = random(cell(w.spec.seed + 617, i, j))
         const ox = (i + 0.13 + 0.74 * rng()) * side,
           oz = (j + 0.13 + 0.74 * rng()) * side
-        const base = Math.max(w.sea + 14, (0.29 + 1.23 * rng()) * w.heightScale + 14)
-        if (w.height(ox, oz) > base + 22) continue
+        const condense = Math.max(w.sea + 9, (0.28 + 0.63 * rng()) * w.heightScale + 11)
+        const level = Math.max(w.sea, w.height(ox, oz))
+        if (level > condense + 39) continue
+        const base = Math.max(condense, level + 4)
         w.windAt(ox, base, oz, wind)
-        const humidity = clamp(0.38 * w.spec.density + 0.077 * wind.y - 0.34)
+        const humidity = clamp(
+          0.28 * w.spec.density + 0.087 * wind.y + 0.16 * w.spec.precipitation - 0.269,
+        )
         if (rng() > humidity) continue
-        const size = 24 + 29 * rng()
+        const size = 33 + 41 * rng()
         const phase = rng() * 6
         const len = Math.hypot(wind.x, wind.z) || 1
         const count = quality === 'ultra' ? 9 : quality === 'balanced' ? 6 : 4
         for (let k = 0; k < count; k++) {
-          const along = (rng() - 0.5) * size * 1.43,
-            across = (rng() - 0.5) * size * 0.87
-          const scale = (k === 0 ? 1.12 : 0.45 + 0.29 * rng()) * size
+          const along = (rng() - 0.5) * size * 1.98,
+            across = (rng() - 0.5) * size * 0.62
+          const scale = (k === 0 ? 1.16 : 0.32 + 0.59 * rng()) * size
           const px = ox + (wind.x * along - wind.z * across) / len,
             pz = oz + (wind.z * along + wind.x * across) / len
-          const height = scale * (k === 0 ? 0.205 : 0.29 + 0.32 * rng())
-          const py = base + (k === 0 ? 0 : height * 0.33 + size * 0.21 * rng()) + along * wind.y * 0.016
+          const height = scale * (k === 0 ? 0.171 : 0.255 + 0.56 * rng())
+          const py = base + (k === 0 ? 0 : height * 0.38 + size * 0.19 * rng()) + along * wind.y * 0.038
           this.center.set([px, py, pz, scale], at)
-          this.life.set([height, phase + rng() * 0.83, humidity * (0.43 + 0.39 * rng()), wind.y], at)
+          this.life.set(
+            [height, phase + rng() * 2.67, k === 0 ? 0.31 : 0.59 + 0.33 * humidity, wind.y],
+            at,
+          )
           this.flow.set([wind.x, wind.z, ox, oz], at)
           at += 4
         }

@@ -81,7 +81,7 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32,media:vec2f) -> ve
   let spread=clamp(fwidth(crest),.001,.4);
   let head=.5+.5*cos(.94*flow+seed*3.1+1.6*fold);
   let curl=.5+.5*sin(6.7*v+seed*1.7-.16*time);
-  let width=(.083+.093*curl+.047*head)*(.51+.54*up+.165*down);
+  let width=(.087+.151*curl+.053*head)*(.45+.56*up+.18*down);
   let edge=abs(crest)-width;
   let body=1.-smoothstep(-.032,.019+spread,edge);
   let brush=smoothstep(.33,.9,.5+.5*cos(31.*crest+.34*flow+1.7*sin(13.*v+seed*.9)));
@@ -90,7 +90,7 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32,media:vec2f) -> ve
   let haze=exp(-abs(fold-.51)*16.);
   let fringe=1.-smoothstep(.46,1.,abs(u));
   let flash=smoothstep(.66,.97,head);
-  let load=.24+.72*up+.45*down;
+  let load=.29+.75*up+.52*down;
   let sky=vec3f(.574,.907,.874);
   let ivory=vec3f(1.,.954,.796);
   let ochre=vec3f(1.,.66,.196);
@@ -101,7 +101,7 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32,media:vec2f) -> ve
   let cinder=mix(vec3f(.629,.193,.173),vec3f(1.,.868,.527),.6*up+.25*flash+.15*glint);
   c=mix(c,cinder,media.y);
   let light=mix(c,c*vec3f(.56,.78,.96),shade*(1.-.81*up));
-  let paint=.183*veil+.22*glint+.093*haze+body*(.18+.16*brush+.135*flash);
+  let paint=.097*veil+.34*glint+.063*haze+body*(.42+.171*brush+.235*flash);
   let alpha=band.z*fringe*load*paint*(.64+.43*curl);
   return vec4f(light*(.36+.73*climate.y),clamp(alpha*(1.-.14*shade),0.,.77));
 }

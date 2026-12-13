@@ -83,7 +83,7 @@ export class DriftPatch {
         0.24 * Math.cos(across * 0.49 + 0.21 * Math.sin(0.28 * along) + w.waves[2]) +
         0.24 * Math.sin(along * 0.13 - across * 0.27 + 0.15 * y + w.waves[6]) +
         0.09 * Math.sin(x * 1.1 - 0.97 * z)
-      if (belt + 0.37 * a < (offshore ? 0.48 : 0.572)) continue
+      if (belt + 0.37 * a < (offshore ? 0.48 : 0.572 - 0.23 * w.grass)) continue
       // The root is a near-grid vertex. Use its two forward
       // neighbours for the planting gradient, not another full probe.
       const slope = unit(set(this.normal, y - w.height(x + PITCH, z), PITCH, y - w.height(x, z + PITCH)))
@@ -129,7 +129,7 @@ export class DriftPatch {
             (0.4 + 0.84 * exposure) *
             growth *
             root *
-            (1 + w.grass * (0.09 + 0.24 * b))
+            (1 + w.grass * (0.201 + 0.37 * b))
         }
       }
       if (size < 0.072) continue
@@ -161,7 +161,7 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let sea=kelp+fan;
  let variety=fract(h*37.19+blade*.1627);
  let reed=select(0.,1.,k==0.);
- let tuft=reed*smoothstep(.58,.8,variety);
+ let tuft=reed*smoothstep(.64,.81,variety);
  let a=h*17.+blade*2.3999;
  let skew=vec2f(cos(a),sin(a));
  let u=length(local.xy);
@@ -175,12 +175,12 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let bend=.65*sin(stroke)+.29*sin(2.4*stroke+h*6.2)+.16*sin(stroke*.68-t*3.);
  let sway=wind*(.26+.49*clamp(u*.069,0.,1.)+.25*bend);
  let lean=skew*(.14+.27*variety+.21*fan+.16*reed)+sway*(1.+.21*reed-.94*salt);
- let lift=t*(.66+.46*variety+.126*tuft);
+ let lift=t*(.66+.46*variety+.092*tuft+reed*.17*sin(37.*variety+2.*h));
  let height=lift*(1.-.31*dot(lean,lean)*.5);
  let current=kelp*vec2f(sin(.69*stroke-t*5.3),cos(.51*stroke-t*5.3))*.147;
- let side=skew*(.12*blade/5.+.028)*(.19+.55*(1.-sea));
+ let side=skew*(.12*blade/5.+.028+.14*reed)*(.19+.55*(1.-sea));
  let offset=side+lean*t*(.18+.79*t)+current*t+width*sea*.078*sin(9.*t+stroke)*t;
- let whip=skew*(.19+.13*variety)*sin(t*3.14)+wind*t*t*(.033+.21*t+.077*sin(stroke+4.4*t));
+ let whip=skew*(.225+.173*variety)*sin(t*3.14)+wind*t*t*(.067+.23*t+.099*sin(stroke+4.4*t));
  let radial=root.xz-scout.xy;
  let behind=clamp(-dot(radial,pressure.xy),0.,pressure.z);
  let loaded=radial+pressure.xy*behind;
@@ -195,9 +195,9 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let y=height*(1.-touch*(.73+.26*salt));
  let pennant=1.-smoothstep(.0,.27,abs(t-.8));
  let brush=.54+.32*sin(4.1*t)-.24*t;
- let sheaf=mix(brush,.18+1.12*pennant,tuft);
+ let sheaf=mix(brush,.122+.855*pennant,tuft);
  let shape=mix(mix(.76+.31*sin(3.14*t)-.63*t,sheaf,reed),1.-.3*t,salt);
- let tip=mix(.032,.105,salt)+.156*fan;
+ let tip=mix(.032,.105,salt)+.156*fan+reed*(.037+.019*tuft);
  let frond=.42+.41*sin(3.14*t)+.18*variety+.09*sin(28.*t+stroke+blade);
  let lace=.78*sin(2.79*t)+.12*sin(12.*t+.37*blade);
  let size=tip*(.58+.67*variety)*mix(shape,mix(frond,lace,fan),sea)*(1.-smoothstep(.78,1.,t));
@@ -245,13 +245,26 @@ fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:v
  c=mix(c,light,smoothstep(.6,1.,lit)*(.58+.35*facet));
  c+=.07*(facet-.5);
  if(k==0.){
-    let awn=smoothstep(.58,.8,detail)*smoothstep(.59,.83,t);
+    let tuft=smoothstep(.64,.81,detail);
     let hair=abs(leaf.x);
-    let glint=smoothstep(.74,.97,hair)+.64*(1.-smoothstep(.0,.17,hair));
-    let barb=.5+.5*cos(t*117.-hair*5.+14.*seed);
-    let sunlit=mix(vec3f(.968,.541,.134),vec3f(1.,.992,.784),.38+.43*barb+.15*facet);
+    // Stagger the ears of the windward grass. A split in the brush
+    // opens between grains while its vane bends with the stalk.
+    let barb=.5+.5*cos(t*119.-hair*6.+14.*seed);
+    let grain=smoothstep(.28,.65,barb);
+    let awn=tuft*smoothstep(.5,.71,t);
+    let glint=smoothstep(.77,.94,hair)+.69*(1.-smoothstep(.0,.21,hair));
+    let straw=mix(vec3f(.963,.606,.14),vec3f(1.,.865,.382),facet);
+    let green=mix(vec3f(.123,.371,.224),vec3f(.647,.776,.251),facet);
+    let leafTint=mix(green,straw,smoothstep(.27,.58,.71*seed+.4*t));
+    let split=step(.16,leaf.x+.2*t);
+    let vein=mix(.62+.17*detail,.97+.12*t,split);
+    c=mix(vec3f(.201,.37,.183),leafTint*vein,smoothstep(.07,.43,t));
+    let sunlit=mix(vec3f(.988,.842,.55),vec3f(1.05,1.,.957),.37+.39*grain+.16*facet);
     c=mix(c,sunlit,awn);
-    c+=vec3f(.14,.125,.061)*glint*smoothstep(.04,.77,t);
+    c+=vec3f(.132,.125,.061)*glint*smoothstep(.04,.77,t);
+    c-=vec3f(.14,.122,.068)*awn*hair*(1.-grain);
+    c=mix(c,vec3f(.485,.531,.159),1.-smoothstep(.072,.38,t));
+    if(awn>.36 && hair>.51+.23*grain+.19*seed){discard;}
  }
  if(k==2.){
     let axis=abs(leaf.x+.065*sin(17.*t+detail));
