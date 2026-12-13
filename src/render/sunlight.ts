@@ -1,6 +1,6 @@
 import {
   HalfFloatType,
-  RedFormat,
+  RGFormat,
   RenderTarget,
   StorageBufferAttribute,
   StorageTexture,
@@ -59,7 +59,7 @@ function address(u: Node<'int'>, v: Node<'int'>) {
 export class ArchShade {
   readonly target = new RenderTarget(640, 640, {
     type: HalfFloatType,
-    format: RedFormat,
+    format: RGFormat,
     depthBuffer: false,
   })
   readonly origin = uniform(new Vector2())
@@ -77,17 +77,21 @@ export class ArchShade {
   }
   at(p: Node<'vec3'>, base: Node<'vec2'>, intensity: Node<'float'>) {
     const uv = this.uv(p)
-    const height = texture(this.target.texture, uv.add(0.5)).level(float(0)).r
-    return archShade(p, uv, height, base, intensity) as Node<'vec2'>
+    const mask = texture(this.target.texture, uv.add(0.5)).level(float(0)).rg
+    return archShade(p, uv, mask, base, intensity) as Node<'vec2'>
   }
   dispose() {
     this.target.dispose()
   }
 }
 const archShade = wgslFn<Node[]>(`
-fn castRock(p:vec3f,uv:vec2f,top:f32,base:vec2f,day:f32)->vec2f {
+fn castRock(p:vec3f,uv:vec2f,mask:vec2f,base:vec2f,day:f32)->vec2f {
+ // Filtering absolute heights turns a 60 m cliff into a hard staircase.
+ // Reconstruct height under the covered portion of the footprint first.
+ let coverage=mask.y;
+ let top=mask.x/max(.0001,coverage);
  let fade=1.-smoothstep(.355,.492,max(abs(uv.x),abs(uv.y)));
- let occlusion=day*fade*smoothstep(.82,3.8,top-p.y)*smoothstep(.0,1.3,top);
+ let occlusion=day*coverage*fade*smoothstep(.82,3.8,top-p.y)*smoothstep(.0,1.3,top);
  return vec2f(max(base.x,occlusion),base.y);
 }`)
 export class Sunlight {

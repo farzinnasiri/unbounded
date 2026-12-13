@@ -52,6 +52,21 @@ fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
   let life=(.19+.129*wet)*(.64+.55*fiber)*(.72+.52*outside);
   let fade=1.-smoothstep(.007,life,age);
   a*=fade*fade*wet*(.36+.73*brush);
+  // A pair of broken blue pressure ridges opens away from the loaded
+  // boots. Salt gathers on the outer curl, leaving a deeper pool inside.
+  let swell=age*(1.12+.62*outside+.47*abs(load));
+  let cut=abs(u)-mix(abs(contact.z),abs(contact.w),step(0.,u))-swell;
+  let tide=cut+tooth*.39;
+  let ribbon=1.-smoothstep(.027,.109+.39*age,abs(tide));
+  let lee=1.-smoothstep(.006,.038+.12*age,abs(tide-.077-.31*age));
+  let stream=(1.-smoothstep(.034,.49,age))*(1.-smoothstep(.44,.93,age+abs(tooth)));
+  let wake=wet*stream*clamp(.63+.55*outside+.25*load*load,0.,1.);
+  let comb=smoothstep(.27,.75,grit*.64+fiber*.55);
+  let dye=ribbon*wake*(.48+.38*brush);
+  let curl=wake*lee*comb;
+  c=mix(c,mix(vec3f(.018,.203,.59),vec3f(.032,.42,.808),grit),dye);
+  c=mix(c,vec3f(.807,1.,1.),curl);
+  a=max(a,max(dye,curl));
   a*=(1.-smoothstep(.81,1.14,abs(u)))*smoothstep(-.018,.0,signedAge);
   let mist=1.-smoothstep(.0,.97,abs(u));
   let tipFade=1.-smoothstep(.045,.5,age);

@@ -196,7 +196,8 @@ class StoneShadow {
   ) {
     const outline = new Group()
     this.material.vertexNode = vec4(light.uv(position).mul(vec2(2, -2)), 0.5, 1)
-    this.material.colorNode = vec4(varying(position.y), 0, 0, 1)
+    const height = varying(position.y)
+    this.material.colorNode = vec4(height, height.greaterThan(0).select(1, 0), 0, 1)
     this.batch = new Rings(28, 81, this.material, null, outline)
     this.scene.add(outline)
   }

@@ -313,13 +313,16 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let frost=mix(vec3f(.057,.438,.687),vec3f(.494,.915,.976),.61*soleil+.28*sky);
   // Pressure seams in the trapped air. Use oblique, wind-aligned
   // fractures so they stay anchored to the bed under a rapid turn.
-  let plane=vec2f(.71*p.x-.32*p.z,.59*p.z+.11*p.x);
-  let broken=plane*.23+vec2f(.045*wash+.064*pigment,.09*slip-.04*wash);
-  let slab=vec3f(broken, dot(broken,vec2f(-.94,.97))+.47);
+  let wind=vapor.xy/max(.001,length(vapor.xy));
+  let strain=select(vec2f(.71,.704),wind,dot(wind,wind)>.9);
+  let plane=vec2f(dot(p.xz,strain),dot(p.xz,vec2f(strain.y,-strain.x)));
+  let broken=plane*vec2f(.104,.168)+vec2f(.062*wash+2.18*pigment,.09*slip-.04*wash+1.79*(patinaTex.y-.5));
+  let slab=vec3f(broken,dot(broken,vec2f(-1.51,.79))+.47+.61*(patinaTex.z-.5));
   let fiss=abs(fract(slab+.21)-.5);
   let cutAA=min(fwidth(slab),vec3f(.081));
   let spine=1.-smoothstep(vec3f(.001),.009+cutAA,fiss);
-  let fractures=dot(spine,clamp(vec3f(.49+.84*pigment,.33-.79*pigment,.23+.98*wash),vec3f(0.),vec3f(.97)))*(1.-smoothstep(.015,.097,cutAA.x));
+  let stress=vec3f(.33+1.31*pigment,.31-1.42*pigment,.18+1.18*wash+.26*knot);
+  let fractures=dot(spine,clamp(stress,vec3f(0.),vec3f(.92)))*(1.-smoothstep(.015,.097,cutAA.x));
   let tear=crack*close*(.21+.53*seam);
   let pockets=smoothstep(.047,.24,.41*wash+.74*pigment+.134*dry);
   let depthBlue=mix(vec3f(.033,.162,.371),vec3f(.112,.582,.789),.43+.4*dry+.22*seam);
@@ -357,14 +360,16 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   // Ice picks up a bright scratch. The same cut opens hot clinker.
   let edgeFade=1.-smoothstep(.36,.495,max(abs(localUV.x),abs(localUV.y)));
   let depression=track.x/max(.004,track.y);
-  let furrowMask=smoothstep(.24,.87,depression);
-  let ridge=(1.-smoothstep(.013,.263,abs(depression-.32)))*(1.-furrowMask);
-  let print=vec2f(furrowMask,ridge)*track.y*edgeFade*smoothstep(.35,.68,n.y)*clamp(.95+.48*dry+.54*brush,.71,1.);
+  let torn=.122*dry+.066*brush;
+  let furrowMask=smoothstep(.24+.27*frozen,.87+.08*frozen,depression+torn);
+  let ridge=(1.-smoothstep(.013,.283,abs(depression-.32+torn)))*(1.-furrowMask);
+  let tooth=clamp(.81+.73*dry+.72*brush+.21*wash,.24,1.);
+  let print=vec2f(furrowMask,ridge)*track.y*edgeFade*smoothstep(.35,.68,n.y)*tooth;
   let dye=mix(mix(vec3f(.131,.202,.247),vec3f(.152,.437,.647),snow),vec3f(.096,.362,.61),water);
   let scratchColor=mix(mix(dye,vec3f(1.03,1.08,1.12),frozen),vec3f(1.37,.707,.124),magma);
   let furrowLight=mix(vec3f(.997,.956,.762),vec3f(.951,1.,1.),snow+frozen+water);
-  c=mix(c,scratchColor,print.x*(.72+.21*seam));
-  c=mix(c,furrowLight*(1.-.24*shadow),print.y*(.29+.12*grainIce+.48*snow));
+  c=mix(c,scratchColor,print.x*(.65+.24*seam-.18*snow));
+  c=mix(c,furrowLight*(1.-.24*shadow),print.y*(.23+.14*grainIce+.54*snow-.108*frozen));
   // A receiver on any slope shares the projected silhouette of the live
   // drawn mesh. Two shorter-range probes retain contact in deep shade.
   let rel=p.xz-scout.xy;
