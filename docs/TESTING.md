@@ -11,7 +11,7 @@ Run with one browser at a time. Use the same `PORT` as Metro or supply `QA_URL`.
 | Command | What it exercises |
 | --- | --- |
 | `make check` | Fixed steps with six display rates, energy balance, launch and landing, lift, idle, recovery, controller identity, save validation, camera clearance, portrait silhouette, boot placement, cue hysteresis, terrain continuity and edge topology. |
-| `QA_SECONDS=1200 make qa-motion` | Compare Node with Chrome across seven 20-minute simulations, without a renderer or Metro. Repeat with `QA_BROWSER=webkit`. Defaults to 120 seconds. |
+| `QA_SECONDS=1200 make qa-motion` | Compare Node with Chrome across thirteen 20-minute simulations, without a renderer or Metro. Repeat with `QA_BROWSER=webkit`. Defaults to 120 seconds. |
 | `make bench` | 20 simulated minutes per family in Node. Checks penetration, finite velocity and recoveries. No graphics. |
 | `make bench-hermes` | 1,200 scene updates per family on macOS, with simulation, mesh preparation, streaming and matrix timings. Downloads a checksum-pinned Hermes release into a temporary directory. Uses Apple command line tools. No draw or presentation. |
 | `make qa` | A first touch and live audio, real keyboard input, restart, replay, projection of the active surface, GPU readback, both world changes and screenshots. |
@@ -20,27 +20,43 @@ Run with one browser at a time. Use the same `PORT` as Metro or supply `QA_URL`.
 | `make qa-journey` | Travel for two minutes in each preset and four discoveries, save a frame every ten seconds and match the Node pose and distance exactly. Use `QA_CODES=40,47,5,40,734,6,47 QA_SECONDS=150` to exercise repeated changes in WebKit. |
 | `make route-book` | Verify completed journey traces and embed the maps and captured frames in a single offline `Routes.html` file. Writes a separate `Sightlines.json` with the camera checks. Requires FFmpeg with WebP encoding. |
 | `make qa-wardrobe` | Compare front, back, profile, carve and flight views across all three travelers. Use `QA_ORBITS=1` for 48 views in all. |
+| `make qa-figures` | Eight camera bearings, three travelers and six poses. Try `QA_PHASES=carve,stride,jump,sail,dive,pullout,swim,breach`. |
+| `make silhouettes` | Compare the filled projected triangles without costume color. |
+| `make motion-audit` | Scan limb displacement on a long route. Save the largest change with its replay window for each world. |
+| `make qa-traverse` | Exercise pressure, dive, recovery, planing, kick, breach and a ledge vault. |
+| `make qa-soar` | Inspect an ascent and the distant terrain at high altitude. |
+| `make qa-floes` | Inspect stepped shelves and liquid channels. |
+| `make qa-faults` | Compare elevated fault blocks against the collision field. |
+| `make qa-space` | Test six recursive worlds including vacuum. Match the CPU reference pose, gravity vector, potential, solid occupancy and GPU bed heights. |
+| `make qa-threshold` | Compare coasting through a ring with holding Surge, then use one thumb in Sanaï Ice. |
+| `make qa-cross` | Check speed and charge transfer, reduced motion, steady steering through a crossing and replacement of the outgoing frame. |
 | `make qa-arches` | Approach rock openings from both sides, probe the free space, and ride under arches on three different codes. |
-| `make qa-tide` | Swim, dive, kick, fall back into the sea and keep the same pointer held across a change from Kick to Jump in world 6534. |
+| `make qa-tide` | Swim, dive, kick, fall back into the sea and keep the same pointer held from Kick through Catch in world 6534. |
 | `make qa-surfaces` | Compare contact, pressed tracks and airborne spray on powder, brine, ice, stone and molten ground. |
 | `make qa-ui` | Two concurrent touches, braking and release, marking and revisiting, controls, bad and good JSON, quality, debug overlays, saving, copying a timing report, test camera, both screenshot paths, live sound levels and a muted and unmuted one-second audio export. |
-| `make qa-trial` | Run both 30-second rides through the Stats UI. Assert cancel, return, copy, exact tick count and agreement with the development replay. |
+| `make qa-trial` | Run the standard 30-second rides through Stats. Assert cancel, return, copy, exact tick count, final pose, gravity and distance against Node. Use `QA_CODES=3452207199,3271682946,19195` to replace the two default rides. |
+| `QA_URL=https://unbounded.farzin-nasiri.workers.dev QA_CODES=3452207199,3271682946 pnpm run qa trial-site` | Exercise the same reporting path on the published release without the development controller. |
+| `make qa-endurance` | Use a single Chrome page on the public release, disable the network after startup and steer for 60 seconds per world. Press N between rides, copy the manual report and compare its final pose and distance against a Node replay. Shorten it with `QA_WORLDS=2 QA_SECONDS=8`. |
+| `make qa-residency` | Cycle eight worlds in development Chrome, then take a sample at the same pose in Reren Floes after garbage collection. Set `QA_ROUNDS` for the number of cycles. The collection interrupts rendering, so this run has no frame timing. |
 | `make qa-stress` | Repeated loads with different laws, seeds, locations, draw distances and detail levels. Compares CPU and GPU samples and hashes a repeat view on the same backend. |
 | `QA_SECONDS=28 QA_DPR=3 make profile` | Display-paced ride at 402 × 874 CSS pixels. Records input, wall time, frame percentiles, final position and periodic timing windows. |
 | `QA_ROAM=1 QA_DPR=3 QA_SECONDS=1200 make profile` | Display-paced endurance runs with a route generated from contact and steering. Allow at least 40 minutes. Inspect the 20-second windows and memory estimates. |
 | `QA_SEEDS=421,136,7 make atlas` | Captures comparable frames for each seed and family. |
 | `make record` | 25 fps browser video with the controls visible and real touch events dispatched to the app. Includes a world change and the live stereo mix. The `.mp4` combines the `.webm` capture with the page output. Sound and picture clocks are aligned to the start of each gesture sequence. |
+| `QA_TAKE=gate make record` | One touch from the Sanaï launch to Kylis Sky. Use `QA_TAKE=lattice` for two thumbs from Remel to Samel. |
 | `QA_TAKE=ascent make record` | Use two simulated fingers to ride from water to air, pan above the sea, dive, then open the mantle. Saves a live recording and checkpoints in development. |
 | `make replay REPORT=ride.json` | Read a manual Stats report locally. Make an MP4 with regenerated audio, stills, a list of physical sound events and a record of the replayed state. |
 | `make film` | Two 18-second 30 fps clips of fixed-tick replays, with stereo sound, PNG stills, audio cue logs and input logs. No HUD. Four 120 Hz physics steps per frame. |
 | `QA_TAKE=voyage make film` | Record Sirocco, Ibis and Kite across seven places. Limit the list with `QA_CODES=734,wind,5`. Set `QA_CODES=6534` for 18 seconds on the same held button, without steering. |
 | `QA_TAKE=walk QA_STILLS=0,30,45,60,90,120 make film` | Contact and gait review without opening a video encoder. |
-| `QA_URL=https://unbounded.farzin-nasiri.workers.dev pnpm run qa production` | Verify the public build omits the development API, switch worlds, disable the network and reload. |
+| `QA_URL=https://unbounded.farzin-nasiri.workers.dev pnpm run qa production` | Verify the public build omits the development API, switch worlds, disable the network, reload and delay the GPU queue during a crossing. |
 | `make test-ios-sim` | Launch a release build on a fresh iPhone Simulator. XCUITest pushes the pad, switches families, runs both 30-second tests, copies their JSON and checks for a nonzero audio peak. Inspect `simulator-observations` for screenshots, system errors and reports. |
 
 Use `make test-ios-sim RECORD=true` to include a native Simulator video. [Simulator recording](https://developer.apple.com/library/archive/documentation/IDEs/Conceptual/iOS_Simulator_Guide/InteractingwiththeiOSSimulator/InteractingwiththeiOSSimulator.html) starts after the timing tests, for a separate XCUITest session. It selects Sirocco, Ibis and Kite, orbits, steers on salt, adjusts the slider, jumps, glides, dives and swims. The test samples the actual handle in each end-position capture. The workflow tries to trim the cold start and reduce the recording size. A conversion failure keeps the source footage. The recording is for inspecting touch, framing and transitions. Use the JSON from the first two sessions to evaluate cadence.
 
 For a single family set `QA_FAMILY=salt` or `QA_FAMILY=wind`. Use `QA_SEED` for one seed. `QA_SMALL=1` saves CSS-sized screenshots. `QA_DESKTOP=1` selects 1180 × 736. `QA_ADAPTIVE=0`, `QA_QUALITY=ultra` and `QA_RESOLUTION=1` fix the quality settings in timing runs. Use `QA_NO_AIR=1` or `QA_NO_CLOUDS=1` to isolate the cost of a layer. Do not compare frame times across recordings, headless CPU benchmarks and native release play.
+
+The offline endurance check uses the ordinary player's controls. Each numbered file ending in `-report.json` can go straight into `make replay`. In `results.json`, `gapMs` measures N to a visible change of title, including input and UI scheduling. It does not measure first presentation. `js` is a sample of the JavaScript heap, which changes as Chrome collects unused objects. Keep the release and local simulation at the same revision for the exact replay check. An in-game ring can cause an extra crossing during a ride. In that case the saved report starts in the destination.
 
 ### Inspect a long ride
 
@@ -89,7 +105,8 @@ const endTick = game.rehearse(inputs)
 
 - `state()` returns a snapshot with tick, world, player pose, controls, distance, speed, ground clearance, wind, normal, forces and view. Angles are radians except camera FOV and wind bearing. `inspect(x, z, y?)` samples the field in map order, with optional elevation last. It returns the bed, supported height, optional rock interval, material blend, solar vector, optics, sea level, depth and wind.
 - `discover(40)` opens a generated ice world. `load(signature)` replaces the current world, and `seed(n)` changes the terrain while holding its laws fixed. Await each before sampling. The signature must include all the values in [config.ts](../src/core/config.ts). `place({x,y,z,yaw}, {x,y,z})` moves the player with an optional world-space velocity.
-- `advance(n, input)` pauses, runs a specified number of ticks from the current state and draws. `replay(segments)` starts at the launch and submits the final image. `submitted()` waits for outstanding GPU work to finish. Await it between forced frames in fast inspection loops. Steering is signed right, drive is signed forward and tune runs from 0 to 1. Brake and jump are booleans. A held jump becomes a kick in liquid. Omitted controls are neutral except tune, which persists.
+- `cross(code)` enters a discovery with the current motion. Call `advance(154)` to finish the normal transition. `inspect(x, z, y)` includes local gravity and potential per unit mass. Use the third coordinate for wells, tunnel air and alternate floors.
+- `advance(n, input)` pauses, runs a specified number of ticks from the current state and draws. `replay(segments)` starts at the launch and submits the final image. `submitted()` waits for outstanding GPU work to finish. Await it between forced frames in fast inspection loops. Steering is signed right, drive is signed forward and tune runs from 0 to 1. The booleans are `brake`, `jump` and `burst` (Surge). A held jump becomes a kick in liquid. Explicit step and replay keep their world when passing through rings. Exercise live controls to test passage detection. Omitted controls are neutral except tune, which persists.
 - `rehearse(segments)` runs the inputs on the normal display loop and returns the last scheduled tick. Afterward the game returns to live control. For a benchmark use `rehearse(segments, { pauseAtEnd: true })`. It submits the final pose and pauses at exactly the last tick, even when a display callback spans the end of the route. Use `pause()`, `resume()`, `reset()` and `metrics()` to sample or restart. `startMetrics()` clears the timing sample window.
 - `options(patch)` sets view and quality preferences. Try `{ traveler: "sirocco" }`, `{ traveler: "ibis" }` or `{ traveler: "kite" }`. `flags({wind:true, normals:true})` changes debug layers. `atmosphere(showWind, showClouds)` toggles the two Wind Loom layers. `project(point)` returns normalized screen coordinates with a top-left origin. Its visibility check tests the frustum, without an occlusion query.
 - `soundtrack(segments)` runs a separate simulation from launch and schedules the same audio graph in an offline context. It returns base64 signed 16-bit stereo PCM, a cue list, per-second RMS, peak level and distance. Exports are limited to 60 seconds. They include physics sounds. The live recording also includes touch sounds. A video encoder can spend more than one second producing a second of footage.
@@ -101,7 +118,7 @@ For reproducible images, use the same GPU backend, build, viewport, seed, camera
 
 A glancing impact can magnify a tiny rounding difference into a different subsequent contact. On discovery 40, a two-minute route once differed by more than five metres between Node and Chrome. [The numeric functions](../src/core/numeric.ts) now use fixed argument reduction and polynomial evaluation on the relevant domains. The game keeps the operations in binary64. The faster native GPU functions still shade the image.
 
-- [Motion checks](../scripts/trajectories.ts) hash 14 values from each simulation tick, including position, velocity, orientation, support state, trim, stride and accumulated distance. The test compares cumulative fingerprints once a second. `make bench-hermes` also builds a release bytecode copy for the Mac and compares it with Node.
+- [Motion checks](../scripts/trajectories.ts) hash 22 values from each simulation tick, including position, velocity, orientation, support state, trim, stride, charge, vault phase, immersion, wetness and accumulated distance. The test compares cumulative fingerprints once a second. `make bench-hermes` also builds a release bytecode copy for the Mac and compares it with Node.
 - [Journey](../scripts/qa.mjs) drives the full game from the development controller. It advances the camera and draws along the way. It compares final poses and distances with [the independent Node run](../scripts/roam.ts). Neither test measures the display rate.
 
 ### Check the renderer after a Three upgrade
@@ -110,7 +127,7 @@ The main scene, mirror and weather targets use linear sRGB. Three's render-conte
 
 ### Reproduce a transition between two media
 
-In [Neki Sea](https://unbounded.farzin-nasiri.workers.dev/?world=6534&traveler=kite), hold Kick from the opening view. The thumb stays in the same place while the action changes to Jump. The [fluid test](../tests/fluid.test.ts) checks that the swimmer leaves the sea after one to three seconds, climbs more than 150 m from the start in 18 seconds and has no jump or stroke thrust above the water. It then suppresses local flow and repeats from the same point. The still-air rise must stay below 16 m.
+In [Neki Sea](https://unbounded.farzin-nasiri.workers.dev/?world=6534&traveler=kite), hold Kick from the opening view. The thumb stays in the same place as the action changes from Kick to Catch. The [fluid test](../tests/fluid.test.ts) checks that the swimmer leaves the sea after one to three seconds, climbs more than 150 m from the start in 18 seconds and has no jump or stroke thrust above the water. It then suppresses local flow and repeats from the same point. The still-air rise must stay below 16 m.
 
 The control experiment deliberately keeps the bed fixed. Turning down the wind law in the lab also changes how the field forms. That can change the terrain, the depth of the launch and the air passing over it.
 
@@ -143,6 +160,69 @@ Use [the signed Internal build](PHONE.md) to compare devices. Set the same seed,
 ## Measurements from this milestone
 
 The rendering budget at 60 Hz is 16.67 ms. Reported rates count frames submitted by the game. A panel refresh, a JavaScript callback and a simulation tick measure different things. All timings in the short tests are in milliseconds. Use the same build and path for a device comparison.
+
+### Passage and recursive worlds
+
+The [simulation and artwork](https://github.com/farzinnasiri/unbounded/tree/ef26d31f944a06cd6db4855db5698f56a5ffd88e) shipped in Internal 38. [The next build](https://github.com/farzinnasiri/unbounded/commit/4db3caa3fe4ec556e7e26b17a964332e1f0fca55) changes the wait during scene preparation. The measurements below separate these builds from the earlier Simulator run. No physical iPhone timing report was available for this revision.
+
+The public release at `ef26d31` ran on an M4 MacBook Air in Chrome 159 with WebGPU on Metal. A [separate native run](https://github.com/farzinnasiri/unbounded/actions/runs/49144887704) used a fresh iPhone 18 Pro Simulator on iOS 27.2 with an Apple paravirtual Metal device. This was `54591a9`, before a grazing-contact rounding fix, the world hints and the loading change. All four runs used Ibis with Ultra, automatic resolution and the traversal-2 input sequence, without a video encoder. After 3,600 ticks the pose, distance and accelerations in each native JSON matched the corresponding web report exactly.
+
+| 30-second ride | Web salt | Web wind | Simulator salt | Simulator wind |
+| --- | ---: | ---: | ---: | ---: |
+| Distance (m) | 635.09 | 219.70 | 635.09 | 219.70 |
+| Submissions / s | 60.00 | 60.00 | 55.78 | 59.07 |
+| Intervals over 25 ms | 0 | 0 | 107 | 25 |
+| Intervals over 50 ms | 0 | 0 | 10 | 2 |
+| p95 interval | 16.70 | 16.70 | 33.33 | 16.68 |
+| Worst interval | 16.80 | 16.80 | 150.03 | 66.66 |
+| p95 simulation CPU | 0.40 | 0.30 | 2.40 | 1.24 |
+| p95 draw CPU | 3.50 | 3.20 | 17.76 | 14.20 |
+| p95 sampled GPU span | 13.82 | 12.29 | unavailable | unavailable |
+| Final pixels | 744 × 1617 | 744 × 1617 | 965 × 2098 | 1206 × 2622 |
+| Lowest sampled scale | 100% | 100% | 80% | 100% |
+
+Salt missed the Simulator budget even with the reduced resolution. At tick 3,407 the slowest CPU draw spent 113.22 ms in the main render call with no new terrain tiles. That call can include host scheduling and queue waits. Without GPU timestamps it cannot be attributed to a particular shader. Both 48 kHz mixers registered nonzero peaks. The host logs included Core Audio and UIKit diagnostics with undecodable messages. Haptics were unavailable. The Simulator also recorded steering, trim, three travelers, immersion, a lattice and a successful crossing to Kylis Sky. In that recording the launch screen interrupted a slow switch for several seconds. The new ripple leaves the outgoing scene in place during the wait. The solver still pauses for scene preparation.
+
+Twelve additional Chrome rides at 402 × 874 CSS pixels and DPR 2 ran on the public release at `ef26d31`. All 12 submitted 1,801 frames, with zero intervals over 25 ms and zero invalid-state recoveries. The p95 sampled GPU span ranged from 11.46 to 15.53 ms. Remel Lattice and Velis Orrery reduced the scale to 80% and Sami Prism to 90%. The other nine remained at 100%.
+
+```sh
+QA_URL=https://unbounded.farzin-nasiri.workers.dev QA_DPR=2 \
+QA_CODES=3452207199,3271682946,2853008715,19195,6534,1799,3489661085,5,6,40,47,734 \
+pnpm run qa trial-site
+```
+
+### Crossing retest
+
+The release at `4db3caa` ran the two standard Chrome rides again with a 402 × 874 viewport at DPR 3. Both stayed at 1206 × 2622, with 1,801 submissions, an average 60.00 Hz and no intervals over 25 ms. The p95 sampled GPU spans were 14.33 ms on Salt Print and 14.37 ms on Wind Loom. A separate three-world smoke test with ordinary controls saw one interval over 25 ms at Velis Orrery.
+
+Chrome and WebKit loaded the new public release, went offline and restarted in a generated sea. The test deliberately delayed the GPU queue during the next world change for over two seconds. Both kept the departure visible with the ripple and the active controller, then displayed a new world once submission resumed. This checks how a stall is presented. Cold-start latency and the ripple on native hardware still need observation.
+
+### Twenty visits with the network disabled
+
+One Chrome 159 tab on the M4 Mac loaded the public `ef26d31` build and its offline pack. Networking was disabled before movement began. Sirocco used the same minute of keyboard input at each of 20 distinct addresses, starting with 3271682946. The test switched worlds using N, took three screenshots per visit and paused to copy a report after each ride. The viewport was 402 × 874 CSS pixels at DPR 2, Ultra with adaptive resolution.
+
+Across 1,200.74 active seconds the game submitted 72,047 frames and advanced 144,074 physics ticks. The traveler covered 44.02 km. Each active sample averaged 60.00 submissions per second with no interval over 25 ms. No browser errors or invalid-state recoveries occurred. This excludes pauses and world changes. Time from pressing N to a visible change of title ranged from 60 to 578 ms, with a median of 509 ms. The ride reports do not measure display scan-out.
+
+The end-of-ride JavaScript heap samples ranged from 32.6 to 66.0 MiB. The first five had a median of 42.6 MiB and the last five a median of 52.6 MiB. The game's final buffer and texture estimates ranged from 16.5 to 29.4 MiB. These values include different scenes and different points in garbage collection. They do not establish a memory plateau. A second test held the endpoint and collection schedule constant.
+
+The Node check reproduced every final pose and distance from the stored windows. Those windows cover 69,674 ticks, roughly the final 29 seconds of each visit. All 20 world signatures matched a fresh synthesis from their codes. For a repeat of the procedure use `make qa-endurance`. The inputs are fixed, but N discovers new codes each time.
+
+### Repeated crossings and memory
+
+`QA_ROUNDS=48 make qa-residency` cycled through the same eight addresses in development Chrome. The test advanced the active transition, released its plate, returned to the same pose on Reren Floes, waited for submissions and requested a collection once per lap. The release endurance figures above use natural collection.
+
+After 8, 80, 192 and 384 crossings, the used JS heap measured 18.31, 20.50, 21.16 and 21.48 MiB. Over the final 20 samples it ranged from 21.25 to 21.51 MiB. Tracked GPU storage stayed at 29.34 MiB with 400 terrain chunks at each endpoint. The last 20 samples each had 127 DOM nodes and 213 event listeners. The small residual increase in heap merits rechecking on longer runs. This test cannot establish native memory use or catch a leak specific to continuously visiting new addresses.
+
+### Physics and renderer checks
+
+- Chrome 159, WebKit 27.2 and macOS Hermes 260318099.0.5 matched the Node 26.11.1 fingerprints on 13 twenty-minute routes each. That is 1,872,000 fixed steps per engine. These runs exclude drawing.
+- `make qa-space` read 60,000 GPU bed samples per backend across six recursive worlds. Maximum absolute error against the CPU equation was 1.02 mm on Chrome and 1.03 mm on WebKit. It also checked the [three controlled liquid entries](TRAVERSAL.md#find-the-skim-speed).
+- A separate WebKit stress test at 30 positions per preset found maximum near-player vertex errors of 1.26 mm on salt and 1.34 mm in wind. At distant coordinates, maximum differences reached 10.2 cm and 33.7 cm. These are sampled vertex differences. Error between vertices and around sharp boundaries can be larger.
+- A separate 1,200-frame macOS Hermes profile included physics, preparation and matrix updates. The p95 CPU times were 3.99 ms for Salt Print, 6.36 ms for Wind Loom and 9.05 ms for Reren Floes. It excludes GPU submission and presentation.
+
+## Earlier baseline
+
+The measurements below are from the preceding build. Distances, launch sites and control responses can change as the world equations and motion evolve.
 
 ### Public web build
 

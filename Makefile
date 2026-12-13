@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-space qa-threshold qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe qa-figures motion-audit silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-space qa-threshold qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe qa-figures motion-audit silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-endurance qa-residency qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -113,6 +113,12 @@ qa-wardrobe: ## Inspect each traveler from the front, back, side, in motion and 
 
 qa-trial: ## Exercise the 30 second phone benchmark and restore in Chrome
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa trial
+
+qa-endurance: ## Ride through twenty worlds offline in one release Chrome session
+	QA_URL="$${QA_URL:-https://unbounded.farzin-nasiri.workers.dev}" pnpm run qa endurance-site
+
+qa-residency: ## Check retained memory in the same scene after repeated world crossings
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa residency
 
 record: ## Record real-time multitouch gameplay from Chrome
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa record

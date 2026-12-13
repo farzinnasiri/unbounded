@@ -4,6 +4,7 @@ import { Simulation, neutral } from '../src/core/sim.ts'
 import { synthesize, chartTitle, region } from '../src/core/atlas.ts'
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
+import { testEndurance, testResidency } from './qa-endurance.mjs'
 import { inspectFigures } from './qa-figure.mjs'
 import { takeFilm } from './take.mjs'
 import { planRide } from './roam.ts'
@@ -28,7 +29,8 @@ const lattice = process.env.QA_TAKE === 'lattice'
 const crossingFilm = lattice || process.env.QA_TAKE === 'gate'
 const startAddress = lattice ? 3452207199 : 1799
 const destination = lattice ? 3456763911 : 1852097756
-const production = mode === 'production' || mode === 'record-site' || mode === 'trial-site'
+const endurance = mode === 'endurance-site'
+const production = endurance || mode === 'production' || mode === 'record-site' || mode === 'trial-site'
 await mkdir(output, { recursive: true })
 const safari = process.env.QA_BROWSER === 'webkit'
 const browser = safari
@@ -39,7 +41,7 @@ const browser = safari
       args: [
         '--enable-unsafe-webgpu',
         '--disable-background-timer-throttling',
-        ...(mode === 'timing' ? ['--enable-precise-memory-info'] : []),
+        ...(mode === 'timing' || endurance ? ['--enable-precise-memory-info'] : []),
       ],
     })
 const errors = []
@@ -97,6 +99,10 @@ if (mode === 'check') {
 const controls = page.getByTestId('controls')
 const open = async () => {
   const launch = new URL(url)
+  if (endurance) {
+    launch.searchParams.set('world', '3271682946')
+    launch.searchParams.set('traveler', 'sirocco')
+  }
   if (recording && crossingFilm) {
     launch.searchParams.set('world', String(startAddress))
     launch.searchParams.set('traveler', lattice ? 'ibis' : 'sirocco')
@@ -574,9 +580,22 @@ async function phoneTrial() {
     await button('Cancel test').waitFor({ timeout: 8000 })
   }
   await context.grantPermissions(['clipboard-write', 'clipboard-read'])
-  for (const family of ['salt', 'wind']) {
-    if (family === 'wind') await choose('Wind Loom')
+  const addresses = process.env.QA_CODES?.split(',') ?? ['salt', 'wind']
+  for (const address of addresses) {
+    const spec =
+      address === 'salt' || address === 'wind' ? defaults[address] : synthesize(Number(address))
+    const { family } = spec
     if (process.env.QA_FAMILY && process.env.QA_FAMILY !== family) continue
+    if (spec.atlas !== undefined) {
+      // Use the ordinary arrival link so this works with a release bundle too.
+      const target = new URL(url)
+      target.searchParams.set('world', address)
+      await page.goto(target.toString(), { waitUntil: 'domcontentloaded' })
+      await controls.waitFor()
+      await page.getByText(chartTitle(spec), { exact: true }).waitFor()
+    } else if (!(await page.getByText(chartTitle(spec), { exact: true }).isVisible())) {
+      await choose(chartTitle(spec))
+    }
     // Freeze an arbitrary live ride and verify that neither exit path
     // advances it or consumes its timing history.
     let before, metrics
@@ -603,29 +622,38 @@ async function phoneTrial() {
     await run()
     const result = page.getByText('Ride report', { exact: true })
     await result.waitFor({ timeout: 75000 })
-    await snapshot(family + '-report')
+    await snapshot(address + '-report')
     await press('Copy run report')
     await page.getByText('Run report copied.').waitFor({ timeout: 5000 })
     const report = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
-    assert.equal(report.world.family, family)
+    assert.deepEqual(report.world, JSON.parse(JSON.stringify(spec)))
     assert.equal(report.tick, 3600)
     assert.equal(report.trial.simulationTicks, report.tick)
     assert.equal(report.replay, undefined)
     assert.equal(report.trial.seconds.length, 30)
     assert.equal(report.trial.interruptions, 0)
     assert.equal(report.recoveries, 0)
-    assert.equal(report.accelerations.gravity.y, -report.world.gravity)
+    // In a local well all three components of gravity vary. Compare the
+    // full ride to an independent Node run, including the final force.
+    const world = new World(spec)
+    const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38
+    const twin = new Simulation(world, world.launch(), tune)
+    for (let i = 0; i < report.tick; i++)
+      twin.step(rideInput(family, Math.floor(i / 60)), report.options.sensitivity)
+    assert.deepEqual(report.accelerations.gravity, JSON.parse(JSON.stringify(twin.forces.gravity)))
+    assert.deepEqual(report.pose, JSON.parse(JSON.stringify(twin.p)))
+    assert.equal(report.distanceM, twin.distance)
     assert.equal(report.intervalsMs.length, report.timing.samples)
     assert.equal(report.timing.session.submissions, report.trial.submissions)
     assert.equal(report.timing.session.activeMs, report.trial.elapsedMs)
-    assert.ok(report.distanceM > 200 && report.trial.averageHz > 0)
+    assert.ok(report.distanceM > (spec.atlas === undefined ? 200 : 0) && report.trial.averageHz > 0)
     assert.equal(report.development, !production)
     assert.ok(
       report.feedback.peak > 0.001 && report.feedback.peak < 0.96 && !report.feedback.error,
       JSON.stringify(report.feedback),
     )
     console.log(
-      family,
+      chartTitle(spec),
       report.trial.submissions,
       'submissions',
       report.trial.averageHz.toFixed(2),
@@ -633,7 +661,7 @@ async function phoneTrial() {
       report.distanceM.toFixed(2),
       'm',
     )
-    await json(family + '-report', report)
+    await json(address + '-report', report)
     await press('Resume')
     await checkReturn()
     if (!production) {
@@ -1086,6 +1114,47 @@ const stepUI = async () => {
   assert.equal((await grabWorld()).world.seed, 412)
   console.log('Mark, lab, JSON, save, debug, HUD, capture and test camera passed')
 }
+// Reproduce a cold Metal start without an actual slow GPU. Hold the
+// departing queue at its normal drain point, then let the real switch
+// finish. No changes inside the app or access to the development probe.
+async function slowCrossing() {
+  const title = page.getByLabel('Worlds', { exact: true })
+  const before = await title.innerText()
+  await page.evaluate(() => {
+    const queue = GPUQueue.prototype
+    const submitted = queue.onSubmittedWorkDone
+    const wait = new Promise((resolve) => {
+      globalThis.releaseDrain = () => {
+        queue.onSubmittedWorkDone = submitted
+        resolve()
+      }
+    })
+    queue.onSubmittedWorkDone = async function () {
+      await submitted.call(this)
+      await wait
+    }
+  })
+  const ripple = page.getByTestId('passage')
+  try {
+    await page.keyboard.press('n')
+    await ripple.waitFor({ timeout: 5000 })
+    await page.waitForTimeout(1850)
+    assert.equal(await title.innerText(), before)
+    assert.ok(await controls.isVisible())
+    assert.equal(await page.getByText('UNBOUNDED', { exact: true }).isVisible(), false)
+    assert.equal(await ripple.evaluate((el) => getComputedStyle(el).pointerEvents), 'none')
+    await snapshot('cold-crossing')
+  } finally {
+    await page.evaluate(() => {
+      globalThis.releaseDrain()
+      delete globalThis.releaseDrain
+    })
+  }
+  await ripple.waitFor({ state: 'detached', timeout: 8500 })
+  assert.notEqual(await title.innerText(), before)
+  console.log('Kept the departing view and controls through a delayed GPU queue drain')
+}
+
 async function testLinks() {
   for (const [world, actor, title] of [
     ['734', 'Sirocco', chartTitle(synthesize(734))],
@@ -1124,6 +1193,8 @@ try {
     }),
   )
   if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
+  else if (endurance) await testEndurance(page, output, json)
+  else if (mode === 'residency') await testResidency(page, api, json)
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
   else if (mode === 'links') await testLinks()
@@ -1171,6 +1242,38 @@ try {
       )
     }
     await json('folds', reports)
+    // Same location, downward velocity and trim. Change just the entry
+    // speed, then just the density. Height is measured at the feet.
+    const prism = synthesize(2853008715)
+    const landings = []
+    for (const [speed, density] of [
+      [20, prism.specificGravity],
+      [30, prism.specificGravity],
+      [20, 1],
+    ]) {
+      const spec = { ...prism, specificGravity: density }
+      const world = new World(spec)
+      const origin = { x: 0, y: world.sea + 0.08, z: 0, yaw: 0 }
+      const velocity = { x: 0, y: -1.5, z: -speed }
+      const input = neutral(0.6)
+      const sim = new Simulation(world, origin, 0.5)
+      sim.place(origin, velocity)
+      await api('load', spec)
+      await api('place', origin, velocity)
+      for (let i = 0; i < 240; i++) sim.step(input)
+      const { pose, recoveries } = await api('advance', 240, input)
+      assert.deepEqual(pose, sim.p)
+      assert.equal(recoveries, 0)
+      landings.push({ speed, density, height: pose.y - world.sea, planing: pose.planing })
+      await snapshot('entry-' + speed + '-' + density.toFixed(3))
+    }
+    assert.ok(landings[0].height < -5 && !landings[0].planing)
+    assert.ok(landings.slice(1).every((a) => Math.abs(a.height) < 0.25 && a.planing > 0.5))
+    await json('solvent', landings)
+    console.log(
+      'Sami Prism, metre offsets after two seconds',
+      landings.map((a) => a.height.toFixed(2)),
+    )
   } else if (mode === 'threshold') {
     await api('pause')
     await api('options', { traveler: 'sirocco', quality: 'ultra', resolution: 1, adaptive: false })
@@ -1947,6 +2050,7 @@ try {
     await controls.waitFor()
     assert.ok(await page.getByText(chartTitle(synthesize(5)), { exact: true }).isVisible())
     assert.equal(await page.evaluate(() => typeof globalThis.__unbounded), 'undefined')
+    await slowCrossing()
     await testLinks()
     await context.setOffline(false)
     console.log('Offline app, switching, generated sea, restart, and release API boundary passed')
