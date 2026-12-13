@@ -201,12 +201,21 @@ export function aerodynamics(
   set(lift, 0, 0, 0)
   set(drag, 0, 0, 0)
   if (air < 1e-6 || s.density === 0 || airFraction <= 0) return
-  const angleOfAttack = clamp(0.78 - 0.795 * pitchInput - (0.63 * y) / air, 0.065, 1.35)
+  // Pushing both wrists forward turns the leading edge through
+  // neutral. The back of the sail catches the relative wind until the
+  // path has pitched down with it. At a dive angle the load reverses
+  // again. No airflow, no authority to pitch over.
+  const inverted = smooth(0.9, 1.14, pitchInput)
+  const angleOfAttack = clamp(
+    0.78 - 0.795 * pitchInput - (0.63 * y) / air,
+    0.065 - 0.296 * inverted,
+    1.35,
+  )
   // Catching the air broadside trades circulation for pressure drag.
   // High dynamic pressure bends the hem back and reduces projected area.
   // As the flight path turns steeply upward the flexible surface unloads.
   // Limit line tension by feathering the wing, without adding thrust.
-  const feather = 1 - 0.84 * smooth(0.2, 0.72, y / air)
+  const feather = angleOfAttack < 0 ? 1 : 1 - 0.84 * smooth(0.2, 0.72, y / air)
   const cl = s.lift * angleOfAttack * (1 - 0.6 * p.flare) * feather
   // A committed dive turns the folded mantle edge-on to the flow.
   // As pressure builds, pull the wrists in. Otherwise even the small
@@ -217,12 +226,14 @@ export function aerodynamics(
   const projected = p.spread * (1 - tuck * (0.824 - 0.12 * Math.abs(p.roll)))
   // Effective half-area per unit mass for a 65 kg traveler. Body drag remains when tucked.
   const loading = airFraction * s.density * 0.021 * projected
-  const accel = loading * cl * air * air
+  const accel = loading * Math.abs(cl) * air * air
   const tension = 28 + 9 * p.burst
   const delivered = Math.min(3.2 * air, tension, accel)
   if (horizontal > 1e-6 && accel > 0) {
     const phi = (DT * delivered) / air
-    const cs = cos(p.roll),
+    // The pair of hands changes incidence. The difference between
+    // them still loads the outside panel on the commanded turn.
+    const cs = (cl < 0 ? -1 : 1) * cos(p.roll),
       sn = sin(p.roll)
     const nx = (((-x * y) / air) * cs - z * sn) / horizontal
     const ny = (horizontal / air) * cs

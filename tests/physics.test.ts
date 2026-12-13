@@ -82,6 +82,41 @@ describe('fixed-step integrator', () => {
     expect(start.y - held.y).toBeGreaterThan(45)
     expect(held.trim).toBeGreaterThan(0.95)
   })
+  it('rolls a charged climb over on full forward, leaving fine trim to coast through the peak', () => {
+    const over = (drive: number) => {
+      const s = new Simulation(field(defaults.wind), origin, 0.8)
+      s.place({ ...origin, y: 190 }, v3(0, 26, -40))
+      s.p.spread = 1
+      s.p.airTime = 3
+      const start = energy(s)
+      run(s, 2, { drive })
+      expect(energy(s)).toBeLessThan(start)
+      return s.p
+    }
+    const strong = over(1)
+    expect(strong.vy).toBeLessThan(-4)
+    expect(strong.vz).toBeLessThan(-33)
+    const gentle = over(0.77)
+    expect(gentle.vy).toBeGreaterThan(7)
+    expect(gentle.y - strong.y).toBeGreaterThan(12)
+  })
+  it('banks toward the outside hand on either face of a loaded wing without spending kinetic energy', () => {
+    const w = field({ ...defaults.wind, drag: 0 })
+    const s = new Simulation(w, origin)
+    s.p.spread = 0.83
+    for (const direction of [-1, 1]) {
+      s.p.roll = direction * 0.67
+      for (const pressure of [0, 1.16]) {
+        const v = v3(0, 12, -32),
+          start = length(v)
+        const lift = v3()
+        aerodynamics(w, s.p, v3(), v, pressure, lift, v3())
+        expect(lift.x * direction).toBeGreaterThan(0.5)
+        expect(lift.y * (pressure > 0 ? -1 : 1)).toBeGreaterThan(0.5)
+        expect(length(v)).toBeCloseTo(start, 10)
+      }
+    }
+  })
   it('keeps descending at high dynamic pressure until the rider asks for a pullout', () => {
     const s = new Simulation(field(defaults.wind), origin, 1)
     s.place({ ...origin, y: 520 }, v3(0, -29, -56))

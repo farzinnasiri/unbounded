@@ -609,9 +609,9 @@ export class Rig {
       // along the back, Sirocco leads with one arm and Kite gathers up.
       if (streamline > 0) {
         const hook = streamline * ((k ? 0 : runner) + kite * 0.56)
-        hand.x += side * (0.161 * hook + 0.041 * ibis * streamline)
-        hand.y -= (0.36 + 0.42 * runner) * hook
-        hand.z -= (0.85 + 0.36 * runner) * hook
+        hand.x += side * (0.247 * hook + 0.053 * ibis * streamline)
+        hand.y -= (0.36 + 0.237 * runner) * hook
+        hand.z -= (0.85 + 0.419 * runner) * hook
         hand.y += side * 0.085 * streamline * ibis
       }
       if (swim > 0) {

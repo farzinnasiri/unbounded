@@ -276,11 +276,17 @@ export class Mantle {
           // a head-first dive, even past horizontal.
           const down = (r.pelvis.y - neck.y) / 0.584
           const aft = (r.pelvis.z - neck.z) / 0.584
-          const shape = 0.73 + 0.33 * runner + 0.145 * kite + 0.11 * u
-          const length = (shape + 0.16 * blade + 0.15 * toe - 0.107 * e) * t
-          const swell = (0.129 + 0.177 * h + 0.045 * wave * t + 0.076 * drag) * (1 - 0.54 * a2)
-          const width = 0.224 + (0.21 + 0.216 * ibis + 0.114 * kite) * h + 0.091 * t
-          tx = mix(tx, neck.x + u * width * cs - 0.11 * blade * t + 0.091 * breeze * drag, act.dive)
+          // Gather into the opposite hand from the one doing the
+          // reach. Ibis leaves a single long blade, Sirocco doubles
+          // the scalloped panel, and Kite tucks the pointed corners.
+          const shape = 0.53 + 0.49 * runner + 0.29 * kite + (0.32 * runner - 0.43 * ibis) * u
+          const point = 0.28 * ibis * blade + 0.43 * kite * (1 - e) + 0.21 * runner * pattern.siroccoWing
+          const length = (shape + point + 0.055 * toe - 0.093 * e) * t
+          const swell = (0.158 + 0.108 * h + 0.039 * wave * t + 0.035 * drag) * (1 - 0.58 * a2)
+          const width =
+            0.228 + (0.121 + 0.17 * kite) * h + (0.139 * ibis + 0.062 * runner - 0.082 * kite) * t
+          const gather = t * (0.222 * runner - 0.259 * ibis - 0.14 * blade + 0.164 * breeze * t)
+          tx = mix(tx, neck.x + u * width * cs + gather - sn * length * 0.234, act.dive)
           ty = mix(ty, neck.y + down * length + aft * swell - sn * u * width, act.dive)
           tz = mix(tz, neck.z + aft * length - down * swell + 0.093 * t, act.dive)
         }
