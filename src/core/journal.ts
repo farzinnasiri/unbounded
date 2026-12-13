@@ -17,6 +17,7 @@ export type Spot = {
   z: number
   yaw: number
   altitude: number
+  reserve?: number
   tune: number
   vx: number
   vy: number
@@ -82,13 +83,24 @@ export const storageKey = 'unbounded:traverse:1'
 export function currentSpot(sim: Simulation): Spot {
   const { p, world } = sim
   const { x, z, y, yaw, tune, vx, vy, vz } = p
-  return { x, z, yaw, tune, altitude: Math.max(0, y - world.height(x, z)), vx, vy, vz }
+  return {
+    x,
+    z,
+    yaw,
+    tune,
+    reserve: p.reserve,
+    altitude: Math.max(0, y - world.height(x, z)),
+    vx,
+    vy,
+    vz,
+  }
 }
 
 export function restoreSpot(sim: Simulation, s: Spot) {
   const y = sim.world.height(s.x, s.z) + s.altitude
   sim.place({ x: s.x, y, z: s.z, yaw: s.yaw }, { x: s.vx, y: s.vy, z: s.vz })
   sim.p.tune = sim.previous.tune = s.tune
+  sim.p.reserve = sim.previous.reserve = s.reserve ?? 1
   // Resume a glide at the saved trim rather than furling the wing for
   // the first second, which would turn every restore into a dive.
   // A high mark can be on a stone roof. Altitude is relative to
@@ -116,7 +128,9 @@ function checkedSpot(s?: Spot) {
     Math.max(Math.abs(x), Math.abs(z)) > 1e8
   )
     return
-  return { x, z, yaw, tune, altitude, vx, vy, vz }
+  const reserve =
+    typeof s.reserve === 'number' && Number.isFinite(s.reserve) ? clamp(s.reserve) : undefined
+  return { x, z, yaw, tune, altitude, vx, vy, vz, reserve }
 }
 export function readJournal(json: string | null): Journal {
   const book: Journal = {

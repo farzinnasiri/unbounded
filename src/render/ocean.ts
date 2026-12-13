@@ -34,8 +34,8 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
   let warm=vec3f(1.,.945,.768);
   let lower=vec3f(.007,.178,.336);
   let glare=smoothstep(.067,.177,.71*g+.32*fiber+.28*swell.y+.03*lip+.066*lobe);
-  let ring=length(p.xz-scout.xy)-.44+.17*lip;
-  let splash=(1.-smoothstep(.0,.14,abs(ring)))*(1.-smoothstep(.3,2.,abs(scout.z-p.y+.8)));
+  let ring=length(p.xz-scout.xy)-.39+.117*lip+.13*g;
+  let splash=(1.-smoothstep(.0,.14,abs(ring)))*(1.-smoothstep(.3,1.67,abs(scout.z-p.y+.8)))*(1.-scout.w)*smoothstep(-.43,.17,g+.15*lip);
   var color=vec3f(0.);
   var opacity=.0;
   if(eye.y>p.y){

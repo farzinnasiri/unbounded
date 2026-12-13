@@ -33,6 +33,20 @@ fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
   let fiber=value2(uv);
   let grit=value2(uv*vec2f(3.2,1.8));
   let brush=smoothstep(.22,.62,.65*fiber+.35*grit);
+  if(wet>1.5 && wing<.5) {
+    // The compressed centre runs blue. Sunlit spindrift peels away
+    // on either side, with the longer fan outside the cut.
+    let curl=abs(u)-.26-.36*smoothstep(.0,.48,age)+.133*load*u;
+    let wave=curl+.13*(fiber-.5)+.063*(grit-.5);
+    let lip=1.-smoothstep(.007,.053+.088*age,abs(wave));
+    let foam=(1.-smoothstep(.024,.23,abs(wave+.052)))*smoothstep(.31,.67,grit*.61+fiber*.55);
+    let bow=(1.-smoothstep(.003,.029,abs(curl-.122)))*(1.-smoothstep(.1,.45,age));
+    let well=1.-smoothstep(-.19,.08,curl);
+    let light=clamp(.94*lip+.83*foam+.82*bow,0.,1.);
+    let wakeTint=mix(vec3f(.009,.261,.403),vec3f(.979,1.,.874),light);
+    let streak=clamp(1.09*light+.39*well*brush,.0,1.)*strength;
+    return vec4f(toLinear(wakeTint)*(.37+.63*climate.y),streak*(.37+.63*brush)*(1.-smoothstep(.11,.77,age)));
+  }
   let spread=age*(.13+1.14*wet)*(1.+.37*abs(load))*(.65+.74*fiber);
   let tooth=(fiber-.5)*(.101+.63*age)+(grit-.5)*(.071+.34*age);
   let left=u-contact.z+spread*(1.+.64*load);
@@ -126,6 +140,7 @@ export class Tracks {
     let j = 0,
       k = 0
     this.used = 0
+    const reach = 0.5 * Math.hypot(tips[0].x - tips[1].x, tips[0].y - tips[1].y, tips[0].z - tips[1].z)
     for (let i = 0; i < trace.count; i++) {
       const s = trace.ago(i),
         src = trace.ago(0)
@@ -143,6 +158,8 @@ export class Tracks {
           age < 1.34
         )
           for (let u = 0; u < 4; u++) this.segment(start + u)
+        if (s.skim > 0.04 && prev.skim > 0.04 && s.dx * prev.dx + s.dz * prev.dz > 0.67)
+          for (let u = 0; u < 4; u++) this.segment(start + u)
         if (s.wing > 0 && prev.wing > 0 && age < 0.55) {
           this.segment(start + 5)
           this.segment(start + 7)
@@ -155,6 +172,19 @@ export class Tracks {
       const delay = s.wet * s.lead * Math.sign(s.right - s.left)
       for (let u = 0; u < 5; u++) {
         const d = (u * 0.5 - 1) * span
+        if (s.skim > 0.04) {
+          const side = d * (0.36 + age * (2.16 + 0.104 * s.speed)) * (1 - 0.24 * s.edge * Math.sign(d))
+          out[j++] = s.x + s.dx * side
+          out[j++] = this.world.sea + 0.013
+          out[j++] = s.z + s.dz * side
+          this.contact[k] = 2
+          this.contact[k + 1] = s.edge
+          data[k++] = d
+          data[k++] = s.path
+          data[k++] = age
+          data[k++] = s.skim
+          continue
+        }
         out[j++] = (root ? p.x : s.x) + s.dx * d + s.dz * forward
         out[j++] = s.ground[u] + 0.018 + (root ? p.y - s.y : 0)
         out[j++] = (root ? p.z : s.z) + s.dz * d - s.dx * forward
@@ -174,8 +204,8 @@ export class Tracks {
           drift = age * 0.48
         // The hand moves inboard at a wall. Leave the old vortices
         // at their wider launch spacing instead of dragging them in too.
-        const local = side * (1.94 - 1.49 * s.folded) + 0.34 * s.bank,
-          origin = side * (1.94 - 1.49 * src.folded) + 0.34 * src.bank
+        const local = side * (reach - (reach - 0.45) * s.folded) + 0.34 * s.bank,
+          origin = side * (reach - (reach - 0.45) * src.folded) + 0.34 * src.bank
         const fx = tip.x + (s.x - src.x) + local * s.sx - origin * src.sx + s.wx * drift
         const fy = tip.y + (s.y - src.y) - (s.bank - src.bank) * side * 0.83 + s.wy * drift
         const fz = tip.z + (s.z - src.z) + local * s.sz - origin * src.sz + s.wz * drift
@@ -235,7 +265,7 @@ fn drifting(local:vec3f,instance:vec4f,style:vec2f,basis:mat4x4f,velocity:vec4f,
   let along=(motion+vec2f(0.,.0001))/max(.0001,magnitude);
   let across=vec2f(along.y,-along.x);
   let label=instance.w;
-  let extension=min(.32,magnitude*.013)*velocity.w;
+  let extension=min(.53,magnitude*.013)*velocity.w;
   let q=along*(local.y*(label+extension))+across*(local.x*label);
   let fade=smoothstep(1.3,3.,forward)*(1.-smoothstep(5.2,7.95,dist));
   return vec4f(eye+p+q.x*right+q.y*up,fade*(.31+.64*style.y)*velocity.w);
@@ -402,6 +432,29 @@ class Flecks {
       if (age < 0) continue
       // Pockets of air leave the cloth on a stroke, then rise at their
       // own speed while a local current carries the trail sideways.
+      if (s.skim > 0.047) {
+        const load = 0.24 + 0.76 * Math.abs(s.edge)
+        for (let k = 0; k < 6; k++) {
+          const h = hash(seed + Math.imul(s.tick, 0x52aab) + k * 1789)
+          const u = (h & 1023) / 1024,
+            v = ((h >>> 10) & 1023) / 1024
+          const sign = k % 2 ? 1 : -1
+          const force = (1 - 0.58 * sign * s.edge) * load
+          const out = sign * (0.104 + 0.073 * v + age * (1.9 + u * 3.9) * (0.7 + force))
+          const rear = 0.116 + age * (1.25 + v * 0.145 * s.speed)
+          const height = age * (0.79 + u * 3.76 * force - 0.5 * age * this.world.spec.gravity)
+          if (height < 0) continue
+          this.put(
+            s.x + out * s.dx + rear * s.dz,
+            this.world.sea + 0.024 + height,
+            s.z + out * s.dz - rear * s.dx,
+            0.015 + 0.033 * v,
+            0,
+            (1 - smooth(0.093, 0.42, age)) * s.skim * (0.39 + 0.53 * u),
+          )
+        }
+        continue
+      }
       if (s.swim > 0.04) {
         const pressure = smooth(0.6, 9.3, Math.hypot(s.speed, s.vy))
         const surge =
@@ -505,7 +558,8 @@ class Flecks {
       vz = wind.z - p.vz
     const exposure = reducedMotion
       ? 0
-      : smooth(9, 28, Math.hypot(vx, vy, vz)) * smooth(3, 14, Math.hypot(p.vx, p.vy, p.vz))
+      : (0.82 * smooth(9, 28, Math.hypot(vx, vy, vz)) + 0.4 * smooth(27, 79, Math.hypot(vx, vy, vz))) *
+        smooth(3, 14, Math.hypot(p.vx, p.vy, p.vz))
     this.velocity.value.set(vx, vy, vz, exposure)
     const drift = time * this.world.spec.wind * 0.43
     this.flow.value.set(this.world.air.x * drift + ax, ay * 0.63, this.world.air.z * drift + az, 0)

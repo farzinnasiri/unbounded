@@ -278,6 +278,24 @@ export class Mantle {
           ty = mix(ty, centre + crown + (0.033 + 0.036 * runner) * extend - 0.92 * t, pin)
           tz = mix(tz, aft + 0.102 + 0.148 * center + 0.96 * t, pin)
         }
+        if (p.planing > 0) {
+          // The fast blade trails a wind-filled arc above the free leg.
+          // Keep the high corner loose and the inboard hem off the calf.
+          const s = p.planing * (1 - r.wall)
+          const chord = (0.79 + 0.57 * ibis + 0.17 * runner) * u * (1 - 0.16 * t)
+          const billow = 0.15 * h + 0.46 * e * e * t - 0.33 * t - 0.23 * toe * t
+          tx = mix(tx, neck.x + chord * cs + 0.21 * t * breeze - 0.12 * blade * t, s)
+          ty = mix(
+            ty,
+            neck.y + billow - 0.097 * e + 0.411 * rise - 0.057 - chord * sn + 0.071 * wave * t,
+            s,
+          )
+          tz = mix(
+            tz,
+            neck.z + 0.082 + (0.825 - 0.405 * e + 0.362 * blade) * t + 0.162 * h + 0.047 * wave * t,
+            s,
+          )
+        }
         ty = Math.max(0.105 - Math.min(1.2, p.clearance), ty)
         const o = r.project(this.point, tx, ty, tz)
         b.dot(o.x, o.y, 0, u, t, o.z)

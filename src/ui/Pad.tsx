@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Platform, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { pads } from '../core/controls'
@@ -25,6 +25,7 @@ const keys = new Set([
   'ShiftLeft',
   'ShiftRight',
   'KeyB',
+  'KeyF',
   'KeyQ',
   'KeyE',
 ])
@@ -40,6 +41,8 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const push = useRef(new Animated.Value(0)).current
   const active = useRef(new Animated.Value(0)).current
   const touched = useRef(new Animated.Value(0)).current
+  const burst = useRef(new Animated.Value(0)).current
+  const charge = useRef(new Animated.Value(game.sim.p.reserve)).current
   const leap = useRef(new Animated.Value(0)).current
   const hold = useRef(new Animated.Value(0)).current
   useEffect(() => {
@@ -69,6 +72,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       }
       if (old?.active !== v.active) active.setValue(+v.active)
       if (old?.tuning !== v.tuning) touched.setValue(+v.tuning)
+      if (old?.bursting !== v.bursting) burst.setValue(+v.bursting)
       if (old?.jumping !== v.jumping) leap.setValue(+v.jumping)
       if (old?.active !== v.active || old.ox !== v.ox || old.oy !== v.oy)
         anchor.setValue({ x: v.active ? v.ox - p.x : 0, y: v.active ? v.oy - p.y : 0 })
@@ -80,7 +84,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       c.changed = () => {}
       c.cancel()
     }
-  }, [c, game, anchor, trim, leap, hold, stick, r, p, active, touched, arrow, push])
+  }, [c, game, anchor, trim, burst, leap, hold, stick, r, p, active, touched, arrow, push])
   useEffect(() => {
     if (Platform.OS !== 'web' || !area.current) return
     const el = area.current as unknown as HTMLDivElement
@@ -165,12 +169,15 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const wing = game.land.world.wing > 0.5
   const [sea, setSea] = useState(game.inWater)
   useEffect(() => {
+    charge.setValue(game.sim.p.reserve)
+    game.onReserve = (v) => charge.setValue(v)
     game.onMedium = setSea
     setSea(game.inWater)
     return () => {
+      game.onReserve = undefined
       game.onMedium = undefined
     }
-  }, [game])
+  }, [game, charge])
   const slideY = trim.interpolate({ inputRange: [0, 1], outputRange: [p.rail / 2, -p.rail / 2] })
   const direction = arrow.interpolate({
     inputRange: [-Math.PI, Math.PI],
@@ -302,6 +309,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
           </Animated.View>
           <Text style={styles.label}>{sea ? 'DIVE' : wing ? 'TUCK' : 'DRIFT'}</Text>
         </View>
+        <Action x={p.action} y={p.burst} radius={p.button} pressed={burst} charge={charge} />
         <Action x={p.action} y={p.jump} radius={p.button} pressed={leap} jump water={sea} />
         <Action x={p.action} y={p.brake} radius={p.button - 2} pressed={hold} />
       </View>
@@ -312,11 +320,19 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
 const ivory = '#fffcf1',
   gold = '#ffdc94'
 
+// Animated injects a native layout flag that has no SVG equivalent on web.
+const Gauge = Animated.createAnimatedComponent(
+  forwardRef<Circle, React.ComponentProps<typeof Circle> & { collapsable?: boolean }>(
+    ({ collapsable: _layout, ...props }, ref) => <Circle ref={ref} {...props} />,
+  ),
+)
+
 function Action({
   x,
   y,
   radius,
   pressed,
+  charge,
   jump,
   water,
 }: {
@@ -324,6 +340,7 @@ function Action({
   y: number
   radius: number
   pressed: Animated.Value
+  charge?: Animated.Value
   jump?: boolean
   water?: boolean
 }) {
@@ -345,27 +362,62 @@ function Action({
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
-          { borderRadius: radius, opacity: pressed, backgroundColor: jump ? '#bb572f' : '#8c3431' },
+          {
+            borderRadius: radius,
+            opacity: pressed,
+            backgroundColor: charge ? '#c57524' : jump ? '#bb572f' : '#8c3431',
+          },
         ]}
       />
+      {charge && (
+        <Svg
+          style={[StyleSheet.absoluteFill, { transform: [{ rotate: '-90deg' }] }]}
+          width={2 * radius}
+          height={2 * radius}
+          viewBox="0 0 72 72"
+        >
+          <Circle
+            cx={36}
+            cy={36}
+            r={33}
+            fill="none"
+            stroke="#512e1a"
+            strokeOpacity={0.37}
+            strokeWidth={4}
+          />
+          <Gauge
+            testID="surge-gauge"
+            cx={36}
+            cy={36}
+            r={33}
+            fill="none"
+            stroke="#ffdb83"
+            strokeWidth={4}
+            strokeDasharray={[66 * Math.PI, 66 * Math.PI]}
+            strokeDashoffset={charge.interpolate({ inputRange: [0, 1], outputRange: [66 * Math.PI, 0] })}
+          />
+        </Svg>
+      )}
       <Animated.View style={[styles.grip, { opacity: pressed, borderColor: gold, inset: -6 }]} />
       <Svg
         width={29}
         height={22}
         viewBox="0 0 30 23"
         fill="none"
-        stroke={jump ? gold : ivory}
+        stroke={charge || jump ? gold : ivory}
         strokeWidth={2.25}
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        {jump ? (
+        {charge ? (
+          <Path d="M17 1 6 13H14L12 22 25 9H16L17 1Z" strokeWidth={1.6} fill={gold} />
+        ) : jump ? (
           <Path d="M3 13Q11 9 15 3Q19 9 27 13 M8 18L15 12L22 18 M15 12V21" />
         ) : (
           <Path d="M5 4Q0 11 5 18 M25 4Q30 11 25 18 M11 16V6 M19 16V6" strokeWidth={2.8} />
         )}
       </Svg>
-      <Text style={styles.label}>{jump ? (water ? 'KICK' : 'JUMP') : 'BRAKE'}</Text>
+      <Text style={styles.label}>{charge ? 'SURGE' : jump ? (water ? 'KICK' : 'JUMP') : 'BRAKE'}</Text>
     </Animated.View>
   )
 }

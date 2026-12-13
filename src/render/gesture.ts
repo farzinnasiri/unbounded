@@ -28,7 +28,7 @@ export class Gesture {
     const land = smooth(0, 0.34, p.clearance / Math.max(2, closing))
     const flying = glide * (1 - p.immersion)
     const open = flying * smooth(0.06, 0.68, p.spread)
-    const loose = free * (1 - open) * (1 - p.immersion)
+    const loose = free * (1 - open) * (1 - p.immersion) * (1 - p.planing)
     const time = p.airTime
     this.push = smooth(0.24, 0.41, p.kick) * smooth(0, 0.062, time)
     this.tuck =

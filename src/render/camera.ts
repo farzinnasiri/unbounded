@@ -86,11 +86,15 @@ export class ChaseCamera {
       c.updateMatrixWorld()
       return
     }
-    const fast = smooth(2, 31, speed(p)),
-      flight = Math.max(
-        0.83 * p.immersion,
-        smooth(0.18, 1.4, world.spec.density * world.spec.lift) * p.airborneBlend,
-      ),
+    const velocity = speed(p),
+      fast = smooth(2, 31, velocity),
+      highSpeed = o.reducedMotion ? 0 : smooth(23, 86, velocity),
+      flight =
+        Math.max(
+          0.83 * p.immersion,
+          smooth(0.18, 1.4, world.spec.density * world.spec.lift) * p.airborneBlend,
+        ) *
+        (1 - p.planing),
       wing = mix(p.spread * 0.25, 1, flight),
       reduced = o.reducedMotion
     // Look into the trough without losing the skyline. A relaxed brake
@@ -130,7 +134,7 @@ export class ChaseCamera {
       fz = -Math.cos(bearing)
     this.boom = follow(
       this.boom,
-      -0.395 * fast + 2.63 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
+      -0.395 * fast + 0.69 * highSpeed + 2.63 * wing + 0.4 * rush + 0.22 * Math.max(0, this.dive),
       7.2,
     )
     const reach = (7.57 + this.boom) * o.follow
@@ -142,7 +146,7 @@ export class ChaseCamera {
       clamp(path, -0.45, 0.56) * mix(0.48, 0.073, wing) +
       clamp(p.pitch, -0.88, 0.8) * mix(0.32, 0.54, flight)
     this.pitch = follow(this.pitch, tilt, 3.8)
-    const trail = reduced ? 0 : 0.046 * fast * (1 - wing)
+    const trail = reduced ? 0 : (0.046 * fast + 0.028 * highSpeed) * (1 - wing)
     this.rise = follow(
       this.rise,
       0.285 - trail + wing * 0.058 - this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
@@ -260,7 +264,13 @@ export class ChaseCamera {
       5.2,
     )
     c.rotateZ(this.roll)
-    const widen = fast * 9.5 + 3.6 * Math.max(0, this.dive) + rush * 1.85 - 1.6 * p.landing
+    const widen =
+      fast * 9.5 +
+      6.1 * highSpeed +
+      2.4 * p.burst +
+      3.6 * Math.max(0, this.dive) +
+      rush * 1.85 -
+      1.6 * p.landing
     c.fov = follow(c.fov, o.fov + (reduced ? 0 : widen), 5.5)
     c.updateProjectionMatrix()
     c.updateMatrixWorld()

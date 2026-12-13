@@ -62,3 +62,56 @@ export function swim(
   add(v, stroke, DT * 0.5)
   add(v, buoyancy, DT * 0.5)
 }
+
+// A shallow approach lets the hem catch the free surface. A steep
+// plunge pierces it. There is no collision plane at the waterline.
+export function planing(depth: number, tune: number, braking: boolean, v: V3, current: V3) {
+  if (depth <= 0 || depth >= 0.98 || braking || tune <= 0.15) return 0
+  const speed = hypot(v.x - current.x, v.z - current.z)
+  const angle = Math.abs(v.y) / Math.max(1, speed)
+  return (
+    smooth(7, 13, speed) *
+    smooth(0.15, 0.42, tune) *
+    (1 - smooth(0.19, 0.39, angle)) *
+    smooth(0, 0.058, depth) *
+    (1 - smooth(0.48, 0.98, depth))
+  )
+}
+
+// The current-relative velocity is rotated toward the free surface and
+// into the turn. Lift can redirect the velocity, never increase its norm.
+// The damping term arrests a descent without ricocheting above the water.
+export function plane(
+  s: Signature,
+  depth: number,
+  contact: number,
+  bank: number,
+  tune: number,
+  current: V3,
+  v: V3,
+  force: V3,
+) {
+  const x = v.x - current.x,
+    z = v.z - current.z
+  const h = hypot(x, z),
+    speed = hypot(x, z, v.y)
+  const pressure = (1 + 0.088 * s.salinity) * h * h
+  const target = 0.046 + Math.min(0.25, (4.6 * s.gravity) / (1 + pressure))
+  const stiffness = Math.min(390, pressure * 0.68)
+  const rise = clamp(
+    s.gravity + stiffness * (depth - target) - 1.88 * Math.sqrt(stiffness) * v.y,
+    0,
+    0.52 * pressure,
+  )
+  const vertical = Math.min(speed, v.y + DT * rise * contact)
+  const theta = DT * (0.46 + 0.86 * tune) * bank * contact
+  const sn = sin(theta),
+    cs = cos(theta)
+  const skid = (0.0016 + 0.001 * bank * bank + 0.0026 * depth) * s.drag
+  const drag = 1 / (1 + DT * speed * skid * contact)
+  const tangent = (Math.sqrt(Math.max(0, speed * speed - vertical * vertical)) * drag) / Math.max(1e-6, h)
+  const vx = (x * cs - z * sn) * tangent + current.x
+  const vz = (z * cs + x * sn) * tangent + current.z
+  set(force, (vx - v.x) / DT, (vertical * drag - v.y) / DT, (vz - v.z) / DT)
+  set(v, vx, vertical * drag, vz)
+}

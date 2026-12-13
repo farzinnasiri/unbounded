@@ -46,6 +46,58 @@ function run(s: Simulation, seconds: number, patch: Partial<Input> = {}) {
 const energy = (s: Simulation) => 0.5 * speed(s.p) ** 2 + s.p.y * s.world.spec.gravity
 
 describe('fixed-step integrator', () => {
+  it('spends only the available cloak work, including a partial final tick', () => {
+    const s = new Simulation(field(), origin)
+    const input = { ...neutral(), burst: true }
+    for (let i = 0; i < 5 * HZ; i++) {
+      const before = energy(s),
+        charge = s.p.reserve
+      s.step(input)
+      expect(energy(s) - before).toBeLessThanOrEqual((charge - s.p.reserve) * 4050 + 1e-8)
+      expect(s.p.reserve).toBeGreaterThanOrEqual(0)
+    }
+    expect(s.p.reserve).toBe(0)
+    expect(speed(s.p)).toBeGreaterThan(70)
+    expect(length(s.forces.release)).toBe(0)
+    run(s, 2, { steer: 0.51 })
+    expect(s.p.reserve).toBeGreaterThan(0.1)
+    const before = s.p.reserve
+    run(s, 0.3, { brake: true, burst: true })
+    expect(s.p.reserve).toBe(before)
+    s.place({ ...origin, y: 100 }, v3(0, -1, -21))
+    const airborneCharge = s.p.reserve
+    run(s, 0.7, { burst: true })
+    expect(s.p.reserve).toBe(airborneCharge)
+    expect(length(s.forces.release)).toBe(0)
+  })
+  it('permits a committed dive while still holding Jump after the catch', () => {
+    const w = new World(defaults.wind),
+      start = w.launch()
+    const a = new Simulation(w, start, 0.79),
+      b = new Simulation(w, start, 0.79)
+    const free = run(a, 5.75, { drive: 1 })
+    const held = run(b, 5.75, { drive: 1, jump: true })
+    expect(speed(held)).toBeGreaterThan(24)
+    expect(Math.abs(speed(held) - speed(free))).toBeLessThan(3)
+    expect(start.y - held.y).toBeGreaterThan(45)
+    expect(held.trim).toBeGreaterThan(0.95)
+  })
+  it('directs a single kick away from the face that caught the rider', () => {
+    const s = new Simulation(
+      field({}, (x) => Math.max(0, 5 * x)),
+      { ...origin, x: -1, y: 3 },
+    )
+    s.place({ ...origin, x: -1, y: 3 }, v3(15, 0, -6))
+    for (let i = 0; i < 40 && !s.p.plant; i++) s.step(neutral())
+    expect(s.p.plant).toBeGreaterThan(0)
+    expect(s.p.wallX).toBeLessThan(-0.9)
+    const before = s.p.vx
+    run(s, DT, { jump: true })
+    expect(s.p.vx - before).toBeLessThan(-5)
+    expect(s.p.vy).toBeGreaterThan(3)
+    run(s, 0.3, { jump: true })
+    expect(length(s.forces.jump)).toBe(0)
+  })
   it('replays an identical clocked sequence at 24, 30, 60, 90, 120 and 144 Hz', () => {
     const world = new World(defaults.salt)
     const start = world.launch()

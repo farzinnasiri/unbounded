@@ -10,6 +10,7 @@ import { hapticApi, hapticReadout, openSound, pulse, stopPulse } from './platfor
 // sound. The hand feels changes in force, with quiet between contacts.
 const pattern: Partial<Record<Cue, readonly [number, number, number]>> = {
   move: [0.54, 0.41, 0],
+  burst: [1, 0.41, 0.095],
   jump: [0.94, 0.78, 0.035],
   brake: [0.91, 0.37, 0.051],
   tune: [0.59, 0.78, 0],
@@ -101,7 +102,11 @@ export class Feedback {
       if (tick - this.lastDial < 7) return
       this.lastDial = tick
     }
-    this.play(kind, kind === 'brake' || kind === 'jump' ? 0.72 : kind === 'detent' ? 0.44 : 0.37, tick)
+    this.play(
+      kind,
+      kind === 'brake' || kind === 'burst' || kind === 'jump' ? 0.72 : kind === 'detent' ? 0.44 : 0.37,
+      tick,
+    )
   }
   private play = (kind: Cue, strength: number, tick: number) => {
     if (this.paused || this.dead || strength < 0.02) return

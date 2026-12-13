@@ -14,7 +14,8 @@ import {
   v3,
   type V3,
 } from './math'
-import { immersed, liquidLevel, swim } from './fluid'
+import { releaseCharge, recoverCharge } from './charge'
+import { immersed, liquidLevel, swim, plane, planing } from './fluid'
 import { edgeResponse, surface } from './surface'
 import { Trace } from './trace'
 import type { Environment, Launch } from './world'
@@ -25,8 +26,22 @@ import { STRIDE_LENGTH } from './stance'
 export { STRIDE_LENGTH } from './stance'
 
 // Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
-export type Input = { steer: number; drive: number; tune: number; brake: boolean; jump?: boolean }
-export const neutral = (tune = 0.4): Input => ({ steer: 0, drive: 0, tune, brake: false, jump: false })
+export type Input = {
+  steer: number
+  drive: number
+  tune: number
+  brake: boolean
+  jump?: boolean
+  burst?: boolean
+}
+export const neutral = (tune = 0.4): Input => ({
+  steer: 0,
+  drive: 0,
+  tune,
+  brake: false,
+  jump: false,
+  burst: false,
+})
 export type Pose = {
   x: number
   y: number
@@ -54,6 +69,12 @@ export type Pose = {
   brace: number
   immersion: number
   surge: number
+  reserve: number
+  burst: number
+  planing: number
+  wallX: number
+  wallZ: number
+  plant: number
   cloth: number
   landing: number
   airTime: number
@@ -97,6 +118,12 @@ function pose(spawn: Launch, tune: number): Pose {
     brace: 0,
     immersion: 0,
     surge: 0,
+    reserve: 1,
+    burst: 0,
+    planing: 0,
+    wallX: 0,
+    wallZ: 0,
+    plant: 0,
     cloth: 0,
     landing: 0,
     airTime: 0,
@@ -134,6 +161,12 @@ const poseKeys = [
   'brace',
   'immersion',
   'surge',
+  'reserve',
+  'burst',
+  'planing',
+  'wallX',
+  'wallZ',
+  'plant',
   'cloth',
   'landing',
   'airTime',
@@ -178,8 +211,10 @@ export function aerodynamics(
   // Effective half-area per unit mass for a 65 kg traveler. Body drag remains when tucked.
   const loading = airFraction * s.density * 0.021 * p.spread
   const accel = loading * cl * air * air
+  const tension = 28 + 9 * p.burst
+  const delivered = Math.min(3.2 * air, tension, accel)
   if (horizontal > 1e-6 && accel > 0) {
-    const phi = DT * Math.min(3.2, 28 / air, accel / air)
+    const phi = (DT * delivered) / air
     const cs = cos(p.roll),
       sn = sin(p.roll)
     const nx = (((-x * y) / air) * cs - z * sn) / horizontal
@@ -191,7 +226,12 @@ export function aerodynamics(
     add(v, lift, DT)
   }
   const canopy = (2.8 * p.flare) / (1 + (air / 19) ** 2)
-  const k = s.drag * (airFraction * s.density * 0.00083 + loading * (0.022 + 0.077 * cl * cl + canopy))
+  // Above the tension limit the cloth feathers. Induced drag counts
+  // the lift actually delivered, not a fictional unbounded wing load.
+  const effective = accel > delivered ? cl * (delivered / accel) : cl
+  const k =
+    s.drag *
+    (airFraction * s.density * 0.00083 + loading * (0.022 + 0.077 * effective * effective + canopy))
   const f = (-k * air) / (1 + DT * k * air)
   set(drag, (v.x - wind.x) * f, (v.y - wind.y) * f, (v.z - wind.z) * f)
   add(v, drag, DT)
@@ -218,7 +258,10 @@ export class Simulation {
     buoyancy: v3(),
     resistance: v3(),
     stroke: v3(),
+    release: v3(),
+    plane: v3(),
   }
+  private readonly current = v3()
   private readonly v = v3()
   private readonly d = v3()
   private readonly next = v3()
@@ -317,10 +360,20 @@ export class Simulation {
     set(f.buoyancy, 0, 0, 0)
     set(f.stroke, 0, 0, 0)
     set(f.resistance, 0, 0, 0)
-    const wet = immersed(this.sea, p.y)
+    const depth = this.sea - p.y
+    let wet = immersed(this.sea, p.y)
     set(f.carve, 0, 0, 0)
     set(f.friction, 0, 0, 0)
     this.sample()
+    set(f.plane, 0, 0, 0)
+    // The hem samples the water just below the surface even while
+    // the collar is in the wind. A submerged torso uses full drag.
+    let skim = 0
+    if (this.sea > 0 && !p.grounded && depth > 0 && depth < 0.98) {
+      w.windAt(p.x, this.sea - 1.2, p.z, this.current)
+      skim = planing(depth, p.tune, input.brake, v, this.current)
+      wet *= 1 - 0.85 * skim
+    }
 
     // A leg impulse needs purchase. A short grace interval permits a tap
     // just off a lip. It is consumed on takeoff, so holding the button or
@@ -328,14 +381,30 @@ export class Simulation {
     p.buffer = input.jump && !p.pressed ? 0.125 : Math.max(0, p.buffer - DT)
     p.pressed = input.jump ? 1 : 0
     p.kick = Math.max(0, p.kick - DT)
+    p.plant = Math.max(0, p.plant - DT)
     p.grace = p.grounded ? 0.09 : Math.max(0, p.grace - DT)
     // A swimmer against a steep shore can plant both soles and kick
     // away. Near the waterline an upward stroke alone can hold the
     // swimmer against the face indefinitely. Require solid contact,
     // even during the jump grace period.
+    const pushOff = p.plant > 0 && !p.grounded
     const bankKick = wet >= 0.28 && p.clearance < 0.035 && n.y < 0.72
-    if ((wet < 0.28 || bankKick) && p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
-      if (bankKick) {
+    if (skim > 0.6 && p.buffer > 0 && !p.kick && p.planing > 0.27) {
+      // The leading foot can push off only under real planing load.
+      const spring = (4.7 + 1.9 * skim) / DT
+      set(f.jump, 0, spring, 0)
+      add(v, f.jump, DT)
+      p.kick = 0.45
+      p.buffer = p.plant = p.grace = 0
+      skim = 0
+    } else if ((wet < 0.28 || bankKick) && p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
+      if (pushOff && !bankKick) {
+        // A wall plant stores the real contact normal for a few ticks.
+        // Tangential speed survives the push. Releasing the button is
+        // required before a second plant can do work.
+        const impulse = (5.9 + 1.8 * smooth(4, 26, length(v))) / DT
+        set(f.jump, p.wallX * impulse, 6.4 / DT, p.wallZ * impulse)
+      } else if (bankKick) {
         const impulse = mix(6.6, 4.6, wet) / DT
         set(f.jump, n.x * impulse, n.y * impulse, n.z * impulse)
       } else {
@@ -358,18 +427,23 @@ export class Simulation {
       }
       add(v, f.jump, DT)
       p.kick = 0.45
-      p.buffer = p.grace = 0
+      p.buffer = p.grace = p.plant = 0
       p.grounded = false
     }
+    p.planing = approach(p.planing, skim, skim > p.planing ? 21 : 13, DT)
     // A convex lip cannot pull the rider into its back face. Resolve
     // separation using the incoming trajectory before steering the edge.
     if (p.grounded && (dot(v, n) > 0.25 || n.y < 0.42)) p.grounded = false
     const sp = length(v)
     const airspeed = hypot(v.x - this.wind.x, v.y - this.wind.y, v.z - this.wind.z)
     const tissue = smooth(0.15, 1.45, s.density * s.lift)
-    const opening = p.grounded ? smooth(1.7, 7.8, sp) * smooth(2, 7, airspeed) : 1
+    const opening = p.grounded ? smooth(1.7, 7.8, sp) * smooth(2, 7, airspeed) : 1 - 0.77 * skim
     const catching = !p.grounded && wet < 0.26 && (input.jump || p.kick > 0)
-    const area = (catching ? 1 : 0.045 + 0.955 * p.tune) * tissue
+    // A held jump catches the air. Once clear, a deliberate forward
+    // stick can close the leading edge and commit to the dive.
+    const diveThrough = smooth(0.38, 0.91, p.airTime) * smooth(0.22, 0.94, drive)
+    const area =
+      (catching ? mix(1, 0.045 + 0.955 * p.tune, diveThrough) : 0.045 + 0.955 * p.tune) * tissue
     const flare = !p.grounded && input.brake
     p.flare = approach(p.flare, flare ? tissue : 0, flare ? 8 : 12, DT)
     const catchAir = mix(
@@ -386,7 +460,8 @@ export class Simulation {
     const flightCommand =
       p.grounded || flare
         ? 0
-        : (catching ? -0.29 + Math.min(0, drive) * 0.68 : drive) * smooth(0.32, 1.24, p.airTime)
+        : (catching ? mix(-0.29 + Math.min(0, drive) * 0.68, drive, diveThrough) : drive) *
+          smooth(0.32, 1.24, p.airTime)
     const command = mix(flightCommand, input.jump ? -1 : 1 - 2 * p.tune, wet)
     p.trim = approach(p.trim, command, 11, DT)
     const pitchInput = p.trim * (1 + 0.16 * smooth(0.48, 1, p.trim))
@@ -492,6 +567,7 @@ export class Simulation {
       p.yaw = angle(p.yaw + DT * mix(confidence * yawRate, 1.98 * p.turn, wet))
     }
 
+    releaseCharge(p, v, n, wet, tissue, skim, !!input.burst && !input.brake, f.release)
     // Strang split for ballistic motion. Ground impulses are tangent
     // projections. Normal reaction vanishes on a convex lip or at takeoff.
     let beforeX = v.x,
@@ -502,7 +578,8 @@ export class Simulation {
     // apply boot propulsion, static friction or a walking animation.
     const wall = !p.grounded && p.clearance < 0.00001 && n.y < 0.46 && dot(v, n) <= 0.012
     if (!p.grounded && !wall) v.y -= s.gravity * DT * 0.5
-    aerodynamics(w, p, this.wind, v, pitchInput, f.lift, f.drag, 1 - wet)
+    aerodynamics(w, p, this.wind, v, pitchInput, f.lift, f.drag, (1 - wet) * (1 - 0.94 * skim))
+    if (skim) plane(s, depth, skim, p.turn, p.tune, this.current, v, f.plane)
     if (wet)
       swim(
         s,
@@ -627,15 +704,19 @@ export class Simulation {
           set(this.impactPosition, p.x, ground, p.z)
         }
         support = bounce < 0.02 && normal.y > 0.44
-        if (!support && -inward > 0.001) p.grace = 0.11
+        if (!support && -inward > 0.001) {
+          p.grace = 0.11
+          if (normal.y < 0.54) this.plant(normal)
+        }
       }
     }
     if (w.arches?.contains(p.x, p.y, p.z, 1.88)) support = this.hitArch(support)
     if (support && wall && n.y < 0.44) {
-      p.grace = 0.11
+      this.plant(n)
       support = false
     }
     p.grounded = support
+    if (support) p.plant = 0
     // The force boundary is instantaneous. Let the cloth drain and the
     // camera and sound settle a fraction later as they cross it.
     p.immersion = approach(p.immersion, immersed(this.sea, p.y), 17, DT)
@@ -662,12 +743,13 @@ export class Simulation {
       sinceContact < 1
         ? smooth(0.9, 10.5, this.impactSpeed) * (exp(-sinceContact * 7) - exp(-sinceContact * 34)) * 1.89
         : 0
-    const force = support ? f.carve : f.lift
+    const force = support ? f.carve : skim > 0.14 ? f.plane : f.lift
     const rightX = cos(p.yaw),
       rightZ = sin(p.yaw)
     const lateral = (rightX * force.x + rightZ * force.z) / s.gravity
     const pressure =
-      (support ? length(f.contact) : length(f.lift) + 0.46 * length(f.resistance)) / s.gravity
+      (support ? length(f.contact) : length(f.lift) + length(f.plane) + 0.46 * length(f.resistance)) /
+      s.gravity
     p.lateral = approach(p.lateral, clamp(lateral, -2.5, 2.5), 10, DT)
     // Drop into a sustained cut only when the edge can support the
     // lean. The feet transfer weight before the body settles into it.
@@ -704,6 +786,7 @@ export class Simulation {
         : 0
     p.run = approach(p.run, running, running > p.run ? 16 : 12, DT)
     if (support) p.gait += Math.min(0.19, stride * ((2 * Math.PI) / (STRIDE_LENGTH + 1.57 * p.run)))
+    if (!input.burst) recoverCharge(p, this.wind, sp, tissue)
     this.distance += hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
     this.trace.write(w, p, this.wind, this.tick, this.distance, n, this.surface)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {
@@ -712,6 +795,14 @@ export class Simulation {
       this.anchor.z = p.z
       this.anchor.yaw = p.yaw
     }
+  }
+
+  private plant(n: V3) {
+    const horizontal = hypot(n.x, n.z)
+    if (horizontal < 0.5 || n.y < -0.12) return
+    this.p.wallX = n.x / horizontal
+    this.p.wallZ = n.z / horizontal
+    this.p.plant = this.p.grace = 0.143
   }
 
   // A path through an opening can touch the stone above the head
@@ -733,6 +824,7 @@ export class Simulation {
     const impactY = clamp(c.center, y, y + 1.88)
     const normal = c.normal(impactY, this.next)
     const foot = normal.y > 0.45
+    const ceiling = normal.y < -0.12
     if (supported && !foot) {
       add(normal, this.n, -dot(normal, this.n))
       unit(normal)
@@ -767,7 +859,9 @@ export class Simulation {
       this.impactSpeed = -incoming
       set(this.impactPosition, p.x, impactY, p.z)
     }
-    p.grace = 0.11
+    if (!supported && ceiling) p.grace = p.plant = 0
+    else if (!foot && !ceiling) this.plant(normal)
+    else if (foot) p.grace = 0.09
     return (supported || foot) && p.clearance <= 0.001
   }
 

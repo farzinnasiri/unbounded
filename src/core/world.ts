@@ -22,6 +22,7 @@ function noise(x: number, z: number, seed: number) {
 export type Launch = { x: number; y: number; z: number; yaw: number }
 export interface Environment {
   readonly spec: Signature
+  readonly sea?: number
   readonly arches?: ArchField
   height(x: number, z: number, fromY?: number): number
   normal(x: number, z: number, out: V3, fromY?: number): V3

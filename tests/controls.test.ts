@@ -69,6 +69,27 @@ describe('portrait steering', () => {
     expect(c.read()).toMatchObject({ drive, tune: 0 })
     expect(c.visual.tuning).toBe(false)
   })
+  it('keeps a charged release separate from steering, trim, Jump and loss of touch', () => {
+    for (const [w, h, b] of [
+      [320, 568, 0],
+      [390, 844, 34],
+      [430, 932, 34],
+    ]) {
+      const p = pads(w, h, b),
+        c = new Controls()
+      c.resize(p)
+      c.down(3, p.x, p.y - p.radius)
+      c.down(6, p.action, p.burst)
+      c.drag(6, p.action, p.jump)
+      expect(c.read()).toMatchObject({ burst: true, drive: 1, jump: false })
+      c.release(6, false)
+      expect(c.read().burst).toBe(false)
+      c.key('KeyF', true)
+      expect(c.visual.bursting).toBe(true)
+      c.cancel()
+      expect(c.input).toEqual(neutral())
+    }
+  })
   it('has a relative linear rail and separate jump and brake targets on short and tall phones', () => {
     for (const [w, h, b] of [
       [320, 568, 0],

@@ -135,7 +135,7 @@ export class Landscape {
       this.clouds.mesh.visible = this.world.sea <= 0.01 || cam.position.y > this.world.sea - 1.3
     this.terrain.update(focus.x, focus.z, o.distance)
     this.terrain.cull(cam)
-    m.scout.value.set(p.x, p.z, p.y, p.spread * p.airborneBlend)
+    m.scout.value.set(p.x, p.z, p.y, p.planing)
 
     // Use a shallow ripple speed for the brine sheet. Launch intensity
     // follows the velocity normal to the surface, even on a vertical drop.

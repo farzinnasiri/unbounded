@@ -117,8 +117,12 @@ export class Rig {
     const pressure = smooth(0.85, 0, gap)
     const duck = pressure * Math.max(0, -facingRock.y)
     const slopeBrace = wallFold(p, n)
-    const wall = (this.wall = Math.max(slopeBrace, pressure))
-    const flight = p.airborneBlend
+    const plant = smooth(0, 0.12, p.plant)
+    const palmX = p.wallX * cy + p.wallZ * sy
+    const palmZ = p.wallZ * cy - p.wallX * sy
+    const wall = (this.wall = Math.max(slopeBrace, pressure, plant))
+    const surf = p.planing * (1 - wall) * smooth(0, 0.09, p.clearance)
+    const flight = p.airborneBlend * (1 - surf)
     const glide = (this.glide = flight * mix(world.wing, 1, p.immersion) * (1 - wall * 0.87))
     const fast = (this.fast = smooth(2, 14, velocity))
     const stride =
@@ -132,8 +136,8 @@ export class Rig {
     // Resolve the moving body along the current-relative velocity, so a
     // plunge and a kick read differently even looking down on the wake.
     const slope = clamp(Math.atan2(p.vy - w.y, Math.max(3, along)), -1.02, 1.14)
-    const sprint = fast * (1 - flight) * (1 - 0.55 * p.run)
-    const sit = Math.abs(p.carveLoad)
+    const sprint = fast * (1 - flight) * (1 - 0.55 * p.run) * (1 - 0.28 * surf)
+    const sit = Math.abs(p.carveLoad) + surf * 0.25 * Math.abs(p.turn)
     const wind = (this.wind = p.cloth)
     const gust = (this.gust = smooth(0, 10, Math.hypot(w.x, w.y, w.z)))
     this.phase = p.flutter
@@ -181,7 +185,10 @@ export class Rig {
       glide * mix((0.083 + 0.917 * spread) * (1 - 0.48 * dive), 0.23 + 0.14 * act.sweep, p.immersion)
     const balance = (0.205 * ibis + 0.077 * kite) * (sit + 0.22 * sprint)
     const width = (this.fold = clamp(
-      sail + balance + (1 - flight) * world.wing * p.tune * (0.162 + 0.102 * gust),
+      sail +
+        balance +
+        (1 - flight) * world.wing * p.tune * (0.162 + 0.102 * gust) +
+        surf * (0.277 + 0.289 * ibis + 0.16 * p.tune),
     ))
     const bend = Math.sin(lean)
     const turning = Math.abs(bend)
@@ -236,7 +243,8 @@ export class Rig {
       0.085 * grip -
       0.117 * wall -
       0.21 * duck -
-      0.047 * glide
+      0.047 * glide -
+      surf * (0.087 + 0.091 * runner - 0.09 * ibis)
     for (let k = 0; k < 2; k++) {
       const l = this.limbs[k],
         sign = k * 2 - 1
@@ -274,11 +282,23 @@ export class Rig {
       const fz = mix(z * cy - x * sy, trailZ, trailing) + jumpZ
       const fy =
         mix(l.foot.y - p.y + 0.04, trailY, trailing) + jumpY + free * wall * (0.078 + 0.047 * sign)
-      l.ankle3.set(fx, fy, fz)
-      const span = (hx + sign * 0.083 - fx) ** 2 + (hz - sign * 0.019 - fz) ** 2
+      if (surf > 0) {
+        const skate = k ? 0.03 : 0.189 + 0.151 * ibis
+        l.ankle3.set(mix(fx, sign * 0.141, surf), mix(fy, skate, surf), mix(fz, k ? -0.212 : 0.58, surf))
+      } else l.ankle3.set(fx, fy, fz)
+      // Let the outside leg swing through. The planted sole stays
+      // close to the surface and under the opposite pressing hand.
+      if (plant > 0 && !p.grounded) {
+        const a = l.ankle3
+        const pinch = plant * smooth(-0.2, 0.25, sign * (palmX + 0.12))
+        a.x = mix(a.x, 0.115 * sign + 0.02 * palmX, pinch)
+        a.z = mix(a.z, 0.062 * palmZ, pinch)
+        a.y = mix(a.y, 0.415, pinch)
+      }
+      const span = (hx + sign * 0.083 - l.ankle3.x) ** 2 + (hz - sign * 0.019 - l.ankle3.z) ** 2
       // A planted foot limits hip height. In flight the pelvis leads,
       // and the free ankle can follow without pulling the spine down.
-      const support = fy + 0.058 - 0.035 * bend * sign
+      const support = l.ankle3.y + 0.058 - 0.035 * bend * sign
       const ceiling = support + Math.sqrt(Math.max(0, legReach ** 2 - span))
       hy = Math.min(hy, mix(ceiling, hy, trailing))
     }
@@ -474,7 +494,19 @@ export class Rig {
         hand.z = mix(hand.z, shoulder.z - 0.09, press)
         hand.x = mix(hand.x, shoulder.x + side * 0.058, press)
       }
+      if (surf > 0) {
+        const edge = clamp(0.35 + side * p.turn, 0, 1)
+        hand.x = mix(hand.x, shoulder.x + side * (0.662 - 0.231 * edge), surf)
+        hand.y = mix(hand.y, shoulder.y + 0.08 - 0.63 * edge + 0.088 * ibis, surf)
+        hand.z = mix(hand.z, shoulder.z + 0.179 - 0.471 * edge, surf)
+      }
       hand.z -= 0.19 * recovery
+      if (plant > 0) {
+        const press = plant * smooth(-0.22, 0.18, -side * (palmX + 0.12))
+        hand.x = mix(hand.x, side * 0.19 * palmZ * palmZ, press)
+        hand.z = mix(hand.z, -0.113 * palmX * palmX, press)
+        hand.y = mix(hand.y, shoulder.y + 0.202, press)
+      }
       // Keep the wrist pin inside arm's reach even at full extension.
       // Bend two equal bones into a plane behind the upper arm. Bias the
       // elbow down as the sail takes tension, and out to brace on landing.

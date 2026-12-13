@@ -30,19 +30,27 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
   for (const key of Object.keys(p) as (keyof Pose)[]) {
     if (key === 'grounded') continue
     const v =
-      (key === 'pressed' ||
-        key === 'kick' ||
-        key === 'grace' ||
-        key === 'buffer' ||
-        key === 'brace' ||
-        key === 'immersion' ||
-        key === 'run' ||
-        key === 'stride' ||
-        key === 'skate') &&
-      !(key in s.pose)
-        ? 0
-        : s.pose[key]
+      key === 'reserve' && !(key in s.pose)
+        ? 1
+        : (key === 'burst' ||
+              key === 'planing' ||
+              key === 'wallX' ||
+              key === 'wallZ' ||
+              key === 'plant' ||
+              key === 'pressed' ||
+              key === 'kick' ||
+              key === 'grace' ||
+              key === 'buffer' ||
+              key === 'brace' ||
+              key === 'immersion' ||
+              key === 'run' ||
+              key === 'stride' ||
+              key === 'skate') &&
+            !(key in s.pose)
+          ? 0
+          : s.pose[key]
     if (!Number.isFinite(v) || Math.abs(v) > 1e8) return fail()
+    if (key === 'reserve' && (v < 0 || v > 1)) return fail()
     p[key] = v
   }
   const point: V3 = s.impactPosition
@@ -67,12 +75,19 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
       r[3] > 1 ||
       !Number.isInteger(r[4]) ||
       r[4] < 0 ||
-      r[4] > 3
+      r[4] > 7
     )
       return fail()
     return {
       ticks: r[0],
-      input: { steer: r[1], drive: r[2], tune: r[3], brake: !!(r[4] & 1), jump: !!(r[4] & 2) },
+      input: {
+        steer: r[1],
+        drive: r[2],
+        tune: r[3],
+        brake: !!(r[4] & 1),
+        jump: !!(r[4] & 2),
+        burst: !!(r[4] & 4),
+      },
     }
   })
   if (runs.reduce((sum, r) => sum + r.ticks, 0) !== clip.ticks) return fail()

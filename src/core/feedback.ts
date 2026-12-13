@@ -30,6 +30,7 @@ export class ContactCues {
   private rising = false
   private diving = false
   private skating = false
+  private planing = false
   private submerged = false
   private layer = ''
   private changed = -HZ
@@ -56,6 +57,7 @@ export class ContactCues {
       this.loaded = this.diving = this.rising = false
       this.turn = 0
       this.skating = wet
+      this.planing = p.planing >= 0.41
       this.layer = layer
       this.submerged = p.immersion > 0.5
       this.changed = tick - HZ
@@ -70,6 +72,14 @@ export class ContactCues {
         this.landed = tick
       }
     }
+    if (p.planing > 0.41 && !this.planing) {
+      this.planing = true
+      if (tick - this.landed > 0.32 * HZ) {
+        play('splash', 0.31 + 0.38 * smooth(8, 38, sp), tick)
+        this.landed = tick
+      }
+    }
+    if (p.planing < 0.14) this.planing = false
     if (this.submerged) {
       this.rising = this.diving = this.loaded = false
       this.layer = layer
@@ -167,6 +177,8 @@ export class ContactCues {
 // the result on a mutable record so audio updates don't allocate per frame.
 export class Resonance {
   air = 0
+  release = 0
+  high = 0
   brine = 0
   ice = 0
   powder = 0
@@ -193,27 +205,30 @@ export class Resonance {
     const cross = relX * Math.cos(p.yaw) + relZ * Math.sin(p.yaw)
     const groundSpeed = Math.hypot(p.vx, p.vz)
     this.air = smooth(1, 38, airspeed)
+    this.high = smooth(27, 85, airspeed)
+    this.release = p.burst
     this.water = p.immersion
     this.stroke =
       p.immersion * smooth(0.06, 9.3, Math.hypot(s.forces.stroke.x, s.forces.stroke.y, s.forces.stroke.z))
     this.flow = smooth(0, 20, Math.hypot(wind.x, wind.y, wind.z))
     this.wing = p.airborneBlend * p.spread
     this.turn = clamp(p.lateral * 0.67, -1, 1)
-    this.ground = (1 - smooth(0.02, 0.36, p.clearance)) * smooth(1, 22, groundSpeed)
-    this.brine = surface.brine * (1 - smooth(0.02, 0.4, p.y))
+    this.ground = Math.max(p.planing, (1 - smooth(0.02, 0.36, p.clearance)) * smooth(1, 22, groundSpeed))
+    this.brine = Math.max(p.planing, surface.brine * (1 - smooth(0.02, 0.4, p.y)))
     this.powder = surface.powder
     this.ice = surface.ice
     this.melt = surface.melt
     this.slip =
       clamp(
-        Math.abs(this.turn) * 0.84 +
+        p.planing * 0.58 +
+          Math.abs(this.turn) * 0.84 +
           smooth(0, 16, Math.abs(cross)) * 0.32 +
           0.74 * clamp(-p.surge) +
           p.skate * (0.18 - 0.18 * Math.cos(2 * p.stride)),
       ) * this.ground
     this.dive = this.wing * smooth(0.08, 0.74, -p.pitch) * clamp(1 - p.load * 0.72)
     this.pressure = this.wing * smooth(0.12, 2.4, p.load)
-    this.rush = this.air * (1 - smooth(1.5, 15, p.clearance))
+    this.rush = this.air * Math.max(p.planing, 1 - smooth(1.5, 15, p.clearance))
     this.lift = this.wing * smooth(0.3, 8, wind.y)
     this.flutter = p.flutter
     this.cloth = clamp(0.12 * this.flow + 0.47 * this.air + 0.45 * this.pressure)

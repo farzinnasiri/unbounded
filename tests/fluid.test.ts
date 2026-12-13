@@ -34,6 +34,42 @@ describe('moving through a fluid boundary', () => {
     expect(liquidLevel({ ...reef, geothermal: 1 })).toEqual(0)
     expect(() => signature({ ...reef, tide: -1 })).toThrow('tide')
   })
+  it('planes on shallow impact, sheds energy, then springs from the skim or sinks at closed trim', () => {
+    function splash(down: number, trim: number) {
+      const w = new World({
+        ...defaults.salt,
+        tide: 30,
+        temperature: 12,
+        drag: 0.8,
+        wind: 0,
+        density: 0,
+        convection: 0,
+        relief: 0,
+        undercut: 0,
+      })
+      const start = { x: 0, y: 30.17, z: 0, yaw: 0 }
+      const s = new Simulation(w, start, trim)
+      s.place(start, v3(0, -down, -30))
+      const energy = () => 0.5 * speed(s.p) ** 2 + w.spec.gravity * s.p.y
+      for (let i = 0; i < 3 * HZ; i++) {
+        const e = energy()
+        s.step(neutral(trim))
+        if (trim === 0.55 && down === 2) expect(energy() - e).toBeLessThan(1e-7)
+      }
+      return s
+    }
+    const ride = splash(2, 0.55)
+    expect(ride.p.planing).toBeGreaterThan(0.99)
+    expect(ride.p.y).toBeGreaterThan(29.8)
+    expect(ride.trace.ago(0).skim).toBeGreaterThan(0.99)
+    expect(speed(ride.p)).toBeGreaterThan(25)
+    ride.step({ ...neutral(0.55), jump: true })
+    expect(ride.p.vy).toBeGreaterThan(5)
+    for (let i = 0; i < 16; i++) ride.step(neutral(0.55))
+    expect(ride.trace.ago(0).skim).toBe(0)
+    expect(splash(15, 0.55).p.y).toBeLessThan(24)
+    expect(splash(4, 0.04).p.y).toBeLessThan(25)
+  })
   it('stays exactly at equilibrium and can settle in a moving fluid without adding speed', () => {
     const s = still()
     for (let i = 0; i < 5 * HZ; i++) s.step(neutral(0.5))

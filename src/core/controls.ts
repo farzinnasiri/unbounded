@@ -18,6 +18,7 @@ export function pads(w: number, h: number, bottom = 0) {
     center,
     action,
     jump: center - gap,
+    burst: center - gap * 3,
     brake: center + gap,
     button,
     rail: button * 3.27,
@@ -26,7 +27,7 @@ export function pads(w: number, h: number, bottom = 0) {
   }
 }
 type Pads = ReturnType<typeof pads>
-export type TouchCue = 'move' | 'tune' | 'brake' | 'detent' | 'jump'
+export type TouchCue = 'move' | 'tune' | 'brake' | 'detent' | 'jump' | 'burst'
 function axis(amount: number, dead: number) {
   const x = clamp((Math.abs(amount) - dead) / (1 - dead))
   return Math.sign(amount) * x * (0.79 + 0.21 * x)
@@ -39,6 +40,7 @@ export class Controls {
   private slider = -1
   private stop = -1
   private jump = -1
+  private burst = -1
   private tap = false
   private eye = -1
   private eyeX = 0
@@ -84,6 +86,7 @@ export class Controls {
       y,
       tune: this.input.tune,
       braking: this.braking,
+      bursting: this.burst !== -1 || this.keys.has('KeyF'),
       jumping: this.jump !== -1 || this.keys.has('Space'),
       active: move || !!(x || y),
       tuning: this.slider !== -1 || this.keys.has('KeyE') || this.keys.has('KeyQ'),
@@ -101,7 +104,7 @@ export class Controls {
   }
   cancel() {
     if (this.eye !== -1) this.look(0, 0, false)
-    this.move = this.slider = this.jump = this.stop = this.eye = -1
+    this.move = this.slider = this.jump = this.burst = this.stop = this.eye = -1
     this.stickX = this.stickY = 0
     this.keys.clear()
     this.tap = false
@@ -114,6 +117,7 @@ export class Controls {
       if (this.keys.has(code)) return
       this.keys.add(code)
       if (code === 'Space') this.requestJump()
+      else if (code === 'KeyF') this.touch('burst')
       else
         this.touch(
           code === 'KeyQ' || code === 'KeyE'
@@ -158,6 +162,10 @@ export class Controls {
       this.railTap = Math.abs(level - this.input.tune) * p.rail > 13 ? clamp(level) : null
       this.notch = Math.round(6 * this.input.tune)
       this.touch('tune')
+    } else if (y < (p.burst + p.jump) / 2 && Math.hypot(x - p.action, y - p.burst) < p.button + 9) {
+      if (this.burst !== -1) return
+      this.burst = id
+      this.touch('burst')
     } else if (Math.hypot(x - p.action, y - (above ? p.jump : p.brake)) < p.button + 9) {
       if (above) {
         if (this.jump !== -1) return
@@ -216,6 +224,7 @@ export class Controls {
         return
       }
     } else if (id === this.jump) this.jump = -1
+    else if (id === this.burst) this.burst = -1
     else if (id === this.stop) this.stop = -1
     else if (id === this.eye) {
       this.eye = -1
@@ -240,6 +249,7 @@ export class Controls {
     i.steer = this.steer
     i.drive = this.drive
     i.brake = this.braking
+    i.burst = this.burst !== -1 || k.has('KeyF')
     i.jump = this.tap || this.jump !== -1 || k.has('Space')
     this.tap = false
     if (k.has('KeyE') || k.has('KeyQ')) this.wheel((+k.has('KeyE') - +k.has('KeyQ')) * DT * 0.68)

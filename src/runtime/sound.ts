@@ -15,6 +15,7 @@ const stroke: Record<Cue, Voice> = {
   tune: 'brass',
   detent: 'brass',
   jump: 'tap',
+  burst: 'lift',
   brake: 'tap',
   land: 'land',
   splash: 'splash',
@@ -169,17 +170,19 @@ export class Soundscape {
     source.buffer = this.table[voice]
     const variation = 1 + 0.09 * Math.sin(tick * 5.91)
     source.playbackRate.value =
-      kind === 'breach'
-        ? 1.67
-        : voice === 'brass'
-          ? 0.68 + 0.55 * tune
-          : kind === 'drop'
-            ? 1.39
-            : kind === 'catch'
-              ? 0.74
-              : kind === 'brake'
-                ? 0.63
-                : variation
+      kind === 'burst'
+        ? 1.42
+        : kind === 'breach'
+          ? 1.67
+          : voice === 'brass'
+            ? 0.68 + 0.55 * tune
+            : kind === 'drop'
+              ? 1.39
+              : kind === 'catch'
+                ? 0.74
+                : kind === 'brake'
+                  ? 0.63
+                  : variation
     level.gain.setValueAtTime(strength * (kind === 'detent' ? 0.42 : 0.84), t)
     source.connect(level)
     source.start(t)
@@ -200,7 +203,7 @@ export class Soundscape {
     this.cutoff.set(17950 * Math.exp(-3.14 * f.water), t, 0.047)
     this.rumble.play(
       t,
-      113 + 152 * wind + 36 * slow - 54 * f.melt * f.ground - 39 * f.water,
+      113 + 152 * wind + 68 * f.high + 36 * slow - 54 * f.melt * f.ground - 39 * f.water,
       (0.046 +
         0.085 * f.flow +
         0.44 * wind +
@@ -215,8 +218,8 @@ export class Soundscape {
     )
     this.air.play(
       t,
-      522 + 1074 * wind + 93 * gust,
-      (0.009 + 0.025 * f.flow + 0.143 * wind + 0.097 * f.dive) * gust,
+      522 + 1074 * wind + 638 * f.high + 93 * gust,
+      (0.009 + 0.025 * f.flow + 0.143 * wind + 0.072 * f.high + 0.097 * f.dive) * gust,
       0.43 + 0.28 * f.turn,
     )
     this.stream.play(
@@ -246,9 +249,13 @@ export class Soundscape {
       0.016,
     )
     const tonic =
-      146.83 * (1 - 0.335 * f.water) * (1 + 0.012 * Math.sin(0.43 * t) + 0.06 * loaded + 0.037 * edge)
+      146.83 *
+      (1 + 0.5 * f.release + 0.13 * f.high) *
+      (1 - 0.335 * f.water) *
+      (1 + 0.012 * Math.sin(0.43 * t) + 0.06 * loaded + 0.037 * edge)
     const body =
       0.004 * slow * f.flow +
+      0.019 * f.release +
       0.012 * edge +
       0.031 * loaded +
       0.018 * f.lift +

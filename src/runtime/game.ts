@@ -51,6 +51,8 @@ export class Game {
   private playing = true
   private disposed = false
   inWater = false
+  private reserve = 1
+  onReserve?: (value: number) => void
   onMedium?: (swimming: boolean) => void
   private nativeBytes = 0
   private prevQuality = ''
@@ -153,6 +155,13 @@ export class Game {
   private prepare(p: Simulation['p'], time: number, dt: number) {
     // The label changes only on crossing. Hysteresis keeps waves and
     // short surface skips from flipping the controls repeatedly.
+    // Round to the resolution of the little gauge. No React renders
+    // are needed when the rider is carrying a steady charge.
+    const charge = Math.round(p.reserve * 64) / 64
+    if (charge !== this.reserve) {
+      this.reserve = charge
+      this.onReserve?.(charge)
+    }
     const swimming = p.immersion > (this.inWater ? 0.18 : 0.57)
     if (swimming !== this.inWater) {
       this.inWater = swimming

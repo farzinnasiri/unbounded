@@ -1046,7 +1046,72 @@ try {
   else if (mode === 'links') await testLinks()
   else if (mode === 'discover') await discoveries()
   else if (mode === 'journey') await journey()
-  else if (mode === 'arches') {
+  else if (mode === 'traverse') {
+    // Visit the difficult contacts at phone scale using real game inputs.
+    await api('pause')
+    await api('options', { traveler: 'sirocco', quality: 'ultra', resolution: 1, adaptive: false })
+    await api('reset')
+    const report = []
+    async function moment(name, ticks, input) {
+      if (ticks) await api('advance', ticks, input)
+      const { pose: p, recoveries, world } = await api('state')
+      assert.equal(recoveries, 0)
+      const speed = Math.hypot(p.vx, p.vy, p.vz)
+      console.log(name, ...[speed, p.y, p.reserve, p.planing].map((v) => +v.toFixed(2)))
+      report.push({ name, pose: p, speed, world })
+      await snapshot(name)
+      return p
+    }
+    const charge = async () =>
+      Number(await page.getByTestId('surge-gauge').getAttribute('stroke-dashoffset'))
+    const baseline = await charge()
+    const released = await moment('01-surge', 174, { drive: 1, burst: true })
+    assert.ok(released.reserve < 0.7 && released.burst > 0.95)
+    assert.ok((await charge()) > baseline + 50, 'Surge indicator must show the remaining charge')
+    await moment('02-release', 86, { drive: 1, steer: 0.22 })
+    await moment('03-crest', 133, { drive: 1, steer: 0.17 })
+    await api('load', defaults.wind)
+    await api('reset')
+    const d = await moment('04-dive', 690, { tune: 0.79, jump: true, drive: 1 })
+    assert.ok(d.trim > 0.95 && d.vy < -6)
+    for (const id of ['sirocco', 'kite', 'ibis']) {
+      await api('options', { traveler: id })
+      await api('camera', {
+        eye: { x: d.x + Math.cos(d.yaw) * 4.5, y: d.y + 1.25, z: d.z + Math.sin(d.yaw) * 4.5 },
+        target: { x: d.x, y: d.y + 1, z: d.z },
+      })
+      await snapshot('04-side-' + id)
+    }
+    await api('camera', null)
+    await moment('05-flare', 110, { drive: -1, burst: true, tune: 0.94 })
+    await moment('06-climb', 170, { drive: -0.43, burst: true, tune: 0.95 })
+    const level = 30
+    const test = {
+      ...defaults.salt,
+      tide: level,
+      temperature: 12,
+      drag: 0.8,
+      wind: 0,
+      density: 0,
+      convection: 0,
+      relief: 30,
+      undercut: 0,
+    }
+    await api('load', test)
+    await api('pause')
+    const splash = async (vy) =>
+      api('place', { x: 0, z: 0, y: level + 0.17, yaw: 0 }, { x: 0, y: vy, z: -30 })
+    await splash(-2)
+    const skim = await moment('07-skim', 160, { tune: 0.55, steer: 0.35 })
+    assert.ok(skim.planing > 0.9)
+    const pop = await moment('08-pop', 55, { tune: 0.55, jump: true })
+    assert.ok(pop.y > level + 1)
+    await splash(-15)
+    await moment('09-pierce', 80, { tune: 0.43 })
+    await moment('10-swim', 180, { drive: 1, tune: 0.33 })
+    await moment('11-kick', 120, { drive: 0.79, tune: 1, jump: true })
+    await json('sequence', report)
+  } else if (mode === 'arches') {
     await api('pause')
     for (const spec of [defaults.salt, defaults.wind, synthesize(5), synthesize(40)]) {
       const w = new World(spec)

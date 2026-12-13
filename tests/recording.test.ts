@@ -19,6 +19,7 @@ describe('manual phone recordings', () => {
         const input = rideInput(family, Math.floor(i / 60))
         input.brake = i % 1121 < 32
         input.jump = i % 747 < 55
+        input.burst = i % (8 * HZ) < 2 * HZ
         const sensitivity = i % 2300 < 530 ? 1.83 : 0.87
         record.write(sim, input, sensitivity)
         sim.step(input, sensitivity)
@@ -28,6 +29,7 @@ describe('manual phone recordings', () => {
       expect(payload.replay.ticks).toBe(29 * HZ + 73)
       expect(payload.replay.start.tick).toBe(58 * HZ)
       expect(payload.replay.runs.length).toBeLessThan(80)
+      expect(payload.replay.runs.some((run: number[]) => run[4] & 4)).toBe(true)
       const copy = sim.fromStart()
       readReplay(payload, copy.p, 16 * HZ).play(copy)
       expect(copy.p).toEqual(midway)

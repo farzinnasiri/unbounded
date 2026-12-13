@@ -25,6 +25,7 @@ function stamp() {
     wz: 0,
     turn: 0,
     wet: 0,
+    skim: 0,
     powder: 0,
     ice: 0,
     melt: 0,
@@ -92,6 +93,7 @@ export class Trace {
     s.load = p.load
     s.edge = clamp(p.lateral / 1.45, -1, 1)
     s.swim = p.immersion
+    s.skim = p.grounded ? 0 : p.planing * (1 - smooth(0.02, 0.39, p.y - (world.sea ?? 0)))
     s.vy = p.vy
     const cap = p.grounded && world.arches?.column(p.x, p.z)
     s.roof = !!cap && Math.abs(p.y - cap.top) < 0.001 && cap.top > world.height(p.x, p.z)
@@ -121,6 +123,7 @@ export class Trace {
     s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) * smooth(0.57, 0.84, normal.y) : 0
     s.wing =
       unfurled *
+      (1 - s.skim) *
       (1 - s.swim) *
       p.airborneBlend *
       clamp(p.spread * 1.18) *

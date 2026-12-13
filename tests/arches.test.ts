@@ -97,6 +97,21 @@ describe('wind-eroded openings', () => {
     expect(under.p.airborneBlend).toBe(0)
     expect(under.p.spread).toBe(0)
   })
+  it('rejects a second jump from a ceiling, even during overlap with the arch volume', () => {
+    const { world, field, stone } = site()
+    const { x, z } = stone
+    const roof = field.column(x, z)!.bottom
+    const here = { x, z, y: roof - 2.61, yaw: 0 }
+    const s = new Simulation(world, here)
+    s.place(here, v3(0, 22, 0))
+    for (let i = 0; i < 20 && s.p.vy > 0; i++) s.step(neutral())
+    expect(s.p.clearance).toBeGreaterThan(6)
+    expect(s.p.vy).toBeLessThan(0)
+    expect(s.impactSpeed).toBeGreaterThan(10)
+    s.step({ ...neutral(), jump: true })
+    expect(s.forces.jump).toEqual(v3())
+    expect(s.p.kick).toBe(0)
+  })
   it('carries real momentum around a glancing pier instead of building speed in place', () => {
     const w = new World(synthesize(40))
     const start = { x: -166, y: 0, z: -693, yaw: 5.061565198206351 }
