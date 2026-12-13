@@ -13,6 +13,7 @@ export async function inspectFigures({ page, api, defaults, output }) {
   const water = { ...defaults.salt, tide: 26, temperature: 13, wind: 0, relief: 24, undercut: 0 }
   const phases = {
     rest: [defaults.salt, 2.24, [[94, {}]]],
+    portrait: [defaults.salt, 0.883, [[94, {}]]],
     carve: [
       defaults.salt,
       2.85,
@@ -90,7 +91,7 @@ export async function inspectFigures({ page, api, defaults, output }) {
         ctx.fillRect(0, 0, sheet.width, sheet.height)
         const aspect = surface.width / surface.height
         const reach = span / (2 * aspect * Math.tan((49 * Math.PI) / 360))
-        const top = pose.y + (name === 'carve' ? 0.77 : 0.99)
+        const top = pose.y + (name === 'portrait' ? 1.68 : name === 'carve' ? 0.77 : 0.99)
         for (const [j, traveler] of ['ibis', 'sirocco', 'kite'].entries()) {
           game.options({ traveler })
           for (let i = 0; i < count; i++) {

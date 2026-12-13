@@ -290,7 +290,7 @@ export class Rig {
     // into the wind while the weight stays on the planted foot.
     const gaze = 0.3 * Math.sin(time * 0.69 + 1.4 * runner) + 0.145 * Math.sin(time * 1.43) + 0.17 * wind
     const glance = (this.glance = rest * gaze + 0.37 * p.turn + 0.095 * p.carveLoad)
-    const sn = Math.sin(glance + 0.23 * emerge),
+    const sn = Math.sin(glance),
       cs = Math.cos(glance)
     this.faceSide = this.side * cs + this.view * sn
     this.faceView = this.view * cs - this.side * sn
@@ -460,7 +460,7 @@ export class Rig {
       0.092 * ibis * dive -
       0.026 * runner * dive
     this.head.z -= 0.043 + 0.045 * fast
-    this.head.x += 0.075 * sn
+    this.head.x += 0.075 * Math.sin(glance + 0.23 * emerge)
     this.head.y -= 0.029 * Math.abs(sn) + 0.018 * runner * rest
     this.head.setLength(0.184).add(neck)
     this.project(this.brow, this.head.x, this.head.y, this.head.z)
@@ -596,7 +596,11 @@ export class Rig {
         const beat = -side * Math.sin(p.gait - 0.198)
         const lead = smooth(-0.21, 0.97, beat)
         const pump = run * (1 - wall)
-        hand.x = mix(hand.x, shoulder.x + side * (0.097 - 0.183 * lead + 0.074 * ibis), pump)
+        hand.x = mix(
+          hand.x,
+          shoulder.x + side * (0.097 - (0.183 - 0.18 * kite) * lead + 0.074 * ibis),
+          pump,
+        )
         hand.y = mix(
           hand.y,
           shoulder.y -
@@ -604,10 +608,10 @@ export class Rig {
             0.139 * ibis +
             0.104 * runner +
             (0.445 + 0.066 * runner) * lead -
-            0.13 * kite,
+            0.237 * kite,
           pump,
         )
-        hand.z = mix(hand.z, shoulder.z - 0.069 - (0.427 + 0.066 * ibis) * beat, pump)
+        hand.z = mix(hand.z, shoulder.z - 0.069 - (0.427 + 0.066 * ibis - 0.146 * kite) * beat, pump)
       }
       // Sirocco drives a leading shoulder through the air. Ibis
       // extends a balancing sleeve; Kite gathers both cuffs behind.

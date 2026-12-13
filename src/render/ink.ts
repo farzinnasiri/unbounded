@@ -134,7 +134,11 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let flutter=.091*sin(u*6.+t*4.+breeze*.35)+.051*ridge;
    let underHem=smoothstep(.61,.667,t+flutter+.26*abs(u))*kite*wing*(1.-front);
    cloth=mix(cloth,mix(saffronHem,vec3f(1.,.959,.775),.59*shade),underHem);
-   let stamp=mix(paint*(1.-front),max(seam,heel*.69),kite)*(1.-front*smoothstep(.15,.55,air.x));
+   let chest=vec2f((u+.082+.13*t)*3.81,(t-.448-.095*u)*6.);
+   let disk=length(chest);
+   let inside=length(chest+vec2f(-.097,.286));
+   let breast=(1.-smoothstep(.88,1.08,disk+.11*toothy))*smoothstep(.71,.91,inside);
+   let stamp=mix(mix(paint,breast*ibis,front),max(seam,heel*.69),kite)*(1.-front*smoothstep(.15,.55,air.x));
    // Shadow hatching is printed along the weave. Suppress the small
    // breaks as soon as the projected marks approach a pixel.
    let hatch=1.-smoothstep(.26,.64,sin(49.*u+92.*t+.76*drag));

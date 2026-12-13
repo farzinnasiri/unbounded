@@ -7,6 +7,7 @@ import type { Pigments } from './materials'
 import { Rig } from './rig'
 import { Ink } from './ink'
 import { fingers, collar, portrait, wrap } from './costume'
+import { Hood } from './hood'
 import { Tailor } from './tailor'
 import { Mantle } from './mantle'
 
@@ -17,6 +18,7 @@ export class Traveler {
   private readonly tailor: Tailor
   readonly mesh: Ink['mesh']
   private readonly rig = new Rig()
+  private readonly hood = new Hood()
   private readonly mantle = new Mantle()
   readonly tips = this.mantle.tips
   constructor(
@@ -50,7 +52,7 @@ export class Traveler {
     }
     wrap(b, r, style)
     this.mantle.draw(b, r, p, style)
-    portrait(b, r, style)
+    portrait(b, r, style, this.hood)
     collar(b, r, style)
     this.mantle.ribbon(b, r, style, false)
     if (style === 'kite') this.mantle.ribbon(b, r, style, true)
