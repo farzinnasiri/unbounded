@@ -30,7 +30,9 @@ export const ranges = {
   ...surfaceLaws,
 } as const
 export type Law = keyof typeof ranges
-export type Signature = { version: 2; family: Family; seed: number } & Record<Law, number>
+// Atlas addresses describe a generated set of laws. The terrain seed may
+// be edited independently in the lab. Neither label controls simulation.
+export type Signature = { version: 2; family: Family; seed: number; atlas?: number } & Record<Law, number>
 export const defaults: Record<Family, Signature> = {
   salt: {
     version: 2,
@@ -92,7 +94,12 @@ export function signature(value: unknown): Signature {
     throw new Error('Unknown world or version')
   if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff)
     throw new Error('Seed must be an unsigned 32-bit integer')
-  const result = { ...defaults[s.family], seed: s.seed }
+  const result: Signature = { ...defaults[s.family], seed: s.seed }
+  if (s.atlas !== undefined) {
+    if (!Number.isInteger(s.atlas) || s.atlas < 0 || s.atlas > 0xffffffff)
+      throw new Error('Invalid atlas address')
+    result.atlas = s.atlas
+  }
   for (const name of Object.keys(ranges) as Law[]) {
     if (s.version === 1 && Object.hasOwn(surfaceLaws, name)) continue
     const [min, max] = ranges[name]

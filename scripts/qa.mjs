@@ -1,3 +1,4 @@
+import { synthesize, chartTitle, region } from '../src/core/atlas.ts'
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
 import { takeFilm } from './take.mjs'
@@ -13,7 +14,9 @@ const url = process.env.QA_URL ?? 'http://localhost:8081'
 const output = process.env.QA_OUT ?? 'artifacts/browser'
 const mode = process.argv[2] ?? 'check'
 const desktop = !!process.env.QA_DESKTOP
-const viewport = desktop ? { width: 1180, height: 736 } : { width: 402, height: 874 }
+const viewport = desktop
+  ? { width: 1180, height: 736 }
+  : { width: Number(process.env.QA_WIDTH ?? 402), height: Number(process.env.QA_HEIGHT ?? 874) }
 const dpr = Number(process.env.QA_DPR ?? (desktop ? 1 : 2))
 const seconds = Number(process.env.QA_SECONDS ?? 12)
 const recording = mode === 'record' || mode === 'record-site'
@@ -490,6 +493,99 @@ async function phoneTrial() {
     }
   }
 }
+async function discoveries() {
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const click = (name) => button(name).click()
+  const go = async (name) => {
+    await click('Worlds')
+    await click(name)
+    await controls.waitFor()
+  }
+  const shots = []
+  const routes = (process.env.QA_CODES ?? '5,6,40,47').split(',').map(Number)
+  await api('pause')
+  await click('Worlds')
+  await snapshot('worlds')
+  await click('Resume')
+  for (const code of routes) {
+    const spec = synthesize(code)
+    if (process.env.QA_CODES) await api('discover', code)
+    else await go(chartTitle(spec))
+    const state = await api('state')
+    assert.deepEqual(state.world, spec)
+    assert.equal(state.recoveries, 0)
+    const { x, y, z } = state.pose
+    const environment = await api('inspect', x, z, y)
+    const name = String(code).padStart(6, '0') + '-' + region(spec)
+    await snapshot(name + '-00')
+    const moving = await api('advance', 420, { drive: 1, steer: 0.13, tune: state.pose.tune })
+    assert.equal(moving.recoveries, 0)
+    assert.ok(moving.distance > 3)
+    await snapshot(name + '-01')
+    const field = await api('compareTerrain')
+    if (state.pose.immersion > 0.7) {
+      assert.ok(environment.depth > 1)
+      assert.ok(await page.getByText('KICK', { exact: true }).isVisible())
+    }
+    assert.ok(field.near < 0.062 && field.mean < 0.007, JSON.stringify(field))
+    shots.push({ name, env: environment, state, moving, field })
+    console.log(
+      name,
+      chartTitle(spec),
+      Math.round(moving.distance) + ' m',
+      moving.surface.material,
+      'depth',
+      environment.depth.toFixed(2),
+      'error mm',
+      (1000 * field.near).toFixed(2),
+    )
+  }
+  await json('sites', shots)
+  if (process.env.QA_CODES) return
+  const mark = (await api('state')).pose
+  await go('Mark this spot')
+  const here = (await api('advance', 320, { drive: 1 })).pose
+  await go('Salt Print')
+  assert.equal((await api('state')).world.seed, 421)
+  await go(chartTitle(synthesize(routes.at(-1))))
+  const returned = (await api('state')).pose
+  for (const field of ['x', 'z', 'y', 'vx', 'vy', 'vz', 'tune'])
+    assert.ok(Math.abs(returned[field] - here[field]) < 1e-6, 'Lost ' + field)
+  await go('Return to mark')
+  assert.equal((await api('state')).pose.x, mark.x)
+  await go('Discover a new world')
+  const random = (await api('state')).world
+  assert.deepEqual(random, synthesize(random.atlas))
+  await click('Worlds')
+  await snapshot('recent')
+  await click('Enter world code')
+  const input = page.getByLabel('World code', { exact: true })
+  await input.fill('4294967296')
+  assert.ok(await button('Travel').isDisabled())
+  await input.fill('0')
+  await snapshot('enter')
+  await click('Travel')
+  await controls.waitFor()
+  assert.deepEqual((await api('state')).world, synthesize(0))
+  await click('Worlds')
+  await click('Enter world code')
+  await input.fill(String(routes[0]))
+  await click('Travel')
+  await controls.waitFor()
+  const back = await api('state')
+  assert.deepEqual(back.world, shots[0].state.world)
+  assert.equal(back.pose.z, shots[0].moving.pose.z)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await controls.waitFor()
+  assert.deepEqual((await api('state')).world, back.world)
+  await api('pause')
+  await go('Wind Loom')
+  assert.equal((await api('state')).world.seed, 136)
+  console.log(
+    'Resumption, marks, code zero, synthesis, invalid addresses, reload and canonical worlds passed',
+  )
+}
+
 const stepUI = async () => {
   page.setDefaultTimeout(7000)
   const click = (name) => page.getByLabel(name, { exact: true }).click()
@@ -744,6 +840,7 @@ try {
   if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
+  else if (mode === 'discover') await discoveries()
   else if (mode === 'tide') {
     await api('pause')
     const { world: spec } = await api('state')

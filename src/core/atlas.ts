@@ -1,0 +1,166 @@
+import { type Signature, signature, titles } from './config'
+import { liquidLevel } from './fluid'
+import { clamp, hash, mix, random, smooth } from './math'
+
+// A code samples independent properties of a planet. The map below is a
+// deliberately playable range of each field, not a list of world types.
+// Keep the sample order stable. A shared JSON stores every derived value.
+export function synthesize(code: number): Signature {
+  if (!Number.isInteger(code) || code < 0 || code > 0xffffffff)
+    throw Error('Expected a 32-bit world code')
+  const sample = random(code ^ 0x4c494748)
+  const mass = sample(),
+    sun = sample(),
+    heat = sample(),
+    water = sample(),
+    salts = sample()
+  const mantle = sample(),
+    gas = sample(),
+    rotation = sample(),
+    age = sample(),
+    stress = sample()
+  const gravity = 4.82 + 8.78 * mass
+  const geothermal = smooth(0.56, 0.99, heat)
+  const vapor = smooth(0.31, 0.9, geothermal)
+  const inventory = clamp(water * 1.14 + 0.14 * (1 - sun))
+  const pressure = clamp(0.65 * gas + 0.24 * mass + 0.25 * inventory - 0.16 * sun)
+  const density = 0.15 + 3.46 * smooth(0.06, 0.9, pressure)
+  const temperature = clamp(-35 + 63 * sun + 11 * pressure + 40 * geothermal, -49, 63)
+  const precipitation = clamp((0.078 + 0.93 * inventory + 0.16 * pressure) * (1 - 0.96 * vapor))
+  const salinity = clamp(0.024 + 0.79 * salts * (1 - 0.46 * water) + 0.16 * sun) * (1 - 0.91 * vapor)
+  const solvent = smooth(-4, 1.3, temperature + 20 * salinity)
+  const retained = (16 + 67 * water) * smooth(0.65, 0.94, inventory) * solvent * (1 - vapor)
+  // Trace water stays in the salt film and the pore network. Only
+  // enough free water to fill a basin forms a separate fluid volume.
+  const tide = retained > 5 ? retained : 0
+  const wind = 1.48 + rotation * (7.2 + 6 * pressure) + 2.64 * geothermal
+  const convection = 1.2 + 8.52 * pressure + 3.8 * sun + 7.86 * geothermal
+  const lift = 0.29 + 0.89 * smooth(0.28, 2.4, density)
+  const drag = 0.236 + 0.46 * pressure + 0.32 * age
+  const hardness = clamp(0.068 + 0.81 * mantle + 0.193 * geothermal - 0.085 * age)
+  const erosion = clamp(0.061 + 0.45 * age + 0.21 * inventory + 0.14 * rotation - 0.19 * geothermal)
+  const relief = (56 + 103 * stress + 34 * geothermal) * (1 - 0.24 * erosion)
+  const wavelength = (222 + 185 * sample()) * (0.96 + 0.13 * stress)
+  const basin = clamp(0.15 - 0.35 * hardness - 0.32 * stress + 0.16 * inventory, -0.63, 0.43)
+  const haze = clamp(0.35 + 0.56 * pressure + 0.211 * inventory + 0.342 * vapor, 0.28, 1.52)
+  const friction = mix(
+    0.013,
+    0.112,
+    clamp(0.18 + 0.58 * hardness + 0.29 * (1 - precipitation) - 0.54 * geothermal),
+  )
+  const s: Signature = {
+    version: 2,
+    seed: code,
+    atlas: code,
+    family: density * lift > 1 ? 'wind' : 'salt',
+    gravity,
+    temperature,
+    precipitation,
+    salinity,
+    geothermal,
+    tide,
+    density,
+    friction,
+    wind,
+    convection,
+    lift,
+    drag,
+    wavelength,
+    relief,
+    warp: 0.245 + 0.874 * sample(),
+    erosion,
+    basin,
+    hardness,
+    haze,
+    bearing: 360 * sample(),
+    hour: 7.08 + 10.51 * sample(),
+  }
+  return signature(s)
+}
+
+// These are observations used for naming and short UI hints. A cold,
+// windy ocean can contain ice, open water and enough lift for flight.
+export function region(s: Signature) {
+  if (liquidLevel(s) > 3.75) return 'Sea'
+  if (s.geothermal > 0.658) return 'Caldera'
+  if (s.temperature + 20 * s.salinity < 0.4 && s.precipitation + 0.22 * s.salinity > 0.44) return 'Ice'
+  if (s.temperature < 1.6 && s.precipitation > 0.42) return 'Snow'
+  if (s.density * s.lift > 0.96) return 'Sky'
+  if (s.precipitation + 0.22 * s.salinity > 0.46) return 'Salt'
+  return 'Mesa'
+}
+const onset = [
+  'A',
+  'Se',
+  'O',
+  'Le',
+  'Am',
+  'Au',
+  'Ve',
+  'Ri',
+  'Aza',
+  'Mio',
+  'Ta',
+  'Sio',
+  'U',
+  'No',
+  'Koa',
+  'Ka',
+  'Lo',
+  'Re',
+  'Za',
+  'Fi',
+  'Me',
+  'Te',
+  'Oro',
+  'Ne',
+  'Yu',
+  'Sa',
+  'Vi',
+  'Ky',
+  'Es',
+  'I',
+  'Is',
+  'Ca',
+]
+const coda = [
+  'ra',
+  'lo',
+  'ri',
+  'sa',
+  'ki',
+  'mi',
+  'no',
+  'ru',
+  'raï',
+  'na',
+  'ren',
+  'va',
+  'tea',
+  'ten',
+  'sen',
+  'so',
+  'nu',
+  'ne',
+  'lia',
+  'ro',
+  'mel',
+  'lu',
+  'naï',
+  'la',
+  'ma',
+  'shi',
+  'lin',
+  'ta',
+  'va',
+  'rin',
+  'lis',
+  'ra',
+]
+export function placeName(s: Signature) {
+  if (s.atlas === undefined) return titles[s.family]
+  const word = hash(s.atlas ^ 0x1354bd)
+  return onset[word & 31] + coda[(word >>> 5) & 31]
+}
+export const chartTitle = (s: Signature) =>
+  s.atlas === undefined ? placeName(s) : placeName(s) + ' ' + region(s)

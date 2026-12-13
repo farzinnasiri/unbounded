@@ -5,6 +5,7 @@ import { encode } from 'fast-png'
 import { DataUtils, RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
 import { surface, substance } from '../core/surface'
 import { DT, speed, type Input } from '../core/sim'
+import { synthesize } from '../core/atlas'
 import { readJournal } from '../core/journal'
 import { v3, type V3 } from '../core/math'
 import { signature, type Signature, type DebugFlags } from '../core/config'
@@ -171,6 +172,7 @@ export function attachProbe(game: Game) {
     pause: () => game.play(false),
     resume: () => game.play(true),
     reset: () => game.restart(),
+    discover: async (code: number) => game.load(synthesize(code)),
     load: async (value: Signature) => game.load(signature(value)),
     seed: async (seed: number) => game.load(signature({ ...game.land.world.spec, seed })),
     replay: (steps: Segment[]) => {
@@ -216,6 +218,8 @@ export function attachProbe(game: Game) {
         height: w.height(x, z),
         normal: n,
         wind: w.windAt(x, y, z, v3()),
+        sea: w.sea,
+        depth: Math.max(0, w.sea - y),
         friction: w.grip(x, z, n),
         surface: w.surfaceAt(x, z, n, surface()),
       }

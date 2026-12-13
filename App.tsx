@@ -14,8 +14,9 @@ import { Canvas, type CanvasRef } from 'react-native-webgpu'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { useKeepAwake } from 'expo-keep-awake'
-import { defaults, titles, type Signature, type Family } from './src/core/config'
-import { readJournal, currentSpot, storageKey } from './src/core/journal'
+import { defaults, type Signature } from './src/core/config'
+import { chartTitle } from './src/core/atlas'
+import { readJournal, currentSpot, storageKey, currentPage, pageFor, remember } from './src/core/journal'
 import { Game } from './src/runtime/game'
 import { Pad } from './src/ui/Pad'
 import { Lab, type Hud } from './src/ui/Lab'
@@ -53,11 +54,7 @@ function Play({ retry }: { retry: () => void }) {
     if (!session?.sim || !session.land || session.trial) return
     const book = journal.current,
       world = session.land.world.spec
-    const page = book.pages[world.family]
-    if (page.world.seed !== world.seed) page.mark = undefined
-    page.world = world
-    page.last = currentSpot(session.sim)
-    book.current = world.family
+    remember(book, world, currentSpot(session.sim))
     book.options = { ...session.options }
     void AsyncStorage.setItem(storageKey, JSON.stringify(book)).catch(() => {})
   }, [])
@@ -96,7 +93,7 @@ function Play({ retry }: { retry: () => void }) {
         }
         Object.assign(session.options, book.options)
         session.resize(width, height, PixelRatio.get())
-        const page = book.pages[book.current]
+        const page = currentPage(book)
         await session.start(page.world, page.last)
         if (gone) return
         if (__DEV__) {
@@ -136,8 +133,8 @@ function Play({ retry }: { retry: () => void }) {
   async function load(s: Signature) {
     if (!game || busy) return
     save()
-    const old = journal.current.pages[s.family]
-    const spot = s.seed === old.world.seed ? old.last : undefined
+    const old = pageFor(journal.current, s)
+    const spot = s.seed === old?.world.seed ? old.last : undefined
     setBusy(true)
     setMenu(null)
     try {
@@ -149,9 +146,9 @@ function Play({ retry }: { retry: () => void }) {
     }
   }
   const book = journal.current
-  const visit = (f: Family) => {
-    if (f === spec.family) close()
-    else void load(book.pages[f].world)
+  const visit = (target: Signature) => {
+    if ((target.atlas ?? target.family) === book.current) close()
+    else void load(pageFor(book, target)?.world ?? target)
   }
   return (
     <View style={styles.all}>
@@ -180,7 +177,7 @@ function Play({ retry }: { retry: () => void }) {
               accessibilityLabel="Worlds"
             >
               <Sign family={spec.family} size={19} />
-              <Text style={styles.title}>{titles[spec.family]}</Text>
+              <Text style={styles.title}>{chartTitle(spec)}</Text>
             </Pressable>
             <Telemetry game={game} hud={hud} open={openLab} />
           </View>
@@ -197,11 +194,11 @@ function Play({ retry }: { retry: () => void }) {
           close={close}
           lab={openLab}
           onMark={() => {
-            book.pages[spec.family].mark = currentSpot(game.sim)
+            currentPage(book).mark = currentSpot(game.sim)
             close()
           }}
           onReturn={() => {
-            const s = book.pages[spec.family].mark
+            const s = currentPage(book).mark
             if (s) game.returnTo(s)
             close()
           }}

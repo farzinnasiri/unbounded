@@ -23,6 +23,7 @@ import {
   type Signature,
 } from '../core/config'
 import type { Game } from '../runtime/game'
+import { chartTitle, synthesize } from '../core/atlas'
 import { Overview } from './Telemetry'
 import { Button, Choice, Section, Slider, Toggle, color, shared, type Scale } from './labControls'
 
@@ -255,7 +256,7 @@ function JsonEditor({
         accessibilityLiveRegion="polite"
         style={[shared.note, { color: valid ? color.mint : color.coral }]}
       >
-        {valid ? titles[valid.family] + ' · Seed ' + valid.seed : error}
+        {valid ? chartTitle(valid) + ' · Seed ' + valid.seed : error}
       </Text>
       <View style={shared.row}>
         <Button title="Cancel" onPress={onCancel} />
@@ -307,7 +308,8 @@ export function Lab({ game, onClose, onApply, onTest, hud, onHud }: Props) {
 
   const seed = Number(draft.seed)
   const valid = /^\d+$/.test(draft.seed) && seed <= 0xffffffff
-  const newStart = seed !== original.seed || draft.family !== original.family
+  const newStart =
+    seed !== original.seed || draft.family !== original.family || draft.atlas !== original.atlas
   const dirty =
     newStart ||
     !valid ||
@@ -337,8 +339,10 @@ export function Lab({ game, onClose, onApply, onTest, hud, onHud }: Props) {
       <View style={shared.row}>
         <Button
           title="Reset"
-          label={'Reset ' + titles[draft.family]}
-          onPress={() => select(defaults[draft.family])}
+          label={'Reset ' + (draft.atlas === undefined ? titles[draft.family] : 'world ' + draft.atlas)}
+          onPress={() =>
+            select(draft.atlas === undefined ? defaults[draft.family] : synthesize(draft.atlas))
+          }
         />
         <Button
           title={busy ? 'Applying…' : 'Apply world'}
@@ -439,13 +443,13 @@ export function Lab({ game, onClose, onApply, onTest, hud, onHud }: Props) {
                 />
               ) : (
                 <>
-                  <Section>Family</Section>
+                  <Section>{draft.atlas === undefined ? 'Family' : 'From world ' + draft.atlas}</Section>
                   <Choice
                     items={titles}
                     value={draft.family}
                     onChange={(family) => select(defaults[family])}
                   />
-                  <Text style={[shared.label, styles.seedLabel]}>Seed</Text>
+                  <Text style={[shared.label, styles.seedLabel]}>Terrain seed</Text>
                   <View style={shared.row}>
                     <TextInput
                       accessibilityLabel="Seed"

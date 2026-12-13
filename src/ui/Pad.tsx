@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Platform, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { pads } from '../core/controls'
@@ -159,7 +159,14 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
   const size = { top: p.y - r, width: 2 * r, height: 2 * r, borderRadius: r }
   const knob = Math.max(43, r * 0.726)
   const wing = game.land.world.wing > 0.5
-  const sea = game.land.world.sea > 1
+  const [sea, setSea] = useState(game.inWater)
+  useEffect(() => {
+    game.onMedium = setSea
+    setSea(game.inWater)
+    return () => {
+      game.onMedium = undefined
+    }
+  }, [game])
   const slideY = trim.interpolate({ inputRange: [0, 1], outputRange: [p.rail / 2, -p.rail / 2] })
   const direction = arrow.interpolate({
     inputRange: [-Math.PI, Math.PI],

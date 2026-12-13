@@ -14,10 +14,44 @@ export type Spot = {
 }
 export type Page = { world: Signature; last?: Spot; mark?: Spot }
 export type Journal = {
-  current: Family
+  current: Family | number
+  visits: Page[]
   pages: Record<Family, Page>
   options: Options
   hud: 'hidden' | 'fps' | 'full'
+}
+// The two named starting worlds always have their own slots. Generated
+// worlds have a small MRU. Prefer evicting an unmarked stopover.
+export const VISITS = 12
+export function pageFor(book: Journal, s: Signature) {
+  return s.atlas === undefined ? book.pages[s.family] : book.visits.find((p) => p.world.atlas === s.atlas)
+}
+export function currentPage(book: Journal) {
+  return typeof book.current === 'number'
+    ? (book.visits.find((p) => p.world.atlas === book.current) ?? book.pages.salt)
+    : book.pages[book.current]
+}
+export function remember(book: Journal, s: Signature, spot: Spot) {
+  const page = pageFor(book, s) ?? { world: s }
+  if (s.atlas !== undefined && book.visits[0] !== page) {
+    const i = book.visits.indexOf(page)
+    if (i !== -1) book.visits.splice(i, 1)
+    book.visits.unshift(page)
+    if (book.visits.length > VISITS) {
+      let last = VISITS
+      for (let j = VISITS; j > 0; j--)
+        if (!book.visits[j].mark) {
+          last = j
+          break
+        }
+      book.visits.splice(last, 1)
+    }
+  }
+  if (page.world.seed !== s.seed) page.mark = undefined
+  page.world = s
+  page.last = spot
+  book.current = s.atlas ?? s.family
+  return page
 }
 export const storageKey = 'unbounded:traverse:1'
 export function currentSpot(sim: Simulation): Spot {
@@ -60,6 +94,7 @@ function checkedSpot(s?: Spot) {
 export function readJournal(json: string | null): Journal {
   const book: Journal = {
     current: 'salt',
+    visits: [],
     hud: 'fps',
     pages: { salt: { world: defaults.salt }, wind: { world: defaults.wind } },
     options: { ...preferences },
@@ -92,7 +127,7 @@ export function readJournal(json: string | null): Journal {
     }
     for (const f of ['salt', 'wind'] as const) {
       const page = j.pages?.[f]
-      if (page?.world?.family !== f) continue
+      if (page?.world?.family !== f || page.world.atlas !== undefined) continue
       try {
         book.pages[f] = {
           world: signature(page.world),
@@ -102,6 +137,19 @@ export function readJournal(json: string | null): Journal {
       } catch {
         /* Ignore only the damaged world. */
       }
+    }
+    if (Array.isArray(j.visits)) {
+      for (const item of j.visits.slice(0, VISITS)) {
+        try {
+          const world = signature(item?.world)
+          if (world.atlas !== undefined && !pageFor(book, world))
+            book.visits.push({ world, mark: checkedSpot(item.mark), last: checkedSpot(item.last) })
+        } catch {
+          /* Preserve the other destinations. */
+        }
+      }
+      if (typeof j.current === 'number' && book.visits.some((page) => page.world.atlas === j.current))
+        book.current = j.current
     }
   } catch {
     /* A stale or truncated save must never block launch. */

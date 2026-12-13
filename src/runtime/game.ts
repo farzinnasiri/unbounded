@@ -50,6 +50,8 @@ export class Game {
   private paused = false
   private playing = true
   private disposed = false
+  inWater = false
+  onMedium?: (swimming: boolean) => void
   private nativeBytes = 0
   private prevQuality = ''
   onError: (why: string) => void = () => {}
@@ -139,6 +141,13 @@ export class Game {
     if (this.land && this.suspended && !this.loading) this.refresh()
   }
   private prepare(p: Simulation['p'], time: number, dt: number) {
+    // The label changes only on crossing. Hysteresis keeps waves and
+    // short surface skips from flipping the controls repeatedly.
+    const swimming = p.immersion > (this.inWater ? 0.18 : 0.57)
+    if (swimming !== this.inWater) {
+      this.inWater = swimming
+      this.onMedium?.(swimming)
+    }
     const o = this.options,
       info = this.metrics.live
     const cap = o.quality === 'ultra' ? 3 : o.quality === 'balanced' ? 2 : 1.45

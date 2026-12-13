@@ -270,12 +270,27 @@ export class World implements Environment {
       result = { x: 0, y: this.height(0, 0), z: 0, yaw: 0 }
     const air = this.wing > 0.5
     const submerged = this.sea > 4
+    // A cold mountain above a still-liquid pan offers a better
+    // introduction to powder than the ice that may lie below it.
+    const powder =
+      !submerged &&
+      !air &&
+      this.spec.temperature < 1.6 &&
+      this.spec.precipitation > 0.42 &&
+      this.spec.temperature + 20 * this.spec.salinity >= 0.4 &&
+      this.spec.salinity < 0.76
     for (let i = 0; i < 380; i++) {
       const x = Math.round((rng() - 0.5) * 1400),
         z = Math.round((rng() - 0.5) * 1400)
       const y = this.height(x, z)
       this.normal(x, z, n)
-      if (submerged ? this.sea - y < 3.75 || n.y < 0.59 : n.y < (air ? 0.984 : 0.972) || (!air && y > 1))
+      if (
+        submerged
+          ? this.sea - y < 3.75 || n.y < 0.59
+          : powder
+            ? n.y < 0.959
+            : n.y < (air ? 0.984 : 0.972) || (!air && y > 1)
+      )
         continue
       this.windAt(x, y + 3, z, wind)
       for (let j = 0; j < 10; j++) {
@@ -302,6 +317,22 @@ export class World implements Environment {
             0.7 * Math.max(0, ridge - level - 4) +
             wind.x * fx +
             wind.z * fz
+        } else if (powder) {
+          const quality = this.surfaceAt(x, z, n, this.ground).powder
+          const dip1 = y - sample(16),
+            dip2 = y - sample(42),
+            dip3 = y - sample(84)
+          // Look for a downhill shoulder. An immediate cliff would
+          // bypass contact and hide how snow builds up under the edges.
+          score =
+            quality * 135 +
+            0.34 * y -
+            4.1 * Math.abs(dip1 - 5.3) -
+            2.4 * Math.abs(dip2 - 17) -
+            0.75 * Math.abs(dip3 - 34) +
+            0.18 * Math.min(120, left + right) -
+            Math.max(0, front - y) -
+            6 * Math.max(0, sample(-8) - y - 2)
         } else if (air) {
           const ridge = Math.max(0, sample(4) - y, sample(9) - y, sample(16) - y, sample(30) - y)
           const channel = Math.min(left, right) * 0.42 + Math.max(left, right) * 0.17
