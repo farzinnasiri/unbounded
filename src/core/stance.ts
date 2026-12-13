@@ -1,13 +1,24 @@
 import { sin, cos, hypot } from './numeric'
 import type { Environment } from './world'
 import type { Pose } from './sim'
-import { clamp, smooth, type V3 } from './math'
+import { clamp, mix, smooth, type V3 } from './math'
 
 // Gameplay contact uses the analytic bed. A thin print on that bed has
 // to meet the actual triangle at each boot, especially across a shoreline.
 // The near ring is split along (+x, -z), including at negative addresses.
 export const PITCH = 0.15625
 export const STRIDE_LENGTH = 1.56
+const RUN_SUPPORT = 0.134
+
+export function gaitLength(run: number) {
+  return STRIDE_LENGTH + 1.57 * run
+}
+
+// Measured in strides. The heel hits later in the swing as the
+// airborne part of each step grows. Impacts, sound and prints agree.
+export function footfall(p: Pose) {
+  return p.gait / (2 * Math.PI) + mix(0.25, RUN_SUPPORT, smooth(0, 0.22, p.run))
+}
 export function skin(w: Environment, x: number, z: number, fromY?: number) {
   const section = fromY === undefined ? undefined : w.arches?.column(x, z)
   if (section && fromY! >= section.center && fromY! >= section.top - 1 && section.top > w.height(x, z))
@@ -47,7 +58,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
   const speed = hypot(p.vx, p.vy, p.vz)
   const ground = 1 - p.airborneBlend
   const run = p.run * ground
-  const curve = smooth(2.2, 12, speed) * ground * (1 - run)
+  const curve = smooth(2.2, 12, speed) * ground * (1 - smooth(0, 0.282, run))
   const walking = smooth(0.08, 1.3, speed) * (1 - curve) * (1 - run) * ground * smooth(0.52, 0.76, n.y)
   const weight = p.carveLoad * ground
   const blade = curve * p.skate
@@ -56,6 +67,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
   const atRest = (1 - smooth(0.09, 1.63, speed)) * ground
   const edge = (p.tune - 0.38) * (1 - smooth(0.18, 1.4, w.spec.density * w.spec.lift)) * atRest
   const fold = Math.max(0.81 * smooth(1, 0.41, n.y), p.brace) * ground
+  const strideLength = gaitLength(p.run)
   for (let k = 0; k < 2; k++) {
     const f = k ? right : left
     const sign = k ? 1 : -1
@@ -65,11 +77,25 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     // During a run the heel plants for a shorter portion of the
     // cycle. A high folded recovery swings forward into the next step.
     const phase = stride > 0.5 ? stride - 1 : stride
-    const fly = smooth(0, 1, (Math.abs(phase) - 0.134) / 0.366)
-    const reach = 0.134 * smooth(0, 1, (0.5 - Math.abs(phase)) / 0.366)
-    const runStep =
-      (STRIDE_LENGTH + 1.57 * p.run) *
-      (Math.abs(phase) <= 0.134 ? phase : Math.sign(phase) * (reach + 0.041 * sin(Math.PI * fly)))
+    // Keep unit slope on both ends of stance. The toe continues
+    // aft after release, the heel folds up, then it overtakes the
+    // knee and draws back before touching down. A smooth return
+    // through the whole swing would stop the foot at both contacts.
+    let cycle = phase
+    let heel = 0
+    if (run > 0 && Math.abs(phase) > RUN_SUPPORT) {
+      if (stride < 0.285) {
+        const d = stride - 0.134
+        cycle = 0.134 + d * (1 - d / 0.302)
+      } else if (stride > 0.741) {
+        const d = 0.866 - stride
+        cycle = -0.134 - d * (1 - d / 0.25)
+      } else cycle = mix(0.2095, -0.1965, smooth(0.285, 0.741, stride))
+      heel = smooth(0.134, 0.35, stride) * (1 - smooth(0.334, 0.866, stride)) * (0.604 - 0.21 * fold)
+    }
+    // The stride clock lengthens through the walk/run blend. Both
+    // supported soles must undo that same travelled distance.
+    const runStep = strideLength * cycle
     const out = Math.max(0, -sign * weight)
     const free = smooth(-0.18, 0.92, -sign * recovery)
     const sweep = blade * free
@@ -80,7 +106,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
       0.024 * curve +
       0.015 * transfer
     const depth =
-      (STRIDE_LENGTH * plant * walking +
+      (strideLength * plant * walking +
         runStep * run -
         sign * stagger * (1 - 0.93 * blade) +
         0.042 * curve -
@@ -109,7 +135,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     }
     f.lift =
       0.209 * blade * smooth(0.11, 0.92, -sign * sin(p.stride - 0.95)) +
-      run * fly * (0.255 + 0.159 * sin(stride * 2 * Math.PI)) +
+      run * heel +
       walking * (0.148 + 0.033 * sin(2 * Math.PI * swing)) * sin(Math.PI * swing)
     f.x = p.x + dx
     f.z = p.z + dz

@@ -20,6 +20,10 @@ export function breach(p: Pose, level = 0) {
 // finishes the previous gesture. No animation clock or frame history:
 // a one-frame replay and a moving camera see exactly the same performance.
 export class Gesture {
+  race = 0
+  climb = 0
+  cup = 0
+  sweepWing = 0
   push = 0
   tuck = 0
   reach = 0
@@ -60,6 +64,23 @@ export class Gesture {
       smooth(0.14, 0.72, -0.33 * slope - 0.54 * p.pitch + 0.56 * p.trim) *
       (1 - p.flare) *
       land
+    // Speed changes the line of action even after the walking cycle
+    // has ended. The grounded compression gives way to a swept wing.
+    // On a loaded pullout the wrists lead the rising tips.
+    const speed = Math.hypot(p.vx, p.vy, p.vz)
+    const pressure = clamp(0.55 * p.burst * smooth(0, 7, speed) + 0.57 * smooth(18, 54, speed))
+    this.race =
+      pressure *
+      (1 - p.airborneBlend) *
+      (1 - p.planing) *
+      (1 - p.immersion) *
+      (1 - 0.8 * Math.abs(p.carveLoad)) *
+      (1 - p.brace) *
+      (1 - 0.85 * p.landing)
+    const carried = flying * (1 - this.dive) * (1 - p.planing) * smooth(0.14, 0.66, time) * land
+    this.climb = carried * smooth(0.018, 0.86, slope) * smooth(5, 21, speed)
+    this.cup = carried * Math.max(p.flare, smooth(1.43, 3.38, p.load) * smooth(-0.02, -0.48, p.trim))
+    this.sweepWing = pressure * carried * (1 - this.cup)
     // Opposing hip and shoulder diagonals. The cut of each costume
     // follows the pose, so the turn has to read from either side.
     const edge = p.carveLoad

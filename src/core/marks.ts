@@ -1,3 +1,4 @@
+import { footfall } from './stance'
 import { sin } from './numeric'
 import { HZ } from './time'
 import { clamp, smooth } from './math'
@@ -42,7 +43,7 @@ export class Marks {
     for (let i = 0; i < 2; i++) {
       const sign = 2 * i - 1
       const foot = i ? s.b : s.a
-      const phase = Math.floor((p.gait + Math.PI * i) / (2 * Math.PI) + 0.25)
+      const phase = Math.floor(footfall(p) + 0.5 * i)
       const load = clamp(
         0.51 +
           0.22 * s.load -

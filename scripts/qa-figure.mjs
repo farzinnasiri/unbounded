@@ -21,6 +21,21 @@ export async function inspectFigures({ page, api, defaults, output }) {
         [96, { drive: 0.64, tune: 0.83, steer: -0.87 }],
       ],
     ],
+    attack: [defaults.salt, 2.85, [[167, { burst: true, drive: 1 }]]],
+    stride: [
+      { ...defaults.salt, temperature: 23, precipitation: 0, salinity: 0, tide: 0 },
+      2.68,
+      [[117, { drive: 0.44 }]],
+    ],
+    pullout: [
+      defaults.wind,
+      5.34,
+      [
+        [590, { drive: 1, tune: 0.78 }],
+        [120, { drive: -0.82, tune: 1 }],
+      ],
+    ],
+    jet: [defaults.wind, 5.34, [[242, { jump: true, burst: true, tune: 0.74 }]]],
     jump: [
       defaults.salt,
       2.94,
@@ -61,7 +76,8 @@ export async function inspectFigures({ page, api, defaults, output }) {
         const game = globalThis.__unbounded
         const surface = document.querySelector('canvas')
         const sheet = document.createElement('canvas')
-        const wide = name === 'sail' || name === 'dive' || name === 'swim'
+        const wide =
+          name === 'sail' || name === 'dive' || name === 'swim' || name === 'jet' || name === 'pullout'
         const cols = Math.min(8, count)
         const rows = Math.ceil(count / cols)
         const W = Math.min(320, Math.round(3800 / cols))

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { type Attire, defaults, preferences } from '../src/core/config'
 import { Simulation, neutral, DT } from '../src/core/sim'
+import { print, setFeet } from '../src/core/stance'
 import { World } from '../src/core/world'
 import { Rig } from '../src/render/rig'
 import { ChaseCamera } from '../src/render/camera'
@@ -220,4 +221,80 @@ it('carries a knee out of the water and holds the dive in profile over a deep po
   expect(reach).toBeGreaterThan(0.23)
   expect(frames).toBeGreaterThan(15)
   expect(minSpan).toBeGreaterThan(70)
+})
+
+it('keeps each supporting boot on its print through the walk and sprint', () => {
+  const w = new World({
+    ...defaults.salt,
+    ...flat,
+    temperature: 28,
+    precipitation: 0,
+    salinity: 0,
+    density: 0,
+    friction: 0,
+  })
+  for (const pace of [3, 6, 10]) {
+    const { sim } = stage(w, 0, pace)
+    const feet = [print(), print()]
+    const mark = [0, 0],
+      phase = [-1, -1],
+      strikes = [0, 0]
+    let drift = 0,
+      heel = 0
+    for (let tick = 0; tick < 236; tick++) {
+      // Hold speed fixed so each sample tests the same point in the gait blend.
+      sim.p.vz = -pace
+      sim.step({ ...neutral(), drive: 0.6 })
+      if (tick < 48) continue
+      const p = sim.p
+      setFeet(w, p, sim.n, feet[0], feet[1])
+      for (let i = 0; i < 2; ++i) {
+        const foot = feet[i],
+          stride = p.gait / (2 * Math.PI) + i * 0.5
+        heel = Math.max(heel, foot.lift)
+        const support = Math.round(stride)
+        if (Math.abs(stride - support) > 0.12) continue
+        expect(foot.lift).toBeLessThan(0.001)
+        if (support !== phase[i]) {
+          mark[i] = foot.z
+          strikes[i]++
+          phase[i] = support
+        }
+        drift = Math.max(drift, Math.abs(foot.z - mark[i]))
+      }
+    }
+    expect(Math.min(...strikes)).toBeGreaterThanOrEqual(2)
+    expect(drift).toBeLessThan(0.02)
+    expect(heel).toBeGreaterThan(pace === 3 ? 0.22 : 0.56)
+  }
+})
+
+it('compresses into a sprint and leads the loaded pullout with the wrists', () => {
+  function take(spec: typeof defaults.salt, tune: number) {
+    const world = new World(spec)
+    const s = new Simulation(world, world.launch(), tune)
+    const r = new Rig(),
+      c = new ChaseCamera()
+    return (ticks: number, input: Partial<ReturnType<typeof neutral>>) => {
+      for (let t = 0; t < ticks; t++) s.step({ ...neutral(tune), ...input })
+      c.update(world, s.p, preferences, 1 / 60, 402 / 874)
+      r.pose(world, s.p, s.wind, s.n, s.tick * DT, c.lens, 'sirocco')
+      return r
+    }
+  }
+  const sprint = take(defaults.salt, 0.38)
+  const standing = sprint(0, {}).head.y
+  const low = sprint(167, { burst: true, drive: 1 })
+  expect(low.action.race).toBeGreaterThan(0.85)
+  expect(standing - low.head.y).toBeGreaterThan(0.42)
+  expect(low.limbs[0].hand3.z - low.head.z).toBeGreaterThan(0.59)
+  const soaring = take(defaults.wind, 0.79)(242, { jump: true, burst: true, tune: 0.74 })
+  expect(soaring.action.climb).toBeGreaterThan(0.8)
+  expect(soaring.action.sweepWing).toBeGreaterThan(0.65)
+  const flight = take(defaults.wind, 0.79)
+  flight(590, { drive: 1, tune: 0.78 })
+  const flare = flight(120, { drive: -0.82, tune: 1 })
+  expect(flare.action.cup).toBeGreaterThan(0.86)
+  expect(flare.action.sweepWing).toBeLessThan(0.08)
+  expect(flare.limbs[0].hand3.y).toBeGreaterThan(flare.head.y + 0.1)
 })

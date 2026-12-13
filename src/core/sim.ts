@@ -22,7 +22,7 @@ import type { Environment, Launch } from './world'
 
 import { DT } from './time'
 export { HZ, DT } from './time'
-import { STRIDE_LENGTH } from './stance'
+import { gaitLength } from './stance'
 export { STRIDE_LENGTH } from './stance'
 
 // Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
@@ -790,11 +790,11 @@ export class Simulation {
           (1 - wet) *
           smooth(0.03, 0.41, drive) *
           smooth(2.15, 4.7, sp) *
-          smooth(12, 8, sp) *
+          smooth(13.45, 10.5, sp) *
           smooth(0.55, 0.86, n.y)
         : 0
     p.run = approach(p.run, running, running > p.run ? 16 : 12, DT)
-    if (support) p.gait += Math.min(0.19, stride * ((2 * Math.PI) / (STRIDE_LENGTH + 1.57 * p.run)))
+    if (support) p.gait += Math.min(0.19, stride * ((2 * Math.PI) / gaitLength(p.run)))
     if (!input.burst) recoverCharge(p, this.wind, sp, tissue)
     this.distance += hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
     this.trace.waterline(this.sea, this.previous, p, this.tick)

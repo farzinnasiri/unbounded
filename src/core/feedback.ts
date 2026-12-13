@@ -1,3 +1,4 @@
+import { footfall } from './stance'
 import { substance } from './surface'
 import { clamp, smooth } from './math'
 import { HZ, speed, type Simulation } from './sim'
@@ -52,7 +53,7 @@ export class ContactCues {
             : wet
               ? 'splash'
               : 'land'
-    const step = Math.floor(p.gait / Math.PI + 0.5)
+    const step = Math.floor(2 * footfall(p))
     if (tick !== this.last + 1 || this.last < 0) {
       this.opening = this.landed = this.lastEdge = -HZ
       this.loaded = this.diving = this.rising = false
@@ -114,7 +115,7 @@ export class ContactCues {
     if (
       p.grounded &&
       s.n.y > 0.74 &&
-      step !== this.stride &&
+      step > this.stride &&
       sp > 0.28 &&
       (sp < 5 || p.run > 0.36) &&
       tick - this.landed > HZ * 0.15

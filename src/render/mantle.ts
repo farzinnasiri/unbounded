@@ -76,6 +76,9 @@ export class Mantle {
     const hold = clamp(wing * 1.28)
     const fasten = smooth(0.25, 0.79, wing) * (1 - swim) * (1 - act.dive)
     const release = smooth(0.064, 0.46, wing)
+    const race = act.race * (1 - r.wall)
+    const sweep = act.sweepWing
+    const cup = act.cup
     const bank = r.lean * (0.35 + 0.66 * wing)
     const sn = Math.sin(bank),
       cs = Math.cos(bank)
@@ -84,6 +87,7 @@ export class Mantle {
     // momentum stays behind the traveler when the edge changes.
     const draw =
       -0.035 -
+      race * (0.21 * runner + 0.148 * ibis) -
       0.215 * runner -
       0.063 * ibis +
       (0.37 + 0.17 * speed) * breeze +
@@ -95,6 +99,9 @@ export class Mantle {
     const foil = mix(1.44, r.span, wing)
     const line = neck.y
     const bend = Math.max(0, r.pelvis.z - neck.z)
+    const backLength = Math.max(0.001, Math.hypot(bend, neck.y - r.pelvis.y))
+    const backY = bend / backLength,
+      backZ = (neck.y - r.pelvis.y) / backLength
     const shoulderRise = 0.085 * smooth(0.317, 0.561, bend)
     const a = 1 - 0.86 * active
     for (let i = 0; i <= bands; i++) {
@@ -154,7 +161,8 @@ export class Mantle {
           train * drag * length * (1 - 0.41 * e) +
           0.097 * h +
           0.042 * edge * t +
-          flare * t -
+          flare * t +
+          race * drag * (0.27 + 0.216 * runner - 0.115 * kite) -
           0.105 * kite * e * (1 - drag)
         // Span grows from the wrists past the hands. The leading edge
         // straightens under load, the leeward panels twist and spill air.
@@ -169,7 +177,10 @@ export class Mantle {
         const wy =
           -0.075 +
           rise * (0.32 + feedback * 0.34 - 0.38 * kite - 0.279 * runner) +
-          0.08 * p.flare -
+          0.08 * p.flare +
+          (0.41 + 0.072 * ibis) * cup * rise +
+          0.16 * cup * toe -
+          0.214 * sweep * tip -
           (0.086 - 0.23 * ibis) * toe * (1 - t) -
           t * hem * (1.14 + 0.27 * runner + 0.15 * ibis) * (1 - 0.78 * act.dive) +
           0.052 * h +
@@ -179,13 +190,13 @@ export class Mantle {
           0.024 * wave * t
         const wz =
           0.086 +
-          0.18 * tip +
+          (0.18 + 0.65 * sweep - 0.43 * cup) * tip +
           0.059 * toe +
           t * (0.52 + 0.244 * toe + 0.06 * kite + 0.103 * runner) -
           0.32 * tip * t +
           0.21 * h +
           0.074 * wave * t +
-          0.18 * p.flare * t +
+          (0.18 * p.flare + 0.18 * cup + 0.24 * sweep) * t +
           0.42 * act.dive * t
         // Each person carries the same fabric differently. Ibis
         // gathers it on the left forearm. Sirocco slings a diagonal
@@ -202,7 +213,8 @@ export class Mantle {
           slash * (0.117 - 0.195 * fall - 0.027 * t)
         const hemY =
           dy * (1 - 0.133 * runner - 0.219 * runner * speed) +
-          (ibis * 0.148 + 0.126 * slash) * u * t +
+          (ibis * 0.148 + 0.126 * slash + race * 0.168 * ibis) * u * t +
+          race * t * (0.116 + 0.066 * runner - 0.173 * e) +
           kite * (0.192 * u - 0.046) * t2
         const unfold = wing * mix(release, 1, smooth(0.02, 0.74, t))
         const xx = mix(hemX, wx, unfold),
@@ -307,6 +319,13 @@ export class Mantle {
           const aft = 0.207 + 0.386 * t + 0.069 * h + 0.057 * waveY + bend * smooth(-0.21, 0.433, t)
           ty = mix(ty, neck.y + shoulderRise * (1 - t) - cs * drop - sn * wx, panel)
           tz = mix(tz, neck.z + aft, panel)
+          // Project out of the spine's tangent plane as the rider
+          // goes prone. In a fast pullout the open sail would otherwise
+          // cut through the back between the shoulder blades.
+          const clearance = (ty - neck.y) * backY + (tz - neck.z) * backZ
+          const pad = panel * (1 - smooth(0.62, 0.95, t)) * Math.max(0, 0.179 - clearance)
+          ty += pad * backY
+          tz += pad * backZ
         }
         if (p.planing > 0) {
           // The fast blade trails a wind-filled arc above the free leg.

@@ -249,12 +249,22 @@ export class Rig {
     const stretch = loaded * clamp(0.27 + 0.38 * streaming + 0.111 * runner - 0.102 * ibis)
     // Commit the spine and both feet to the line of a dive. The head
     // leads the shoulders below the hips, then lifts out first on flare.
+    const race = act.race * (1 - wall)
+    const cup = act.cup
     const flightTip = mix(
-      0.31 + 0.87 * stretch - 0.109 * ibis + 0.068 * runner,
+      0.31 +
+        0.87 * stretch -
+        0.109 * ibis +
+        0.068 * runner -
+        (0.49 + 0.14 * runner) * act.climb -
+        0.235 * cup +
+        0.337 * act.sweepWing,
       1.67 + 0.71 * clamp(-slope) - 0.118 * ibis + 0.115 * kite,
       dive,
     )
-    const rise = mix(0.21 + 0.64 * stretch, flightTip, dive) + act.sweepBack
+    const rise =
+      mix(0.21 + 0.64 * stretch - 0.391 * act.climb + 0.461 * act.sweepWing, flightTip, dive) +
+      act.sweepBack
     const pulse = 0.035 * Math.sin(p.flutter * 0.57 + 0.77)
     const hipSet = 0.052 * kite - 0.096 * runner + 0.044 * ibis
     const spread = smooth(0.09, 0.82, p.spread)
@@ -312,6 +322,7 @@ export class Rig {
       (0.133 - hipSet) * sit -
       0.14 * turning -
       0.236 * recovery -
+      race * (0.112 + 0.125 * runner + 0.062 * kite) -
       act.sink -
       0.057 * run -
       0.09 * push +
@@ -396,6 +407,7 @@ export class Rig {
       0.15 * sit +
       0.137 * blade +
       0.24 * recovery +
+      race * (0.286 + 0.218 * runner + 0.096 * kite) +
       0.23 * run +
       0.33 * tuck +
       0.17 * reach +
@@ -420,6 +432,7 @@ export class Rig {
       0.073 +
       0.086 * stretch * glide * (1 - dive) +
       0.057 * swim +
+      0.058 * race +
       0.092 * ibis * dive -
       0.026 * runner * dive
     this.head.z -= 0.043 + 0.045 * fast
@@ -469,7 +482,7 @@ export class Rig {
       }
       // A planted shoe follows the heading. In the air the toes
       // point along the actual shin, even when the knee folds sharply.
-      const pointed = clamp(0.79 * tuck + trailing)
+      const pointed = clamp(0.79 * tuck + trailing + 0.86 * run * smooth(0.029, 0.312, l.foot.lift))
       // Roll from the contact tangent onto a pointed toe. A high knee
       // draws the heel back. The two feet never borrow the lens bearing.
       const toeOut = side * (0.28 + 0.095 * rest) - 0.14 * p.carveLoad
@@ -491,7 +504,8 @@ export class Rig {
               0.052 * wind +
               0.049 * rest +
               0.018 * sn +
-              0.15 * tuck -
+              0.15 * tuck +
+              race * (0.096 * ibis - 0.207 * runner) -
               0.14 * p.carveLoad -
               act.windup),
       )
@@ -552,6 +566,39 @@ export class Rig {
           spread,
         ),
       )
+      // Drive the forearm opposite the knee. The elbow stays low on
+      // the forward beat. The hand passes the hip on the return.
+      if (run > 0) {
+        const beat = -side * Math.sin(p.gait - 0.198)
+        const lead = smooth(-0.21, 0.97, beat)
+        const pump = run * (1 - wall)
+        hand.x = mix(hand.x, shoulder.x + side * (0.097 - 0.183 * lead + 0.074 * ibis), pump)
+        hand.y = mix(
+          hand.y,
+          shoulder.y -
+            0.433 -
+            0.139 * ibis +
+            0.104 * runner +
+            (0.445 + 0.066 * runner) * lead -
+            0.13 * kite,
+          pump,
+        )
+        hand.z = mix(hand.z, shoulder.z - 0.069 - (0.427 + 0.066 * ibis) * beat, pump)
+      }
+      // Sirocco drives a leading shoulder through the air. Ibis
+      // extends a balancing sleeve; Kite gathers both cuffs behind.
+      if (race > 0) {
+        const hook = runner * k
+        hand.x = mix(
+          hand.x,
+          shoulder.x + side * (0.167 + 0.25 * ibis - 0.16 * hook + 0.144 * ibis * k),
+          race,
+        )
+        hand.y = mix(hand.y, shoulder.y - 0.23 - 0.322 * hook + 0.263 * ibis * k + 0.187 * kite, race)
+        hand.z = mix(hand.z, shoulder.z + 0.68 - 0.93 * hook - 0.21 * ibis * k, race)
+      }
+      hand.z += (0.24 * act.sweepWing - 0.29 * cup) * (1 - 0.18 * ibis)
+      hand.y += cup * (0.261 + 0.07 * runner + 0.056 * side * ibis) - 0.086 * act.sweepWing
       // Tuck the arms along the slipstream instead of dangling
       // below the head. Palms turn out first to flare on recovery.
       const streamline = dive * (1 - swim)
@@ -611,9 +658,9 @@ export class Rig {
       axis.multiplyScalar(1 / reach3)
       if (reach3 > extension) hand.copy(shoulder).addScaledVector(axis, extension)
       const elbow = l.elbow3.set(
-        side * (0.33 + 0.59 * tucked + 0.32 * p.landing),
-        -0.19 - 0.92 * spread - 0.22 * outside,
-        0.87 - 0.32 * spread - 0.83 * streamline,
+        side * (0.33 + 0.59 * tucked + 0.32 * p.landing - 0.152 * run),
+        -0.19 - 0.92 * spread - 0.22 * outside - 0.71 * run,
+        0.87 - 0.32 * spread - 0.83 * streamline + 0.21 * run,
       )
       elbow
         .addScaledVector(axis, -elbow.dot(axis))
