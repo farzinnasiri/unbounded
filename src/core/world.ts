@@ -1,3 +1,4 @@
+import { uplift } from './province'
 import { liquidLevel } from './fluid'
 import { classify, surface, type Surface } from './surface'
 import { type Signature, signature } from './config'
@@ -133,7 +134,8 @@ export class World implements Environment {
     // Interference creates broad pans, curling lips, and terraces of
     // resistant material. Warp the fracture band before depositing the cap.
     const rough = (1 - s.erosion) * (0.137 * fluting + 0.047 * fine)
-    const raw = p + 0.42 * long - s.basin + rough
+    const province = s.uplift === 0 ? 0 : uplift(a, b, s.uplift, s.geothermal, s.seed, fluting, s.erosion)
+    const raw = p + 0.42 * long - s.basin + rough + province
     if (raw <= 0) return this.heightScale * this.remnant(u, v, raw, fluting, fine, raw * 0.45)
     const bank = (raw * raw) / (0.44 + raw)
     const stratum = smooth(0.17, 0.57, raw)

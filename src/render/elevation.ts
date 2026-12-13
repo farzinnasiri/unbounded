@@ -29,7 +29,7 @@ export const CAPACITY = 64 + 8 * 48
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.
 const bedCode = `
-fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
+fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec2f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
  let wind=law.xy;
  let shear=law.z;
  let warp=law.w;
@@ -48,7 +48,7 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,w0:vec
  let fluting=field2(ab*5.2,seed+5u);
  let fine=field2(ab*14.3,seed+6u);
  let weather=1.-erosion;
- let raw=p+.42*region-basin+weather*(.137*fluting+.047*fine);
+ let raw=p+.42*region-basin+weather*(.137*fluting+.047*fine)+regional(ab,mantle,seed,fluting,erosion);
  if(raw<=0.){return scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);}
  let bank=raw*raw/(.44+raw);
  let stratum=smoothstep(.17,.57,raw);
@@ -62,6 +62,33 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,w0:vec
  let strata=mix(bank,shelf,hardness)+cap*weak+crag;
  let tip=max(0.,strata-1.12);
  return scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
+}
+fn regional(ab:vec2f,laws:vec2f,seed:u32,flute:f32,age:f32)->f32{
+ if (laws.x==0.){return 0.;}
+ let uv=vec2f(ab.x*.246+ab.y*.107,ab.y*.246-ab.x*.107);
+ let ij=vec2i(floor(uv));
+ let h=wordAt(ij,seed+53u);
+ let loc=fract(uv);
+ let fx=loc.x-.31-.38*f32(h&255u)/255.;
+ let fz=loc.y-.31-.38*f32((h>>8u)&255u)/255.;
+ if (fx*fx+fz*fz>.34){return 0.;}
+ let shape=f32((h>>16u)&63u)/63.;
+ let phase=f32((h>>22u)&31u)/31.;
+ let tilt=f32(h>>27u)/31.;
+ let dx=fx+.6*(tilt-.5)*fz;
+ let dz=fz*(.933+shape*.839);
+ let r=sqrt(dx*dx+dz*dz)+.017*flute*(1.-age);
+ let c=r/(.201+.17*phase);
+ if(c>=1.13){return 0.;}
+ let border=min(loc,1.-loc);
+ let edge=smoothstep(0.,.134,min(border.x,border.y));
+ let rise=1.-smoothstep(.342,1.13,c);
+ let crater=1.-smoothstep(.076,.568,c);
+ let collapse=smoothstep(.33,.9,shape+.6*laws.y);
+ let gap=smoothstep(.07,.94,.39+.54*tilt-1.42*dx+.64*flute);
+ let head=1.44*rise*(.37+.63*gap)-crater*(.29+1.91*collapse);
+ let dip=(1.-smoothstep(.58,1.02,c))*(.59+.34*flute);
+ return laws.x*edge*mix(-dip,head,smoothstep(.043,.39,tilt+.23*laws.y));
 }
 fn harmonic(ab:vec2f,w:vec4f)->f32{return sin(dot(ab,w.xy)+w.z)*w.w;}
 fn resistant(uv:vec2f,wind:vec2f,seed:u32,raw:f32,fluting:f32,fine:f32,remaining:f32,bed:f32)->f32{
@@ -121,10 +148,11 @@ export class HeightAtlas {
     const strata = uniform(new Vector4(s.erosion, s.hardness, s.basin, 1 / s.wavelength))
     const scale = uniform(w.heightScale)
     const remaining = uniform(w.remnants)
+    const mantle = vec2(uniform(s.uplift), uniform(s.geothermal))
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode)
     const bed = (coords: Node<'vec2'>) =>
-      deposit(coords, seed, laws, strata, scale, remaining, ...waves) as Node<'float'>
+      deposit(coords, seed, laws, strata, scale, remaining, mantle, ...waves) as Node<'float'>
     this.sunlight = new Sunlight(w, bed)
     this.kernel = Fn(() => {
       const tile = work.element(instanceIndex.div(uint(STRIDE))).toVar()

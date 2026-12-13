@@ -998,7 +998,22 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await controls.waitFor()
     await snapshot('offline')
+    assert.ok(await page.getByText('Wind Loom', { exact: true }).isVisible())
+    const offlineClick = async (name) => {
+      await page.getByLabel('Worlds', { exact: true }).click()
+      await page.getByRole('button', { name, exact: true }).click()
+      await controls.waitFor()
+    }
+    await offlineClick('Kite')
+    await offlineClick(chartTitle(synthesize(5)))
+    await page.getByText('KICK', { exact: true }).waitFor()
+    await snapshot('offline-sea')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await controls.waitFor()
+    assert.ok(await page.getByText(chartTitle(synthesize(5)), { exact: true }).isVisible())
+    assert.equal(await page.evaluate(() => typeof globalThis.__unbounded), 'undefined')
     await context.setOffline(false)
+    console.log('Offline app, switching, generated sea, restart, and release API boundary passed')
   } else {
     for (const family of ['salt', 'wind']) {
       if (family === 'wind') await choose('Wind Loom')

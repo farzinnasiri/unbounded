@@ -1,7 +1,8 @@
 export type Family = 'salt' | 'wind'
 export const titles = { salt: 'Salt Print', wind: 'Wind Loom' } as const
 // A version 1 address carries the geometry and air laws. When read, its
-// preset supplies the missing surface laws and it exports as version 2.
+// preset supplies the missing surface laws. Addresses before version 3
+// keep their original height field by disabling regional uplift.
 const surfaceLaws = {
   temperature: [-55, 65],
   precipitation: [0, 1],
@@ -27,15 +28,16 @@ export const ranges = {
   hardness: [0, 1],
   haze: [0.1, 2.5],
   hour: [0, 24],
+  uplift: [0, 1.4],
   ...surfaceLaws,
 } as const
 export type Law = keyof typeof ranges
 // Atlas addresses describe a generated set of laws. The terrain seed may
 // be edited independently in the lab. Neither label controls simulation.
-export type Signature = { version: 2; family: Family; seed: number; atlas?: number } & Record<Law, number>
+export type Signature = { version: 3; family: Family; seed: number; atlas?: number } & Record<Law, number>
 export const defaults: Record<Family, Signature> = {
   salt: {
-    version: 2,
+    version: 3,
     family: 'salt',
     seed: 421,
     gravity: 10.2,
@@ -48,6 +50,7 @@ export const defaults: Record<Family, Signature> = {
     drag: 0.27,
     wavelength: 259,
     relief: 73,
+    uplift: 0.82,
     warp: 0.81,
     erosion: 0.44,
     basin: -0.07,
@@ -61,7 +64,7 @@ export const defaults: Record<Family, Signature> = {
     tide: 0,
   },
   wind: {
-    version: 2,
+    version: 3,
     family: 'wind',
     seed: 136,
     gravity: 8.35,
@@ -74,6 +77,7 @@ export const defaults: Record<Family, Signature> = {
     drag: 0.74,
     wavelength: 349,
     relief: 133,
+    uplift: 0.87,
     warp: 1.08,
     erosion: 0.29,
     basin: -0.39,
@@ -90,7 +94,10 @@ export const defaults: Record<Family, Signature> = {
 export function signature(value: unknown): Signature {
   if (!value || typeof value !== 'object') throw new Error('Expected a world object')
   const s = value as Omit<Signature, 'version'> & { version: number }
-  if ((s.version !== 1 && s.version !== 2) || (s.family !== 'salt' && s.family !== 'wind'))
+  if (
+    (s.version !== 1 && s.version !== 2 && s.version !== 3) ||
+    (s.family !== 'salt' && s.family !== 'wind')
+  )
     throw new Error('Unknown world or version')
   if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff)
     throw new Error('Seed must be an unsigned 32-bit integer')
@@ -101,6 +108,10 @@ export function signature(value: unknown): Signature {
     result.atlas = s.atlas
   }
   for (const name of Object.keys(ranges) as Law[]) {
+    if (s.version < 3 && name === 'uplift') {
+      result.uplift = 0
+      continue
+    }
     if (s.version === 1 && Object.hasOwn(surfaceLaws, name)) continue
     const [min, max] = ranges[name]
     if (!Number.isFinite(s[name]) || s[name] < min || s[name] > max)
