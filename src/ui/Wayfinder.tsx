@@ -11,7 +11,7 @@ import Svg, { Circle, Path } from 'react-native-svg'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { travelers, titles, type Attire, type Family, type Signature } from '../core/config'
 import { Destinations } from './Destinations'
-import { liquidLevel } from '../core/fluid'
+import { iceCover, liquidLevel } from '../core/fluid'
 import { currentPage, type Journal } from '../core/journal'
 import { Button, shared, color } from './labControls'
 
@@ -97,6 +97,30 @@ function Crest({ id }: { id: Attire }) {
   )
 }
 
+// A field note about the current laws. Edited and imported worlds get
+// the same clues as a published discovery, without inspecting its name.
+function fieldNote(s: Signature) {
+  const wet = liquidLevel(s) > 1
+  if (iceCover(s) > 0.4)
+    return 'Skim the channels at speed. Swim toward a low shelf and tap Vault to climb out.'
+  if (s.recursion > 0) {
+    if (wet && s.specificGravity < 0.35)
+      return 'The liquid barely supports you. Approach fast and shallow to skim, or tuck to slip beneath it.'
+    if (s.density === 0)
+      return 'No air to catch. Surge on the ground and jump. Gravity curves your path near the formations.'
+    if (wet && s.specificGravity > 1.3)
+      return 'The dense liquid pushes you back to the surface. Aim down at speed to break through.'
+    const tide = s.polarity > 0 ? 'draws you in' : 'pushes you away'
+    if (s.polarity && s.convection > 0)
+      return s.roundness > 0.5
+        ? 'Follow the orbiting dust. Gravity ' + tide + ' near each cluster.'
+        : 'Catch the rising threads in the openings. Gravity ' + tide + ' near each cluster.'
+  }
+  if (wet) return 'Swim forward. Slide to dive or rise. Hold Kick to break the surface.'
+  return s.density * s.lift > 0.95
+    ? 'Hold Jump to launch. Push to dive and pull back to flare. Gold threads show rising air.'
+    : 'Push to run and lean to carve. Slide up for grip or down to drift. Tap Jump to clear a lip.'
+}
 export function Wayfinder({
   journal,
   onWorld,
@@ -125,7 +149,12 @@ export function Wayfinder({
           contentContainerStyle={[styles.layout, tiny && { padding: 12, gap: 9 }]}
         >
           <View style={shared.row}>
-            <Text style={styles.kicker}>UNBOUNDED</Text>
+            <View>
+              <Text style={styles.kicker}>UNBOUNDED</Text>
+              <Text style={[shared.number, { color: color.mint }]}>
+                {(s.gravity / 9.81).toFixed(2)} g · {Math.round(s.temperature)} °C
+              </Text>
+            </View>
             <Button title="Resume" primary onPress={close} />
           </View>
           <View style={styles.worlds}>
@@ -205,14 +234,10 @@ export function Wayfinder({
             </View>
           </View>
           <View style={styles.legend}>
+            <Text style={shared.note}>{fieldNote(s)}</Text>
             <Text style={shared.note}>
-              {liquidLevel(s) > 1
-                ? 'Swim forward. Slide to dive or rise. Hold Kick to break the surface.'
-                : s.density * s.lift > 0.95
-                  ? 'Hold Jump to launch. Push to dive and pull back to flare. Gold threads show rising air.'
-                  : 'Push to run and lean to carve. Slide up for grip or down to drift. Tap Jump to clear a lip.'}
+              Hold Surge through a gold ring to cross. Hold the world name to go somewhere new.
             </Text>
-            <Text style={shared.note}>Hold the world name during play to cross with your momentum.</Text>
             {web && width > 370 && (
               <Text style={[shared.note, { color: color.brass }]}>
                 WASD / arrows · Drag to look · Q E to tune · Space to jump · Shift to brake · F to surge ·
