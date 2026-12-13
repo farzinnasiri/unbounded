@@ -355,22 +355,60 @@ export class Mantle {
           tz += pad * backZ
         }
         if (p.skimStance > 0) {
-          // The fast blade trails a wind-filled arc above the free leg.
-          // Keep the high corner loose and the inboard hem off the calf.
+          // Follow the actual wrist on a held edge. The two free
+          // corners stream away from the hands, while the seam at
+          // the shoulders stays at the same depth as the collar.
           const s = p.skimStance * (1 - r.wall)
-          const chord = (0.79 + 0.57 * ibis + 0.17 * runner) * u * (1 - 0.16 * t)
-          const billow = 0.15 * h + 0.46 * e * e * t - 0.33 * t - 0.23 * toe * t
-          tx = mix(tx, neck.x + chord * cs + 0.21 * t * breeze - 0.12 * blade * t, s)
-          ty = mix(
-            ty,
-            neck.y + billow - 0.097 * e + 0.411 * rise - 0.057 - chord * sn + 0.071 * wave * t,
-            s,
+          const side = u < 0 ? -1 : 1
+          const hand = r.limbs[u < 0 ? 0 : 1].hand3
+          const grip = clamp(e * 1.35)
+          const curl = clamp((e - 0.74) / 0.26)
+          const low = smooth(-0.32, 0.68, side * (p.turn - 0.237))
+          const pinch = runner * low
+          const above = neck.y + 0.016
+          const fx =
+            neck.x +
+            side * (1.213 - 0.18 * runner - 0.401 * kite - 0.391 * pinch) * e * cs -
+            0.096 * runner * e
+          const fy =
+            above -
+            0.073 * e -
+            0.24 * u * sn +
+            curl * (0.115 + 0.086 * ibis - 0.266 * pinch) -
+            0.39 * pinch * e
+          const fz = neck.z + 0.073 + (0.102 + 0.315 * runner + 0.179 * kite) * e
+          const held = 1 - clamp(0.51 * runner + 0.48 * pinch + 0.95 * kite)
+          const seamX = mix(fx, mix(neck.x, hand.x, grip) + side * curl * 0.518, held)
+          const seamY = mix(
+            fy,
+            mix(above, hand.y + 0.046, grip) +
+              0.02 * toe +
+              curl * (0.071 + 0.049 * ibis + 0.13 * feedback),
+            held,
           )
-          tz = mix(
-            tz,
-            neck.z + 0.082 + (0.825 - 0.405 * e + 0.362 * blade) * t + 0.162 * h + 0.047 * wave * t,
-            s,
-          )
+          const seamZ = mix(fz, mix(neck.z + 0.074, hand.z + 0.026, grip) + 0.094 * curl, held)
+          const span = 0.651 - 0.42 * e - 0.175 * a2 + 0.042 * blade
+          const delta =
+            ibis * (0.034 * toe + 0.055 * u) +
+            runner * (0.19 * blade - 0.13 * toe - 0.099 * pinch) -
+            kite * (0.135 + 0.157 * u)
+          const drop = span + delta + 0.039 * wave + 0.066 * toe * ibis
+          const hemX =
+            seamX -
+            (0.184 + 0.14 * runner + 0.07 * kite) * u * t +
+            0.102 * breeze * t -
+            0.052 * blade * t +
+            0.046 * wave * t
+          const hemY = seamY - t * drop + 0.057 * h + 0.051 * wave * t - 0.057 * t * e
+          const hemZ =
+            seamZ +
+            (0.589 + 0.225 * runner + 0.103 * blade - 0.399 * e + 0.009 * pinch) * t +
+            0.082 * h +
+            0.047 * wave * t +
+            0.08 * runner
+          tx = mix(tx, hemX, s)
+          ty = mix(ty, hemY, s)
+          tz = mix(tz, hemZ, s)
         }
         // A wet hem hangs for a beat on the low-arm side.
         ty -= act.emerge * t * (0.25 + 0.17 * u) + soaked * 0.138 * t * t

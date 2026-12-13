@@ -9,7 +9,7 @@ import { Simulation, DT, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
 import { Landscape } from '../src/render/scene'
 import { ChaseCamera } from '../src/render/camera'
-import { makeRider } from '../scripts/roam'
+import { makeMotionProbe, makeRider } from '../scripts/roam'
 import { v3 } from '../src/core/math'
 
 describe('portrait view on steep approaches', () => {
@@ -557,6 +557,81 @@ it('changes only positions on orbit, repainting exactly once per costume change'
   expect(repainted).toBe(3)
   expect(reused).toBe(897)
   scene.dispose()
+})
+
+it('carries the elbow around the shoulder on release and keeps the chin up before touching a reef', () => {
+  for (const [seed, traveler, frame] of [
+    [19287, 'sirocco', 812],
+    [53973, 'ibis', 1099],
+    [50119, 'sirocco', 966],
+  ] as const) {
+    const world = new World(synthesize(seed)),
+      s = new Simulation(world, world.launch(), 0.38)
+    const input = makeMotionProbe(world.spec)
+    const cam = new ChaseCamera(),
+      rig = new Rig()
+    const hand = new Vector3(),
+      elbow = new Vector3()
+    let peak = 0
+    while (s.tick < frame + 4) {
+      s.step(input(s))
+      if (s.tick < frame - 4) continue
+      cam.update(world, s.p, preferences, DT, 0.46)
+      rig.pose(world, s.p, s.wind, s.n, s.tick * DT, cam.lens, traveler)
+      const right = rig.limbs[1]
+      if (s.tick > frame - 4)
+        peak = Math.max(peak, right.hand3.distanceTo(hand), right.elbow3.distanceTo(elbow))
+      elbow.copy(right.elbow3)
+      hand.copy(right.hand3)
+    }
+    expect(peak, String(seed)).toBeLessThan(0.27)
+  }
+})
+it('links the drawn wake to the working toe in a skim, independent of steering and costume', () => {
+  const w = new World({
+    ...defaults.salt,
+    tide: 26,
+    temperature: 13,
+    wind: 0,
+    relief: 24,
+    undercut: 0,
+    density: 0,
+    convection: 0,
+  })
+  const launch = { x: 0, z: 0, y: w.sea + 0.17, yaw: 0 }
+  const land = new Landscape(w)
+  const rig = new Rig()
+  for (const steer of [-1, 0, 0.35, 1]) {
+    const s = new Simulation(w, launch, 0.55)
+    s.place(launch, v3(0, -2, -30))
+    for (let i = 0; i < 160; i++) s.step({ ...neutral(0.55), steer })
+    expect(s.p.planing).toBeGreaterThan(0.97)
+    for (const traveler of ['ibis', 'sirocco', 'kite'] as const) {
+      land.prepare(s.p, s, s.tick * DT, { ...preferences, traveler }, debugFlags, 402 / 874, -1)
+      const p = s.p
+      rig.pose(w, p, s.wind, s.n, s.tick * DT, land.camera.lens, traveler)
+      const leg = rig.limbs[1]
+      const toe = leg.ankle3
+        .clone()
+        .addScaledVector(
+          leg.direction,
+          traveler === 'sirocco' ? 0.237 : traveler === 'ibis' ? 0.21 : 0.189,
+        )
+      expect(Math.abs(toe.y + p.y + 0.012 - w.sea)).toBeLessThan(0.028)
+      const track = land.passage.tracks.mesh.geometry.getAttribute('position')
+      const mark = new Vector3()
+      rig.worldPoint(mark, p, toe.x, toe.y, toe.z)
+      expect(Math.hypot(track.getX(2) - mark.x, track.getZ(2) - mark.z)).toBeLessThan(
+        traveler === 'sirocco' ? 0.11 : 0.002,
+      )
+      if (traveler === 'sirocco' && Math.abs(steer) > 0.99) {
+        expect(land.traveler.fingers.y + p.y - w.sea).toBeLessThan(0.02)
+      }
+      if (traveler === 'ibis') expect(rig.pelvis.y + p.y - w.sea).toBeGreaterThan(0.91)
+      if (traveler === 'kite') expect(rig.limbs[0].ankle3.y + p.y - w.sea).toBeGreaterThan(0.51)
+    }
+  }
+  land.dispose()
 })
 
 it('keeps joint lengths and ground contact consistent across turns, dives and costumes', () => {

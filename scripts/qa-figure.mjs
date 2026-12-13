@@ -48,6 +48,9 @@ export async function inspectFigures({ page, api, defaults, output }) {
     ],
     sail: [defaults.wind, 5.2, [[172, { jump: true, tune: 0.9 }]]],
     dive: [defaults.wind, 2.96, [[470, { jump: true, drive: 1, tune: 0.79 }]]],
+    skim: [{ ...water, density: 0, convection: 0 }, 3.69, [[160, { tune: 0.55, steer: 0.35 }]]],
+    bank: [{ ...water, density: 0, convection: 0 }, 3.86, [[160, { tune: 0.81, steer: -0.91 }]]],
+    plane: [{ ...water, density: 0, convection: 0 }, 3.73, [[160, { tune: 0.55, steer: 0 }]]],
     swim: [water, 2.98, [[130, { drive: 1, tune: 0.45 }]]],
     breach: [water, 3.16, [[39, { drive: 0.7, tune: 0.52, jump: true }]]],
     apex: [
@@ -68,9 +71,12 @@ export async function inspectFigures({ page, api, defaults, output }) {
     if (name === 'breach' || name === 'apex')
       await api('place', { x: 0, y: 24, z: 0, yaw: 0 }, { x: 0, y: 10, z: -4 })
     if (name === 'swim') await api('place', { x: 0, y: 18, z: 0, yaw: 0 }, { x: 0, y: 0, z: -8 })
+    if (['skim', 'plane', 'bank'].includes(name))
+      await api('place', { x: 0, y: water.tide + 0.17, z: 0, yaw: 0 }, { x: 0, y: -2, z: -30 })
     for (const [ticks, input] of steps) await api('advance', ticks, input)
     const { pose, recoveries } = await api('state')
     if (name === 'swim') assert.ok(pose.immersion > 0.8)
+    if (['skim', 'plane', 'bank'].includes(name)) assert.ok(pose.planing > 0.9)
     if (name === 'breach' || name === 'apex') assert.ok(pose.y > water.tide && pose.vy > 0)
     assert.equal(recoveries, 0)
     const result = await page.evaluate(
@@ -79,7 +85,12 @@ export async function inspectFigures({ page, api, defaults, output }) {
         const surface = document.querySelector('canvas')
         const sheet = document.createElement('canvas')
         const wide =
-          name === 'sail' || name === 'dive' || name === 'swim' || name === 'jet' || name === 'pullout'
+          ['skim', 'bank', 'plane'].includes(name) ||
+          name === 'sail' ||
+          name === 'dive' ||
+          name === 'swim' ||
+          name === 'jet' ||
+          name === 'pullout'
         const cols = Math.min(8, count)
         const rows = Math.ceil(count / cols)
         const W = Math.min(320, Math.round(3800 / cols))

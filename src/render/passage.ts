@@ -140,7 +140,7 @@ export class Tracks {
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 3
   }
-  update(trace: Trace, time: number, tips: V3[], p: Pose) {
+  update(trace: Trace, time: number, tips: V3[], p: Pose, blade: V3) {
     const out = this.pos,
       data = this.params
     let j = 0,
@@ -178,6 +178,12 @@ export class Tracks {
       // the pigment starts later by the actual distance between soles.
       const forward = root ? s.wet * Math.abs(s.lead) : 0
       const delay = s.wet * s.lead * Math.sign(s.right - s.left)
+      // Attach only the leading rows to the posed boot. The spray
+      // already shed by an old turn stays in the water on reversal.
+      const track = s.skim * (1 - smooth(0.093, 0.33, age))
+      const head = !i && s.skim > 0.34 && p.planing > 0.32
+      const rootX = (head ? p.x : s.x) + (s.sx * blade.x - s.sz * blade.z) * track
+      const rootZ = (head ? p.z : s.z) + (s.sz * blade.x + s.sx * blade.z) * track
       for (let u = 0; u < 5; u++) {
         const d = (u * 0.5 - 1) * span
         if (s.wake > 0.04) {
@@ -186,9 +192,9 @@ export class Tracks {
             d *
             (0.34 + wash * 0.36 + age * (2.07 - wash * 0.98 + 0.063 * s.speed)) *
             (1 - 0.24 * s.edge * Math.sign(d))
-          out[j++] = s.x + s.dx * side
+          out[j++] = rootX + s.dx * side
           out[j++] = this.world.sea + 0.013
-          out[j++] = s.z + s.dz * side
+          out[j++] = rootZ + s.dz * side
           this.contact[k] = 2
           this.contact[k + 1] = s.edge
           data[k++] = d
@@ -619,7 +625,15 @@ class Flecks {
       }
     }
   }
-  update(p: Pose, sim: Simulation, time: number, reducedMotion: boolean, patches: readonly DriftPatch[]) {
+  update(
+    p: Pose,
+    sim: Simulation,
+    time: number,
+    reducedMotion: boolean,
+    patches: readonly DriftPatch[],
+    blade: V3,
+    fingers: V3,
+  ) {
     const { trace, wind } = sim
     this.count = nearCount
     this.scatter(sim, time, reducedMotion)
@@ -637,11 +651,35 @@ class Flecks {
       // Pockets of air leave the cloth on a stroke, then rise at their
       // own speed while a local current carries the trail sideways.
       if (s.skim > 0.047) {
+        const track = s.skim * (1 - smooth(0.093, 0.33, age))
+        const leadX = s.x + (s.sx * blade.x - s.sz * blade.z) * track
+        const leadZ = s.z + (s.sz * blade.x + s.sx * blade.z) * track
+        // At the bottom of a low turn the fingertips can draw a
+        // separate comb in the water. Use three of the available ten
+        // grains. Keep the stream on the same side when steering flips.
+        const touch =
+          smooth(0.032, -0.026, p.y + 0.012 + fingers.y - this.world.sea) *
+          smooth(0.54, 0.91, s.turn * Math.sign(fingers.x))
         const load = 0.37 + 0.63 * Math.abs(s.edge)
         for (let k = 0; k < 10; k++) {
           const h = hash(seed + Math.imul(s.tick, 0x52aab) + k * 1789)
           const u = (h & 1023) / 1024,
             v = ((h >>> 10) & 1023) / 1024
+          if (touch > 0.01 && k >= 7) {
+            const outward = Math.sign(fingers.x) * age * (0.49 + 2.6 * v)
+            const away = age * (0.17 + 0.067 * s.speed)
+            const rise = age * (0.64 + 2.24 * u - 0.5 * age * this.world.spec.gravity)
+            if (rise > 0)
+              this.put(
+                s.x + (fingers.x + outward) * s.sx - (fingers.z + away) * s.sz,
+                this.world.sea + 0.016 + rise,
+                s.z + (fingers.x + outward) * s.sz + (fingers.z + away) * s.sx,
+                0.027 + 0.047 * v,
+                -6 - u,
+                touch * s.skim * (1 - smooth(0.035, 0.26, age)) * (0.67 + 0.27 * v),
+              )
+            continue
+          }
           const sign = k % 2 ? 1 : -1
           const force = (1 - 0.58 * sign * s.edge) * load
           const out = sign * (0.104 + 0.073 * v + age * (1.9 + u * 3.9) * (0.7 + force))
@@ -649,9 +687,9 @@ class Flecks {
           const height = age * (0.79 + u * 3.76 * force - 0.5 * age * this.world.spec.gravity)
           if (height < 0) continue
           this.put(
-            s.x + out * s.dx + rear * s.dz,
+            leadX + out * s.dx + rear * s.dz,
             this.world.sea + 0.024 + height,
-            s.z + out * s.dz - rear * s.dx,
+            leadZ + out * s.dz - rear * s.dx,
             0.022 + 0.053 * v,
             k % 3 === 0 ? -6 - u : 0,
             (1 - smooth(0.093, 0.42, age)) * s.skim * (0.39 + 0.53 * u),

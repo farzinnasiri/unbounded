@@ -146,7 +146,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
       h = skin(w, p.x + dx, p.z + dz, p.y)
       // A sharp lip may be taller than a shin. Retract this foot
       // along the support plane instead of stretching it up the wall.
-      const reach = 0.21 - 0.135 * curve + 0.017 * fold + p.clearance
+      const reach = 0.21 - (0.135 - 0.084 * smooth(11, 26, speed)) * curve + 0.017 * fold + p.clearance
       for (let j = 0; j < 2 && Math.abs(h - y) > reach + 0.006; j++) {
         const retreat = reach / Math.abs(h - y)
         dx *= retreat

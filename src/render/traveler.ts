@@ -1,4 +1,4 @@
-import type { PerspectiveCamera } from 'three/webgpu'
+import { Vector3, type PerspectiveCamera } from 'three/webgpu'
 import type { V3 } from '../core/math'
 import type { Pose } from '../core/sim'
 import type { World } from '../core/world'
@@ -21,6 +21,10 @@ export class Traveler {
   private readonly hood = new Hood()
   private readonly mantle = new Mantle()
   readonly tips = this.mantle.tips
+  // Local to the heading. The wake follows a different boot position
+  // in each drawing, without changing collision or recorded poses.
+  readonly blade = new Vector3()
+  readonly fingers = new Vector3()
   constructor(
     readonly world: World,
     readonly palette: Pigments,
@@ -38,6 +42,20 @@ export class Traveler {
     for (let i = 0; i < 2; i++) {
       const f = r.limbs[i].foot
       this.palette.soles[i].value.set(f.x, f.z, f.y)
+    }
+    if (p.planing > 0.01) {
+      const shoe = r.limbs[1]
+      this.blade
+        .copy(shoe.ankle3)
+        .addScaledVector(shoe.direction, style === 'sirocco' ? 0.133 : style === 'ibis' ? 0.21 : 0.189)
+      const low = r.limbs[r.limbs[0].hand3.y < r.limbs[1].hand3.y ? 0 : 1]
+      this.fingers
+        .subVectors(low.hand3, low.elbow3)
+        .setLength(style === 'sirocco' ? 0.106 : 0.085)
+        .add(low.hand3)
+    } else {
+      this.blade.set(0, 0, 0)
+      this.fingers.set(0, 4, 0)
     }
     const design = style === 'sirocco' ? 0 : style === 'ibis' ? 1 : 2
     b.begin(design)

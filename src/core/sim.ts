@@ -872,8 +872,10 @@ export class Simulation {
     const rushed = smooth(8, 24, sp)
     let room = smooth(0, 0.48, p.clearance)
     let intercept = 0
-    if (!support && rushed > 0 && p.clearance < 11 + 0.37 * sp && p.airTime > 0.015) {
-      const t = 0.137
+    if (rushed > 0 && p.clearance < 11 + 0.37 * sp && (support || p.airTime > 0.015)) {
+      // An edge can hit a bank while both boots are planted. Look
+      // along the current tangent before it lifts into a jump.
+      const t = support ? 0.102 : 0.137
       const x = p.x + t * v.x
       const z = p.z + t * v.z
       const arc = p.y + t * (v.y - 0.5 * t * s.gravity)
@@ -881,7 +883,11 @@ export class Simulation {
       room = Math.min(room, 1 - rushed * smooth(0.49, -0.09, gap))
       // If the bank rises to chest height, lead with the shoulder
       // before contact. A level landing only needs the boots.
-      intercept = rushed * smooth(0.29, 1.64, -gap + Math.min(0, v.y * t)) * smooth(-0.84, -0.23, p.pitch)
+      intercept =
+        rushed *
+        smooth(0.29, 1.64, -gap + Math.min(0, v.y * t)) *
+        smooth(-0.84, -0.23, p.pitch) *
+        (support ? smooth(0.09, 0.55, -gap / Math.max(0.35, sp * t)) : 1)
     }
     p.legRoom = support ? 0 : approach(p.legRoom, room, room < p.legRoom ? 19 : 14, DT)
     const sinceContact = (this.tick - this.impactTick) * DT
