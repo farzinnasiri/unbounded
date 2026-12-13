@@ -26,7 +26,7 @@ export class Game {
   readonly recorder = new RideRecorder()
   clock = new Clock()
   trial?: Trial
-  rehearsal?: () => Input
+  rehearsal?: { stopAt: number; read: () => Input }
   metrics = new Metrics()
   readonly flags = { ...debugFlags }
   readonly options: Options = { ...preferences }
@@ -270,7 +270,11 @@ export class Game {
       if (this.sim.tick >= this.trial.ticks) return
       this.sim.step(this.trial.input(this.sim.tick), this.options.sensitivity)
     } else {
-      const input = __DEV__ && this.rehearsal ? this.rehearsal() : this.controls.read()
+      const route = __DEV__ ? this.rehearsal : undefined
+      // The last callback can contain several steps, including steps past
+      // a benchmark's endpoint. Do not feed live controls into that tail.
+      if (route && this.sim.tick >= route.stopAt) return
+      const input = route ? route.read() : this.controls.read()
       this.recorder.write(this.sim, input, this.options.sensitivity)
       this.sim.step(input, this.options.sensitivity)
     }
@@ -293,12 +297,18 @@ export class Game {
       const middle = now()
       const s = this.sim
       this.feedback.frame(s)
-      const pose = interpolate(s.previous, s.p, this.clock.alpha, s.frame)
-      this.prepare(pose, (s.tick + this.clock.alpha - 1) * DT, Math.min(0.1, delta * 0.001))
+      const end = __DEV__ && this.rehearsal && s.tick >= this.rehearsal.stopAt
+      const pose = end ? s.p : interpolate(s.previous, s.p, this.clock.alpha, s.frame)
+      this.prepare(
+        pose,
+        (end ? s.tick : s.tick + this.clock.alpha - 1) * DT,
+        Math.min(0.1, delta * 0.001),
+      )
       this.metrics.prepare = now() - middle
       this.draw()
       if (delta > 0)
         this.metrics.append(delta, ticks, middle - start, now() - middle, this.options.adaptive)
+      if (end) this.play(false)
       if (this.trial) {
         this.trial.record(delta, s.tick, this.metrics)
         if (s.tick === this.trial.ticks) {

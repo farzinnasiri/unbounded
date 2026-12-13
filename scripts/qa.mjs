@@ -141,7 +141,7 @@ const timing = async (name) => {
   await api('reset')
   await api('startMetrics')
   const start = Date.now()
-  const last = await api('rehearse', route)
+  const last = await api('rehearse', route, { pauseAtEnd: true })
   // The HUD retains a moving 1,800-frame trace. Save periodic windows
   // on longer rides without putting browser reads in the render loop.
   const windows = []
@@ -179,7 +179,6 @@ const timing = async (name) => {
     polling: 50,
     timeout: Math.max(30000, seconds * 2200),
   })
-  await api('pause')
   const wallMs = Date.now() - start
   const metrics = await api('metrics')
   const state = await api('state')
@@ -211,6 +210,13 @@ const timing = async (name) => {
     state,
     windows,
   })
+  assert.ok(state.suspended, 'The display loop did not stop at the scheduled tick')
+  assert.equal(state.tick, last)
+  if (planned) {
+    assert.equal(state.tick, planned.ticks)
+    assert.equal(state.distance, planned.distance)
+    assert.deepEqual(state.pose, planned.finalPose)
+  }
 }
 // The unmodified page, real display loop and actual DOM touch dispatch.
 // This recording intentionally includes loading, the HUD and the switch.
@@ -1501,6 +1507,18 @@ try {
         const capture = await api('capture')
         assert.match(capture, /^data:image\/png;base64,/)
         if (family === 'salt') await landing(initial.world)
+        // Force a final single tick on the usual two-tick display loop.
+        // Poll slowly so an accidental return to live input cannot hide.
+        await api('reset')
+        const stop = await api('rehearse', [{ ticks: 29, input: { drive: 0.5, tune: 0.61 } }], {
+          pauseAtEnd: true,
+        })
+        await page.waitForFunction((t) => globalThis.__unbounded.state().tick >= t, stop, {
+          polling: 100,
+        })
+        const stopped = await api('state')
+        assert.ok(stopped.suspended)
+        assert.equal(stopped.tick, stop)
       }
     }
   }

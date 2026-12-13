@@ -153,7 +153,7 @@ export class Landscape {
     this.traveler.update(p, wind, sim.n, time, cam, o.traveler)
     this.impressions.update(trace.marks, p.x, p.z, time, this.traveler, p.clearance)
     this.passage.tracks.update(trace, time, this.traveler.tips, p)
-    this.passage.flecks.update(p, trace, time, wind, o.reducedMotion || !!this.camera.manual)
+    this.passage.flecks.update(p, sim, time, o.reducedMotion || !!this.camera.manual)
   }
   private mirror(enabled: boolean) {
     const c = this.camera.lens

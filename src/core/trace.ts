@@ -5,7 +5,7 @@ import type { V3 } from './math'
 import type { Surface } from './surface'
 import type { Pose } from './sim'
 import type { Environment } from './world'
-import { print, setFeet, skin } from './stance'
+import { print, setFeet, skin, wallFold } from './stance'
 
 // Traversal history lives in simulation time. A replay, a 30 Hz render and
 // a 120 Hz screen leave the same track. No object is created on a tick.
@@ -37,6 +37,7 @@ function stamp() {
     tune: 0,
     retune: 0,
     fabric: 0,
+    folded: 0,
     left: 0,
     right: 0,
     lead: 0,
@@ -73,7 +74,9 @@ export class Trace {
     const before = this.count ? this.ago(0).tune : p.tune
     s.tune = p.tune
     s.retune = smooth(0.0007, 0.021, Math.abs(p.tune - before))
-    s.fabric = p.airborneBlend * p.spread
+    s.folded = wallFold(p, normal)
+    const unfurled = 1 - s.folded
+    s.fabric = p.airborneBlend * p.spread * unfurled
     this.head = (this.head + 1) % HISTORY
     this.count = Math.min(this.count + 1, HISTORY)
     s.x = p.x
@@ -117,6 +120,7 @@ export class Trace {
     s.lead = 0.5 * ((s.b.x - s.a.x) * s.dz - (s.b.z - s.a.z) * s.dx)
     s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) * smooth(0.57, 0.84, normal.y) : 0
     s.wing =
+      unfurled *
       (1 - s.swim) *
       p.airborneBlend *
       clamp(p.spread * 1.18) *

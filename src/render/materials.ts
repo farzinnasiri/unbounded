@@ -439,6 +439,20 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let furrowLight=mix(vec3f(.997,.956,.762),vec3f(.951,1.,1.),snow+frozen+water);
   c=mix(c,scratchColor,print.x*(.65+.24*seam-.18*snow));
   c=mix(c,furrowLight*(1.-.24*shadow),print.y*(.23+.14*grainIce+.54*snow-.108*frozen));
+  // A close pass needs a length reference. Follow the same folded beds
+  // as the distant strata and expose alternating faces of the chipped lip.
+  let ledge=p.y*.219+dot(p.xz,vec2f(.021,-.029))+1.11*pigment+.54*slip+.19*knot+.071*dry;
+  let bandAA=min(.081,fwidth(ledge));
+  let flake=fract(ledge)-.5;
+  let fresh=1.-smoothstep(.032,.15+bandAA,abs(flake-.026));
+  let planeFace=smoothstep(-.07,.129,slip+.67*knot+.155*chip-.05*brush+.13*flake);
+  let flaking=clamp(.45+2.6*slip+1.3*knot+.79*chip,.0,1.);
+  let sand=vec3f(.52,.81,.82)*(.74+.26*soleil);
+  let strata=mix(c*vec3f(.43,.64,.78),c*1.14+vec3f(.0,.052,.044),planeFace);
+  let shelf=step(.024,flake)*fresh*(.38+.62*flaking);
+  let chipped=mix(strata*(1.-.41*fresh),sand,shelf*.53);
+  let nearRock=(1.-smoothstep(.24,.69,n.y))*(1.-smoothstep(15.,61.,dist));
+  c=mix(c,chipped,nearRock*(.44+.17*loom)*(1.-magma));
   // A receiver on any slope shares the projected silhouette of the live
   // drawn mesh. Two shorter-range probes retain contact in deep shade.
   let rel=p.xz-scout.xy;
@@ -452,6 +466,9 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
       let contactL=exp(-dot(a1,a1)*48.-8.*abs(leftSole.z-p.y));
       let contactR=exp(-dot(a2,a2)*48.-8.*abs(rightSole.z-p.y));
       occlude=.35*exp(-dot(rel,rel)*5.5-2.8*abs(gap))+.93*max(contactL,contactR);
+      // A shoulder can brush a cliff that never supports a sole.
+      let shoulder=gap+.71;
+      occlude+=.64*(1.-smoothstep(.2,.72,n.y))*exp(-2.87*dot(rel,rel)-2.15*shoulder*shoulder);
     }
     let attenuation=smoothstep(-.08,.16,sun.y)*smoothstep(-1.93,-1.47,gap)*
       (1.-smoothstep(15.,34.,gap))/(1.+max(0.,gap)*.152);

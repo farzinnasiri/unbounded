@@ -135,7 +135,7 @@ export function attachProbe(game: Game) {
     },
     // Play in real time through the ordinary display loop. Inputs expire
     // on simulation ticks, so the route is identical across refresh rates.
-    rehearse: (route: Segment[]) => {
+    rehearse: (route: Segment[], { pauseAtEnd = false } = {}) => {
       let tune = game.controls.input.tune
       let tick = game.sim.tick,
         index = 0
@@ -145,7 +145,7 @@ export function attachProbe(game: Game) {
         tune = input?.tune ?? tune
         return { until: tick, input: { drive: 0, steer: 0, brake: false, ...input, tune } }
       })
-      game.rehearsal = () => {
+      const read = () => {
         if (index < steps.length && game.sim.tick >= steps[index].until) index++
         if (index === steps.length) {
           game.rehearsal = undefined
@@ -158,6 +158,9 @@ export function attachProbe(game: Game) {
         }
         return input
       }
+      // Interactive rehearsal returns to the player. A timing run must
+      // pause inside the loop, before the next browser poll can arrive.
+      game.rehearsal = { read, stopAt: pauseAtEnd ? tick : Infinity }
       game.play(true)
       return tick
     },

@@ -23,6 +23,7 @@ export class ChaseCamera {
   private roll = 0
   private lift = 0
   private boom = 0
+  private sidelong = 0
   private readonly archCamera = new ArchCamera()
   private dive = 0
   private readonly ground = { x: 0, y: 1, z: 0 }
@@ -33,7 +34,7 @@ export class ChaseCamera {
     this.manual = null
     this.held = false
     this.orbitYaw = this.orbitPitch = this.delay = 0
-    this.lift = 0
+    this.lift = this.sidelong = 0
     this.archCamera.reset()
   }
   look(yaw: number, pitch: number, held: boolean) {
@@ -41,6 +42,33 @@ export class ChaseCamera {
     this.delay = 0.69
     this.orbitYaw = angle(this.orbitYaw + yaw)
     this.orbitPitch = clamp(this.orbitPitch + pitch, -1.11, 1.1)
+  }
+  // A full-speed approach into a tall face can fill the portrait with
+  // rock. Let the cross-slope part of the actual flight pick the open
+  // side. This changes only the lens, never steering or velocity.
+  private alongFace(world: Environment, p: Pose, heading: number, desired: number) {
+    const pace = Math.hypot(p.vx, p.vz)
+    if (pace < 5 || p.airTime < 0.25 || p.immersion > 0.1) return 0
+    const fx = p.vx / pace,
+      fz = p.vz / pace
+    let low = 0,
+      high = Math.min(35, pace * 1.55)
+    if (world.height(p.x + high * fx, p.z + high * fz) < p.y + 3.2) return 0
+    for (let i = 0; i < 4; i++) {
+      const t = (low + high) * 0.5
+      if (world.height(p.x + fx * t, p.z + fz * t) > p.y + 1.2) high = t
+      else low = t
+    }
+    const n = world.normal(p.x + high * fx, p.z + high * fz, this.ground)
+    const inward = -(fx * n.x + fz * n.z)
+    const cross = fx * n.z - fz * n.x
+    const weight =
+      smooth(0.52, 0.24, n.y) *
+      smooth(0.19, 0.66, inward) *
+      smooth(0.06, 0.315, Math.abs(cross)) *
+      smooth(1.55, 0.42, high / pace)
+    const contour = heading + Math.sign(cross) * Math.atan2(inward, Math.abs(cross))
+    return weight * clamp(angle(contour - desired), -1.34, 1.34)
   }
   update(world: Environment, p: Pose, o: Options, dt: number, aspect: number) {
     const c = this.lens
@@ -71,7 +99,16 @@ export class ChaseCamera {
     const rush = reduced ? 0 : clamp(p.surge, -1, 1)
     const heading = Math.atan2(p.vx, -p.vz)
     const drift = clamp(angle(heading - p.yaw), -0.8, 0.8) * smooth(1, 10, Math.hypot(p.vx, p.vz))
-    const desired = p.yaw + drift * mix(0.48, 0.25, wing)
+    const trailYaw = p.yaw + drift * mix(0.48, 0.25, wing)
+    const aheadYaw =
+      !reduced && !this.held && flight > 0.63 ? this.alongFace(world, p, heading, trailYaw) : 0
+    // Keep looking past the impact while the body redirects itself.
+    this.sidelong = follow(
+      this.sidelong,
+      aheadYaw,
+      Math.abs(aheadYaw) > Math.abs(this.sidelong) ? 8.5 : 1.65,
+    )
+    const desired = trailYaw + this.sidelong
     const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
     const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
     const advance = clamp(orbit, -limit, limit)

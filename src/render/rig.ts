@@ -3,7 +3,7 @@ import type { Attire } from '../core/config'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
 import { speed, type Pose } from '../core/sim'
-import { print, setFeet } from '../core/stance'
+import { print, setFeet, wallFold } from '../core/stance'
 
 // Positions in the rig are in metres, relative to the rider. X is right,
 // Y is up, and Z is aft. Project once per joint to place the brush strokes.
@@ -114,7 +114,7 @@ export class Rig {
     const gap = world.arches?.gap(p.x, p.y + 1.63, p.z, facingRock) ?? Infinity
     const pressure = smooth(0.85, 0, gap)
     const duck = pressure * Math.max(0, -facingRock.y)
-    const slopeBrace = smooth(0.82, 0.31, n.y) * smooth(1.05, 0.06, p.clearance)
+    const slopeBrace = wallFold(p, n)
     const wall = (this.wall = Math.max(slopeBrace, pressure))
     const flight = p.airborneBlend
     const glide = (this.glide = flight * mix(world.wing, 1, p.immersion) * (1 - wall * 0.87))
@@ -164,7 +164,7 @@ export class Rig {
     // Cloth follows through a landing. The soles have to hit the marks
     // on contact, including when a rising slope catches a level glide.
     const closing = -(p.vx * n.x + p.vy * n.y + p.vz * n.z)
-    const free = smooth(0, 0.18, p.clearance / Math.max(2, closing / Math.max(0.35, n.y)))
+    const free = smooth(0, 0.18, (p.clearance * n.y) / Math.max(1.8, closing))
     const trailing = free * glide
     const loaded = (1 - p.flare * 0.91) * clear
     const stretch =
@@ -194,8 +194,14 @@ export class Rig {
       0.064 * transfer +
       rest * 0.011 * Math.sin(time * 0.77 + runner)
     const bank = lean * (0.32 + 0.34 * sprint + 0.47 * glide)
-    const repelX = slopeBrace * n.x + pressure * facingRock.x
-    const repelZ = slopeBrace * n.z + pressure * facingRock.z
+    // In a narrow cut the downhill normal can point straight into the
+    // opposite bank. Keep the wing folded but mind the room for the lean.
+    const recoil =
+      slopeBrace > 0
+        ? slopeBrace * smooth(1.45, 0.12, world.height(p.x + 0.54 * n.x, p.z + 0.54 * n.z) - p.y)
+        : 0
+    const repelX = recoil * n.x + pressure * facingRock.x
+    const repelZ = recoil * n.z + pressure * facingRock.z
     const braceX = repelX * cy + repelZ * sy,
       braceZ = repelZ * cy - repelX * sy
     const hx =

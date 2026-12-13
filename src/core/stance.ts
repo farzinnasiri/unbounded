@@ -22,6 +22,17 @@ export function skin(w: Environment, x: number, z: number, fromY?: number) {
   return w.height(x0 + PITCH, z0 + PITCH) * (u + v - 1) + b * (1 - v) + c * (1 - u)
 }
 
+// Clearance is vertical. Near a steep face the space available to the
+// shoulders is its projection onto the surface normal. Bring the hands in
+// ahead of impact, then let the wing open as the body moves away again.
+export function wallFold(p: Pose, n: V3) {
+  if (n.y >= 0.82) return 0
+  const gap = p.clearance * n.y
+  const closing = -(p.vx * n.x + p.vy * n.y + p.vz * n.z)
+  const reach = 1.38 + clamp(0.105 * closing, 0, 1.8)
+  return smooth(0.82, 0.31, n.y) * smooth(reach, 0.19, gap)
+}
+
 export function print() {
   return { x: 0, y: 0, z: 0, lift: 0 }
 }

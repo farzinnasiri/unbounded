@@ -13,7 +13,7 @@ import {
 import { attribute, cameraWorldMatrix, positionGeometry, uniform, screenUV, varying } from 'three/tsl'
 import { type Trace, HISTORY, span, TRACE_TICKS } from '../core/trace'
 import type { World } from '../core/world'
-import { DT, type Pose } from '../core/sim'
+import { DT, type Pose, type Simulation } from '../core/sim'
 import { hash, mix, smooth, clamp, type V3 } from '../core/math'
 import { noiseCode, shader, type Pigments } from './materials'
 
@@ -172,8 +172,10 @@ export class Tracks {
         // Advect its sampled displacement with the same gust as the cloak.
         const tip = tips[side < 0 ? 0 : 1],
           drift = age * 0.48
-        const local = side * 1.94 + 0.34 * s.bank,
-          origin = side * 1.94 + 0.34 * src.bank
+        // The hand moves inboard at a wall. Leave the old vortices
+        // at their wider launch spacing instead of dragging them in too.
+        const local = side * (1.94 - 1.49 * s.folded) + 0.34 * s.bank,
+          origin = side * (1.94 - 1.49 * src.folded) + 0.34 * src.bank
         const fx = tip.x + (s.x - src.x) + local * s.sx - origin * src.sx + s.wx * drift
         const fy = tip.y + (s.y - src.y) - (s.bank - src.bank) * side * 0.83 + s.wy * drift
         const fz = tip.z + (s.z - src.z) + local * s.sz - origin * src.sz + s.wz * drift
@@ -242,6 +244,15 @@ const dustCode = `
 fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
   let streak=step(1.5,style.x);
   let fire=clamp(style.x-2.*streak,0.,1.);
+  if(style.x< -3.5){
+    let tilt=(style.x+4.5)*1.6;
+    let u=q+vec2f(tilt*q.y,-tilt*q.x*.61);
+    let wedge=1.48*abs(u.x+.17*u.y)+max(-u.y*.79,.42*u.y);
+    let rim=1.-smoothstep(.71,.95,max(wedge,u.y));
+    let cut=smoothstep(-.05,.08,u.x-.42*u.y+.07);
+    let splinter=mix(vec3f(.036,.122,.167),vec3f(.983,.773,.426),cut);
+    return vec4f(splinter*(.58+.58*climate.y),rim*alpha);
+  }
   if(style.x< -2.5){
     let u=q*vec2f(.98,1.05);
     let r=length(u);
@@ -271,13 +282,15 @@ fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
 `
 const nearCount = 228
 // Two glints, at most ten spray grains, two loose plumes per sample.
-const motes = 26 * 14 + 228 + nearCount
+const chips = 46
+const motes = 26 * 14 + 228 + nearCount + chips
 class Flecks {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly centers = new Float32Array(motes * 4)
   private readonly styles = new Float32Array(motes * 2)
   private count = 0
   private readonly cloud = new Float32Array(228 * 4)
+  private readonly impactNormal = { x: 0, y: 1, z: 0 }
   private readonly velocity = uniform(new Vector4())
   private readonly flow = uniform(new Vector4())
   constructor(
@@ -313,7 +326,8 @@ class Flecks {
     )
     this.mesh = new Mesh(g, m)
     this.mesh.frustumCulled = false
-    this.mesh.renderOrder = 5
+    // A burst against the wall must stay behind the traveler.
+    this.mesh.renderOrder = 3.5
     const fire = 3 - world.glacial
     for (let i = 0; i < nearCount; i++) {
       const n = Math.imul(i + 1, 0x7359a) ^ world.spec.seed
@@ -339,8 +353,45 @@ class Flecks {
     this.styles[i * 2] = type
     this.styles[i * 2 + 1] = opacity
   }
-  update(p: Pose, trace: Trace, time: number, wind: V3, reducedMotion: boolean) {
+  // A steep impact can leave the feet airborne throughout. Emit once
+  // from the collision point, even when the body has already bounced.
+  private scatter(sim: Simulation, time: number, reduced: boolean) {
+    const age = time - sim.impactTick * DT
+    const hit = sim.impactPosition
+    if (age < 0 || age > 0.54 || sim.impactSpeed < 1.6 || hit.y < this.world.sea) return
+    const n = this.impactNormal
+    const gap = this.world.arches?.gap(hit.x, hit.y, hit.z, n)
+    if (gap === undefined || Math.abs(gap) > 0.09) this.world.normal(hit.x, hit.z, n, hit.y)
+    if (n.y > 0.61) return
+    const blow = smooth(1.6, 12, sim.impactSpeed) * (reduced ? 0.46 : 1)
+    const seed = this.world.spec.seed ^ Math.imul(sim.impactTick, 0x7f4a7c15)
+    const count = 6 + Math.floor((chips - 6) * blow)
+    for (let k = 0; k < count; k++) {
+      const sample = hash(seed + 83 * k)
+      const u = (sample & 1023) / 1024,
+        v = ((sample >>> 10) & 1023) / 1024,
+        f = ((sample >>> 20) & 1023) / 1024
+      const dust = k % 5 === 0
+      const flight = age * (1.1 + 4.9 * blow) * (dust ? 0.72 : 1)
+      const across = (u - 0.5) * (0.63 + 3.09 * flight)
+      const out = 0.06 + flight * (0.13 + 0.56 * f)
+      const drift = age * age * (dust ? 0.62 : 0.17)
+      const rise = flight * (1.16 * v - 0.22) - 0.5 * this.world.spec.gravity * age * age
+      const alpha = (1 - smooth(0.06, 0.28 + f * 0.26, age)) * (0.35 + 0.65 * blow)
+      this.put(
+        hit.x + n.x * out - n.z * across + sim.wind.x * drift,
+        hit.y + 0.065 + n.y * out + rise + sim.wind.y * drift,
+        hit.z + n.z * out + n.x * across + sim.wind.z * drift,
+        dust ? 0.092 + 0.72 * age : 0.023 + f * 0.075,
+        dust ? -1 : -4 - u,
+        alpha * (dust ? 0.36 : 1),
+      )
+    }
+  }
+  update(p: Pose, sim: Simulation, time: number, reducedMotion: boolean) {
+    const { trace, wind } = sim
     this.count = nearCount
+    this.scatter(sim, time, reducedMotion)
     const loom = 1 - this.world.glacial
     const seed = this.world.spec.seed
     for (let i = 0; i < Math.min(trace.count, 26); i++) {

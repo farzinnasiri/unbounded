@@ -13,6 +13,81 @@ import { makeRider } from '../scripts/roam'
 import { v3 } from '../src/core/math'
 
 describe('portrait view on steep approaches', () => {
+  it('folds the wing before a cliff touch and stays clear while pushing away', () => {
+    // At 831.3 s of the 20-minute Wind Loom route this bank has a grade
+    // of about 9:1. Altitude under the boots can increase by four metres
+    // while the shoulder is still within half a metre of the same wall.
+    const w = new World(defaults.wind)
+    const start = { x: -2634.378, y: 69.704, z: 743.45, yaw: 1.1185 }
+    const sim = new Simulation(w, start, 0.826)
+    sim.place(start, v3(10.807, -5.97, -1.893))
+    Object.assign(sim.p, { airborneBlend: 1, airTime: 12.75, spread: 0.836, pitch: -0.497, roll: -0.194 })
+    const camera = new ChaseCamera()
+    const rig = new Rig()
+    const joint = new Vector3()
+    let last = 0,
+      fastest = 0,
+      closest = Infinity,
+      tight = 0,
+      after = 0
+    const input = { steer: -0.491, drive: 0.02, brake: false, tune: 0.701 }
+    for (let i = 0; i < 80; i++) {
+      sim.step(input)
+      sim.step(input)
+      const { p, n } = sim
+      camera.update(w, p, preferences, 1 / 60, 402 / 874)
+      for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+        rig.pose(w, p, sim.wind, n, sim.tick * DT, camera.lens, style)
+        for (const q of [rig.head, rig.chest, rig.pelvis]) {
+          rig.worldPoint(joint, p, q.x, q.y, q.z)
+          const gap = (joint.y - w.height(joint.x, joint.z)) * n.y
+          closest = Math.min(closest, gap)
+        }
+      }
+      if (i) fastest = Math.max(fastest, Math.abs(last - rig.fold))
+      last = rig.fold
+      if (p.clearance * n.y < 0.28) {
+        tight++
+        expect(rig.fold).toBeLessThan(0.23)
+        expect(sim.trace.ago(0).wing).toBeLessThan(0.05)
+      }
+      if (sim.impactTick > 0) after = Math.max(after, rig.fold)
+    }
+    expect(sim.impactSpeed).toBeGreaterThan(7)
+    expect(closest).toBeGreaterThan(0.12)
+    expect(tight).toBeGreaterThan(5)
+    expect(fastest).toBeLessThan(0.17)
+    expect(after).toBeGreaterThan(0.75)
+  })
+  it('makes room for the head when the opposite ice bank is within half a metre', () => {
+    const w = new World(synthesize(40))
+    // At 1106.17 s the normal below the left boot points into another
+    // wall. Both shoulders should stay in the narrow gap between faces.
+    const pos = { x: -33.59006, y: 15.2551, z: 606.63193, yaw: -1.80617 }
+    const s = new Simulation(w, pos, 0.577)
+    s.place(pos, v3(-3.17, -12.14, -1.68))
+    Object.assign(s.p, {
+      airTime: 4.84,
+      airborneBlend: 1,
+      roll: 0.108,
+      landing: 0.547,
+      turn: 0.279,
+      pitch: -1.296,
+    })
+    const n = v3(-0.731, 0.369, -0.574)
+    const c = new ChaseCamera(),
+      rig = new Rig(),
+      q = new Vector3()
+    c.update(w, s.p, preferences, 1 / 60, 402 / 874)
+    for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+      rig.pose(w, s.p, s.wind, n, 1106.18, c.lens, style)
+      expect(rig.wall).toBeGreaterThan(0.9)
+      for (const joint of [rig.head, rig.chest, rig.pelvis]) {
+        rig.worldPoint(q, s.p, joint.x, joint.y, joint.z)
+        expect(q.y - w.height(q.x, q.z)).toBeGreaterThan(0.5)
+      }
+    }
+  })
   it('tucks the upper body clear of the arch pier even when the boots fit underneath', () => {
     const w = new World(defaults.salt)
     const sim = new Simulation(w, w.launch(), 0.38)

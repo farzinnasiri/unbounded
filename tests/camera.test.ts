@@ -33,6 +33,40 @@ describe('chase camera', () => {
     frame()
     expect(Math.abs(angle(bearing() - s.p.yaw))).toBeLessThan(0.02)
   })
+  it('looks along the incoming cliff without overriding a held bearing or reduced motion', () => {
+    const world: Environment = {
+      spec: defaults.wind,
+      height: (x) => Math.max(0, 10 * x),
+      grip: () => 0.1,
+      normal: (x, _z, n) => unit(set(n, x > 0 ? -10 : 0, 1, 0)),
+      windAt: (_x, _y, _z, v) => set(v, 0, 0, 0),
+    }
+    const yaw = Math.atan2(12, -5)
+    const p = new Simulation(world, { x: -20, y: 10, z: 0, yaw }).p
+    Object.assign(p, { airTime: 3, airborneBlend: 1, spread: 0.86, vx: 12, vz: 5 })
+    const follow = new ChaseCamera(),
+      manual = new ChaseCamera(),
+      quiet = new ChaseCamera()
+    const reduced = { ...preferences, reducedMotion: true }
+    const bearing = (c: ChaseCamera) => Math.atan2(p.x - c.lens.position.x, c.lens.position.z - p.z)
+    let prior = yaw
+    for (let i = 0; i <= 104; ++i) {
+      p.x = -20 + (12 * i) / 60
+      p.z = (5 * i) / 60
+      p.clearance = p.y - world.height(p.x, p.z)
+      follow.update(world, p, preferences, 1 / 60, 402 / 874)
+      manual.update(world, p, preferences, 1 / 60, 402 / 874)
+      quiet.update(world, p, reduced, 1 / 60, 402 / 874)
+      if (i === 0) manual.look(-0.45, 0.04, true)
+      else {
+        expect(angle(bearing(manual) - yaw)).toBeCloseTo(-0.45, 4)
+        expect(Math.abs(angle(bearing(follow) - prior))).toBeLessThan(0.026)
+      }
+      expect(angle(bearing(quiet) - yaw)).toBeCloseTo(0, 4)
+      prior = bearing(follow)
+    }
+    expect(angle(prior - yaw)).toBeGreaterThan(0.75)
+  })
   it('sees through the first inside turn on the steep shelf in sea 49', () => {
     // Preserve this earlier launch even if the preferred spawning depth changes.
     const w = new World(synthesize(49))
