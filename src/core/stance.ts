@@ -10,6 +10,13 @@ export const PITCH = 0.15625
 export const STRIDE_LENGTH = 1.56
 const RUN_SUPPORT = 0.134
 
+// The legs follow distance across the support plane. A vertical impulse
+// must not suddenly select the sprint pose for a standing hop.
+export function strideSpeed(p: Pose, n: V3) {
+  const uphill = -(p.vx * n.x + p.vz * n.z) / Math.max(0.45, n.y)
+  return hypot(p.vx, p.vz, uphill)
+}
+
 export function gaitLength(run: number) {
   return STRIDE_LENGTH + 1.57 * run
 }
@@ -55,7 +62,7 @@ export type Print = ReturnType<typeof print>
 export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Print) {
   const cy = cos(p.yaw),
     sy = sin(p.yaw)
-  const speed = hypot(p.vx, p.vy, p.vz)
+  const speed = strideSpeed(p, n)
   const ground = 1 - p.airborneBlend
   const run = p.run * ground
   const curve = smooth(2.2, 12, speed) * ground * (1 - smooth(0, 0.282, run))

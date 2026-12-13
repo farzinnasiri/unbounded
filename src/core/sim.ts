@@ -81,6 +81,7 @@ export type Pose = {
   palmY: number
   palmZ: number
   cloth: number
+  settled: number
   landing: number
   airTime: number
   // Jump edge, recovery and grace intervals live in the recorded state.
@@ -134,6 +135,7 @@ function pose(spawn: Launch, tune: number): Pose {
     palmY: 0,
     palmZ: 0,
     cloth: 0,
+    settled: 0,
     landing: 0,
     airTime: 0,
   }
@@ -188,6 +190,7 @@ const poseKeys = [
   'palmY',
   'palmZ',
   'cloth',
+  'settled',
   'landing',
   'airTime',
   'pressed',
@@ -837,6 +840,10 @@ export class Simulation {
           smooth(0.55, 0.86, n.y)
         : 0
     p.run = approach(p.run, running, running > p.run ? 16 : 12, DT)
+    // Let gestures finish across a few ticks when movement takes over.
+    // The animation weight never gates steering or a new impulse.
+    const still = support && sp < 0.39 && Math.abs(drive) < 0.09 && !input.burst && !input.jump
+    p.settled = clamp(p.settled + (still ? 1.18 : -6.5) * DT)
     if (support) p.gait += Math.min(0.19, stride * ((2 * Math.PI) / gaitLength(p.run)))
     if (!input.burst) recoverCharge(p, this.wind, sp, tissue)
     this.distance += hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)

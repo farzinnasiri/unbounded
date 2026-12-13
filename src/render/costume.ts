@@ -157,7 +157,7 @@ export function wrap(b: Ink, r: Rig, style: Attire) {
         0.037 * edge * edge * (1 - t)
       const rib = 1 - smooth(0.063, 0.224 + 0.05 * runner, Math.abs(side))
       z = Math.max(z, (0.066 + 0.147 * rib) * smooth(0.14, 0.02, Math.abs(0.168 - length) - 0.12))
-      const px = neck.x + side + dx * length
+      let px = neck.x + side + dx * length
       let py =
         neck.y +
         dy * length +
@@ -180,6 +180,12 @@ export function wrap(b: Ink, r: Rig, style: Attire) {
         const wrist = arm.hand3
         const reach = clamp(neck.z - wrist.z - 0.079, 0, 0.49) * span * lift
         py += reach * 0.18
+        if (r.hold > 0 && u > 0) {
+          const pin = r.hold * smooth(0.0, 0.79, u) * smooth(0.09, 0.92, t)
+          px = mix(px, wrist.x + 0.041 * (u - 0.92), pin)
+          py = mix(py, neck.y + (wrist.y - neck.y) * t + 0.051 * (1 - u), pin)
+          pz = mix(pz, wrist.z - 0.088 + 0.24 * (u - 0.89) + 0.03 * (1 - t), pin)
+        }
         pz -= reach * 0.89
         const knee = arm.knee3
         const gap = smooth(0.36, 0.03, Math.abs(px - knee.x)) * smooth(0.32, 0.08, Math.abs(py - knee.y))
@@ -243,8 +249,8 @@ export function collar(b: Ink, r: Rig, style: Attire) {
     b.join(neckband.length)
   }
   if (runner) {
-    const s = r.limbs[1].shoulder3
-    const q = r.project(r.front, s.x - 0.05, s.y + 0.012 - slope * 0.166, s.z - 0.166 * rise)
+    const s = r.clasp
+    const q = r.project(r.front, s.x, s.y, s.z)
     b.layer(q, undefined, 0.021)
     b.oval(q.x, q.y, 0.048, 0.045, ash, 7)
     b.leaf(
@@ -574,60 +580,6 @@ function hat(b: Ink, r: Rig) {
     )
   }
   ear(b, r, true)
-}
-
-const brim = Array.from({ length: 41 }, (_, i) => {
-  const phi = (2 * Math.PI * i) / 40
-  const x = Math.cos(phi),
-    z = Math.sin(phi)
-  const tip = Math.max(0, -0.85 * x - 0.52 * z) ** 4
-  const sweep = 0.396 + 0.131 * tip + 0.021 * z
-  return { x: x * sweep, z: z * sweep, tip, grain: Math.sin(3 * phi + 0.22) }
-})
-// The brim is a swept oval cut longer on the wearer's left. Both the
-// dark underside and the leading point rotate with the head, not the lens.
-function brimAndPin(b: Ink, r: Rig) {
-  const center = r.head
-  const air = r.action.dive
-  const slope = 0.136 + 0.023 * Math.sin(0.71 * r.phase) + 0.33 * r.lean + 0.16 * r.glance
-  const sn = Math.sin(r.glance),
-    cs = Math.cos(r.glance)
-  const hatPitch = clamp(Math.atan2(r.chest.z - r.head.z, r.head.y - r.chest.y), 0, 2.38)
-  const tilt = mix(0.045 + 0.31 * hatPitch, hatPitch, 0.64 * air + 0.37 * r.action.swim)
-  const cp = Math.cos(tilt),
-    sp = Math.sin(tilt)
-  const roll = Math.cos(slope),
-    lean = Math.sin(slope)
-  b.layer(r.brow)
-  b.start()
-  for (let j = 0; j <= 4; j++) {
-    // The thin ink lip separates a bright cone from its underside.
-    const radius = j === 0 || j === 4 ? 0 : j === 3 ? 0.79 : 1
-    for (const cut of brim) {
-      const along = cut.x * radius,
-        aft = cut.z * radius
-      const top = j === 0 ? 0.078 : j === 4 ? 0.209 : j === 3 ? 0.123 : j === 1 ? 0.071 : 0.086
-      const h = top - radius * (0.054 * cut.tip + 0.012 * cut.grain)
-      const right = along * roll + h * lean
-      const rise = h * roll - along * lean
-      const forward = aft * cp - rise * sp
-      const q = r.project(
-        r.front,
-        center.x + right * cs - forward * sn,
-        center.y + rise * cp + aft * sp,
-        center.z + right * sn + forward * cs,
-      )
-      const shade = cut.x < -0.185 ? 0xf04322 : cut.z < 0 ? 0xaa191f : 0xd8271b
-      const tint =
-        j < 2 ? 0x321321 : j === 2 ? (cut.x < -0.042 ? 0xfe8128 : 0x771526) : j === 4 ? 0xf54122 : shade
-      b.dot(q.x, q.y, tint, 0, -1, q.z)
-      if (j === 4) r.pin.copy(q)
-    }
-    b.join(brim.length)
-  }
-  b.layer(r.pin, undefined, 0.011)
-  b.oval(r.pin.x, r.pin.y, 0.027, 0.026, hide, 8)
-  b.oval(r.pin.x - 0.003, r.pin.y + 0.008, 0.018, 0.016, gold, 6)
 }
 
 function hair(b: Ink, r: Rig) {
@@ -993,5 +945,5 @@ export function portrait(b: Ink, r: Rig, style: Attire, hood: Hood) {
   if (style === 'ibis') hat(b, r)
   else hair(b, r)
   b.turn(head, r.brow, r.headTilt)
-  if (style === 'ibis') brimAndPin(b, r)
+  if (style === 'ibis') r.brim.draw(b, r)
 }

@@ -298,3 +298,30 @@ it('compresses into a sprint and leads the loaded pullout with the wrists', () =
   expect(flare.action.sweepWing).toBeLessThan(0.08)
   expect(flare.limbs[0].hand3.y).toBeGreaterThan(flare.head.y + 0.1)
 })
+
+it('holds the brim and the clasp in world space, then clears both on a jump', () => {
+  const { sim, rig, draw } = stage(new World({ ...defaults.salt, ...flat }), 0, 0)
+  const tip = rig.head.clone()
+  for (let i = 0; i < 343; i++) sim.step(neutral())
+  expect(sim.p.settled).toBe(1)
+  const before = { ...sim.p }
+  for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+    draw(style)
+    expect(rig.hold).toBe(1)
+    expect(rig.look).toBe(1)
+    const arm = rig.limbs[+(style !== 'sirocco')]
+    expect(arm.elbow3.distanceTo(arm.shoulder3)).toBeCloseTo(0.356, 5)
+    expect(arm.elbow3.distanceTo(arm.hand3)).toBeCloseTo(0.356, 5)
+    tip.subVectors(arm.hand3, arm.elbow3).setLength(0.081).add(arm.hand3)
+    if (style === 'ibis') expect(tip.distanceTo(rig.brim.grip)).toBeLessThan(0.001)
+    if (style === 'sirocco') expect(tip.distanceTo(rig.clasp)).toBeLessThan(0.03)
+    if (style === 'kite') expect(arm.hand3.x - rig.chest.x).toBeGreaterThan(0.49)
+  }
+  expect(sim.p).toEqual(before)
+  sim.step({ ...neutral(), jump: true })
+  expect(sim.p.vy).toBeGreaterThan(4)
+  for (let i = 0; i < 20; i++) sim.step(neutral())
+  draw('ibis')
+  expect(rig.hold).toBe(0)
+  expect(rig.look).toBe(0)
+})

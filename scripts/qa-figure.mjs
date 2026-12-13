@@ -13,6 +13,7 @@ export async function inspectFigures({ page, api, defaults, output }) {
   const water = { ...defaults.salt, tide: 26, temperature: 13, wind: 0, relief: 24, undercut: 0 }
   const phases = {
     rest: [defaults.salt, 2.24, [[94, {}]]],
+    survey: [defaults.salt, 2.24, [[343, {}]]],
     portrait: [defaults.salt, 0.883, [[94, {}]]],
     carve: [
       defaults.salt,

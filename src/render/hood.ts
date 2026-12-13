@@ -53,7 +53,7 @@ export class Hood {
       0.69 * Math.atan2(r.pelvis.z - r.chest.z, r.chest.y - r.pelvis.y) -
       0.116 +
       0.09 * Math.sin(r.phase * 0.51)
-    const roll = 0.53 * r.lean + 0.12 * Math.sin(r.phase * 0.48 + 0.37) - 0.08 * r.wind
+    const roll = 0.53 * r.lean + 0.12 * Math.sin(r.phase * 0.48 + 0.37) - 0.08 * r.wind + 0.477 * r.look
     const sn = Math.sin(head),
       cs = Math.cos(head),
       ca = Math.cos(pitch),
@@ -82,8 +82,8 @@ export class Hood {
     this.mark(r, 14, -0.046, -0.158, -0.123)
     this.mark(r, 15, 0.041, -0.189, 0.028)
     const wave = Math.sin(r.phase * 0.99)
-    const dx = -0.312 + 0.079 * r.wind
-    const dy = 0.298 + 0.046 * wave - 0.047 * r.rush
+    const dx = -0.312 + 0.079 * r.wind - 0.053 * r.look
+    const dy = 0.298 + 0.064 * r.look + 0.046 * wave - 0.047 * r.rush
     const dz = 0.19 - 0.087 * r.rush + 0.021 * wave
     this.mark(r, 16, dx, dy, dz)
     this.mark(r, 17, 0.018, 0.14, 0.052)
@@ -118,7 +118,7 @@ export class Hood {
       const x = k ? 0.044 : -0.047,
         y = k ? -0.009 : 0.014
       const w = k ? 0.019 : 0.015,
-        h = (1 - 0.79 * r.blink) * (k ? 0.036 : 0.021)
+        h = (1 - 0.79 * r.blink + 0.244 * r.look) * (k ? 0.036 : 0.021)
       const z = k ? 0.15 : 0.146
       this.mark(r, 21, x - w, y, z)
       this.mark(r, 22, x - 0.005, y + h, z)

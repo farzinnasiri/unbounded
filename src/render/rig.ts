@@ -1,11 +1,12 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu'
+import { Brim } from './brim'
 import { breach, Gesture } from './gesture'
 import type { Attire } from '../core/config'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
-import { speed, type Pose } from '../core/sim'
+import type { Pose } from '../core/sim'
 import { plantTime } from '../core/vault'
-import { print, setFeet, wallFold } from '../core/stance'
+import { print, setFeet, wallFold, strideSpeed } from '../core/stance'
 
 // Positions in the rig are in metres, relative to the rider. X is right,
 // Y is up, and Z is aft. Project once per joint to place the brush strokes.
@@ -66,6 +67,10 @@ class ContactPlane {
 
 export class Rig {
   readonly action = new Gesture()
+  readonly brim = new Brim()
+  readonly clasp = new Vector3()
+  hold = 0
+  look = 0
   readonly limbs = [new Limb(), new Limb()]
   readonly neck = new Vector3()
   readonly brow = new Vector3()
@@ -150,7 +155,7 @@ export class Rig {
     setFeet(world, p, n, a.foot, b.foot)
     const along = (p.vx - w.x) * sy - (p.vz - w.z) * cy
     const cross = (w.x - p.vx) * cy + (w.z - p.vz) * sy
-    const velocity = speed(p)
+    const velocity = strideSpeed(p, n)
     // The support line can pass beneath the rock while a forward lean
     // puts the head through it. Bow under the soffit or set a shoulder
     // against the wall, leaving the planted feet on their actual marks.
@@ -286,10 +291,20 @@ export class Rig {
     const bend = Math.sin(lean)
     const turning = Math.abs(bend)
     const rest = (1 - fast) * (1 - stride) * (1 - flight)
-    // A held edge leads with the gaze. At rest the head turns a little
-    // into the wind while the weight stays on the planted foot.
+    // Watch the air before committing. The wrist leads the head, then
+    // remains at the fastening through the weight shift. Every beat comes
+    // from recorded simulation time, including on an instantaneous seek.
+    const beat = (time + 0.31 * Math.sin(time * 0.49) + 0.44 * Math.sin(time * 0.17) + 0.18 * gust) % 12.7
+    const ready = smooth(0, 1, p.settled) * (1 - wall) * (1 - vault) * (1 - flight)
+    const hold = (this.hold = ready * smooth(1.81, 2.52, beat) * smooth(4.62, 3.98, beat))
+    const look = (this.look = ready * smooth(2.42, 2.98, beat) * smooth(4.09, 3.66, beat))
+    const listen = kite * look
     const gaze = 0.3 * Math.sin(time * 0.69 + 1.4 * runner) + 0.145 * Math.sin(time * 1.43) + 0.17 * wind
-    const glance = (this.glance = rest * gaze + 0.37 * p.turn + 0.095 * p.carveLoad)
+    const glance = (this.glance =
+      rest * gaze +
+      0.37 * p.turn +
+      0.095 * p.carveLoad +
+      look * (0.235 * runner + 0.44 * ibis - 0.37 * kite - 0.27 * wind))
     const sn = Math.sin(glance),
       cs = Math.cos(glance)
     this.faceSide = this.side * cs + this.view * sn
@@ -319,6 +334,7 @@ export class Rig {
       (0.39 - 0.143 * kite) * glide * bend -
       0.071 * runner * dive +
       sway +
+      look * (0.121 * runner - 0.068 * ibis + 0.048 * kite) +
       0.183 * braceX
     const hz =
       -0.131 * press + 0.009 + 0.1 * sprint + 0.106 * sit + 0.137 * glide + 0.183 * braceZ - 0.058 * run
@@ -326,6 +342,7 @@ export class Rig {
     let hy =
       1.048 +
       breath -
+      0.036 * listen -
       (0.135 - hipSet * 0.52) * sprint -
       (0.133 - hipSet) * sit -
       0.14 * turning -
@@ -422,6 +439,7 @@ export class Rig {
     // both edge changes and the release of a loaded turn.
     const looseTip =
       0.024 +
+      look * (0.121 * kite - 0.065 * ibis - 0.081 * runner) +
       (0.263 - hipSet) * sprint +
       0.15 * sit +
       0.137 * blade +
@@ -441,7 +459,11 @@ export class Rig {
     )
     const spine = this.delta
       .set(
-        (0.6 + 0.14 * runner - 0.19 * ibis) * bend + act.windup + 0.39 * braceX + 0.038 * rest,
+        (0.6 + 0.14 * runner - 0.19 * ibis) * bend +
+          act.windup +
+          0.39 * braceX +
+          0.038 * rest +
+          look * (0.273 * kite - 0.1 * runner + 0.048 * ibis),
         Math.cos(lean) * Math.cos(tip),
         -Math.sin(tip) + 0.43 * braceZ * (1 - vault),
       )
@@ -459,7 +481,7 @@ export class Rig {
       0.058 * race +
       0.092 * ibis * dive -
       0.026 * runner * dive
-    this.head.z -= 0.043 + 0.045 * fast
+    this.head.z -= 0.043 + 0.045 * fast + 0.033 * runner * hold - 0.046 * ibis * look
     this.head.x += 0.075 * Math.sin(glance + 0.23 * emerge)
     this.head.y -= 0.029 * Math.abs(sn) + 0.018 * runner * rest
     this.head.setLength(0.184).add(neck)
@@ -468,8 +490,11 @@ export class Rig {
     // The projected bearing matters more here than the world pitch.
     this.headTilt =
       clamp((this.neck.x - this.brow.x) * (1.55 + 2.7 * glide) - 0.102 * lean * this.view, -0.97, 0.97) +
-      0.054 * rest * Math.sin(time * 1.1 + kite)
-    for (let k = 0; k < 2; k++) {
+      0.054 * rest * Math.sin(time * 1.1 + kite) +
+      0.081 * look * this.view
+    if (ibis) this.brim.pose(this)
+    // Set the right shoulder first. The left arm can then reach it.
+    for (let k = 1; k >= 0; k--) {
       const l = this.limbs[k],
         side = k * 2 - 1
       const hipX = hx + side * 0.083,
@@ -527,6 +552,7 @@ export class Rig {
               0.076 * sprint +
               0.052 * wind +
               0.049 * rest +
+              hold * (0.09 * runner - 0.07 * ibis) +
               0.018 * sn +
               0.15 * tuck +
               race * (0.096 * ibis - 0.207 * runner) -
@@ -534,6 +560,13 @@ export class Rig {
               act.windup),
       )
       if (this.nearRock) this.slide(shoulder, 0.076)
+      if (k && runner) {
+        this.clasp.set(
+          shoulder.x - 0.054 - 0.049 * look,
+          shoulder.y + 0.027 - (0.166 * (neck.z - pelvis.z)) / 0.584 - 0.044 * look,
+          neck.z - (0.204 * (neck.y - pelvis.y)) / 0.584 + 0.19 * (shoulder.z - neck.z) - 0.064 * hold,
+        )
+      }
       const inside = Math.max(0, side * p.carveLoad),
         outside = Math.max(0, -side * p.carveLoad)
       const spread = clamp(width * 1.12 + 0.13 * (1 - width) * p.spread + 0.32 * ibis * sit)
@@ -693,22 +726,48 @@ export class Rig {
           hand.z = mix(hand.z, shoulder.z + 0.349 - 0.841 * vaultKnee, vault)
         }
       }
+      // Raise the brim with the fingers. Sirocco pulls the knot on the
+      // opposite shoulder tight. Kite spreads one folded corner to feel
+      // the breeze through the lining.
+      const hat = ibis * k * hold
+      const tie = runner * (1 - k) * hold
+      const fan = kite * k * hold
+      if (hat) {
+        const edge = this.brim.grip
+        hand.x = mix(hand.x, edge.x, hat)
+        hand.y = mix(hand.y, edge.y, hat)
+        hand.z = mix(hand.z, edge.z, hat)
+      } else if (tie) {
+        const knot = this.clasp
+        hand.x = mix(hand.x, knot.x, tie)
+        hand.y = mix(hand.y, knot.y, tie)
+        hand.z = mix(hand.z, knot.z - 0.026, tie)
+      } else if (fan) {
+        hand.x = mix(hand.x, shoulder.x + 0.433, fan)
+        hand.y = mix(hand.y, shoulder.y - 0.43 + 0.119 * look, fan)
+        hand.z = mix(hand.z, shoulder.z - 0.142, fan)
+      }
       axis.subVectors(hand, shoulder)
       const reach3 = Math.max(0.001, axis.length())
-      const extension = Math.min(0.707, reach3)
+      // A fingertip contact extends the lower segment to the finger pads
+      // for the solve. Pull the wrist back along that solution afterwards.
+      const palm = 0.081 * (tie + hat)
+      const extension = Math.min(0.707 + palm, reach3)
+      const elbowDistance = clamp(0.5 * (extension - (palm * (0.712 + palm)) / extension), -0.356, 0.356)
       axis.multiplyScalar(1 / reach3)
       if (reach3 > extension) hand.copy(shoulder).addScaledVector(axis, extension)
       const elbow = l.elbow3.set(
-        side * (0.33 + 0.59 * tucked + 0.32 * p.landing - 0.152 * run),
-        -0.19 - 0.92 * spread - 0.22 * outside - 0.71 * run,
-        0.87 - 0.32 * spread - 0.83 * streamline + 0.21 * run,
+        side * (0.33 + 0.59 * tucked + 0.32 * p.landing - 0.152 * run) + 0.987 * hat - 0.19 * tie,
+        -0.19 - 0.92 * spread - 0.22 * outside - 0.71 * run - 1.07 * hat - 1.29 * tie,
+        0.87 - 0.32 * spread - 0.83 * streamline + 0.21 * run - 2.83 * tie - 1.56 * hat,
       )
       elbow
         .addScaledVector(axis, -elbow.dot(axis))
         .normalize()
-        .multiplyScalar(Math.sqrt(0.356 ** 2 - 0.25 * extension * extension))
-        .addScaledVector(shoulder, 0.5)
-        .addScaledVector(hand, 0.5)
+        .multiplyScalar(Math.sqrt(Math.max(0, 0.356 ** 2 - elbowDistance * elbowDistance)))
+        .add(shoulder)
+        .addScaledVector(axis, elbowDistance)
+      if (palm > 0) hand.lerp(elbow, palm / (0.356 + palm))
       if (this.nearRock) {
         this.floor.bend(elbow, axis, shoulder, extension * 0.5, 0.109)
         this.pier.bend(elbow, axis, shoulder, extension * 0.5, 0.061)
