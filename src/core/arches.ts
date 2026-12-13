@@ -156,6 +156,15 @@ export class Section {
   segment = 0
   top = 0
   bottom = 0
+  private readonly slope = { x: 0, y: 1, z: 0 }
+  // An overhang is solid, but the upper intersection of its column
+  // is not always reachable on foot. Only step up onto a roof with
+  // enough upward reaction. Otherwise let the swept body meet the pier.
+  supports(y: number) {
+    if (y >= this.top - 1e-6) return true
+    if (y < this.center || y < this.top - 1) return false
+    return this.normal(this.top, this.slope).y > 0.45
+  }
   normal(y: number, n: V3) {
     return unit(this.gradient(y, n))
   }

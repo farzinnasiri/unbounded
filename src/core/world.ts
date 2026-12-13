@@ -283,12 +283,11 @@ export class World implements Environment {
   height(x: number, z: number, fromY?: number) {
     const bed = Math.max(0, this.bed(x, z))
     const c = fromY === undefined ? undefined : this.arches?.column(x, z)
-    return c && fromY! >= c.center && fromY! >= c.top - 1 ? Math.max(bed, c.top) : bed
+    return c && c.supports(fromY!) ? Math.max(bed, c.top) : bed
   }
   normal(x: number, z: number, out: V3, fromY?: number) {
     const c = fromY === undefined ? undefined : this.arches?.column(x, z)
-    if (c && fromY! >= c.center && fromY! >= c.top - 1 && c.top > this.height(x, z))
-      return c.normal(c.top, out)
+    if (c && c.supports(fromY!) && c.top > this.height(x, z)) return c.normal(c.top, out)
     const d = 0.32
     return unit(
       set(
@@ -302,7 +301,7 @@ export class World implements Environment {
   surfaceAt(x: number, z: number, n: V3, out: Surface, fromY?: number) {
     const c = fromY === undefined ? undefined : this.arches?.column(x, z)
     let bed = this.bed(x, z)
-    if (c && fromY! >= c.center && fromY! >= c.top - 1) bed = Math.max(bed, c.top)
+    if (c && c.supports(fromY!)) bed = Math.max(bed, c.top)
     return classify(this.spec, bed, n, this.sun, this.air, out, this.pack, this.sea, x, z)
   }
   grip(x: number, z: number, n: V3) {

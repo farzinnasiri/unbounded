@@ -129,7 +129,9 @@ export class Gesture {
     // rolls a wave down the spine, Ibis extends the glide.
     this.scull = this.swim * (1 - smooth(0.64, 3.75, speed))
     const swimmingForward =
-      (this.swim - this.scull) * smooth(0.82, 0.39, Math.abs(p.pitch)) * smooth(14, 6, Math.abs(p.vy))
+      (this.swim - this.scull) *
+      smooth(1.13, 0.18, Math.abs(p.pitch)) *
+      smooth(15, 7, Math.abs(Math.sin(p.pitch) * p.pace))
     this.crawl = runner * swimmingForward
     this.coil = kite * swimmingForward
     this.stroke = p.flutter + 0.272

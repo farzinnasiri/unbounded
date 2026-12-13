@@ -124,8 +124,13 @@ describe('portrait view on steep approaches', () => {
     const w = new World(synthesize(40))
     const sim = new Simulation(w, w.launch(), 0.38)
     const ride = makeRider(w.spec)
-    for (let i = 0; i < 1800; ++i) sim.step(ride(sim))
     const { p } = sim
+    const contact = v3()
+    for (let i = 0; i < 2400; ++i) {
+      sim.step(ride(sim))
+      if (w.arches!.gap(p.x, p.y, p.z, contact) < 0.018 && w.normal(p.x, p.z, contact, p.y).y < 0.57)
+        break
+    }
     const n = w.normal(p.x, p.z, v3(), p.y)
     const camera = new ChaseCamera()
     camera.update(w, p, preferences, -1, 402 / 874)

@@ -869,8 +869,13 @@ export class Simulation {
     // A boot travelling at 45 m/s can clear an entire facet in a
     // display frame. Read a landing ahead of the feet, so neither the
     // tuck nor its release depends on one abrupt change of normal.
-    const rushed = smooth(8, 24, sp)
-    let room = smooth(0, 0.48, p.clearance)
+    // A swimmer can meet a rising reef head-first even at a walking
+    // pace. Start raising the chin before the stroke strikes the bed.
+    const rushed = Math.max(smooth(8, 24, sp), p.immersion * smooth(0.82, 3.4, closing))
+    // A lip can throw a skater a few hand spans clear without leaving
+    // time for a complete jump pose. Keep skimming over such ripples.
+    const shortHop = (1 - smooth(0, 0.13, p.kick)) * smooth(17, 44, sp)
+    let room = smooth(0, 0.48 + 0.67 * shortHop, p.clearance)
     let intercept = 0
     if (rushed > 0 && p.clearance < 11 + 0.37 * sp && (support || p.airTime > 0.015)) {
       // An edge can hit a bank while both boots are planted. Look
@@ -879,7 +884,14 @@ export class Simulation {
       const x = p.x + t * v.x
       const z = p.z + t * v.z
       const arc = p.y + t * (v.y - 0.5 * t * s.gravity)
-      const gap = arc - w.height(x, z, p.y)
+      let gap = arc - w.height(x, z, p.y)
+      // A forward probe can end inside a pier. Its top is deliberately
+      // excluded from the walkable bed, but a leading foot will strike it.
+      if (w.arches?.contains(x, arc, z, 0.72)) gap = Math.min(gap, -0.75)
+      if (closing > 5 && n.y > 0.3 && !support) {
+        const along = (p.clearance * n.y) / closing
+        room = Math.min(room, 1 - rushed * smooth(0.135, 0.059, along))
+      }
       room = Math.min(room, 1 - rushed * smooth(0.49, -0.09, gap))
       // If the bank rises to chest height, lead with the shoulder
       // before contact. A level landing only needs the boots.
@@ -891,10 +903,12 @@ export class Simulation {
     }
     p.legRoom = support ? 0 : approach(p.legRoom, room, room < p.legRoom ? 19 : 14, DT)
     const sinceContact = (this.tick - this.impactTick) * DT
-    p.landing =
+    // A rapid second hit cannot undo the compression from the first.
+    const impact =
       sinceContact < 1
         ? smooth(0.9, 10.5, this.impactSpeed) * sinceContact * 12.5 * exp(1 - sinceContact * 12.5)
         : 0
+    p.landing = Math.max(impact, p.landing > 1e-5 ? p.landing * exp(-12 * DT) : 0)
     const force = support ? f.carve : skim > 0.14 ? f.plane : f.lift
     const rightX = cos(p.yaw),
       rightZ = sin(p.yaw)

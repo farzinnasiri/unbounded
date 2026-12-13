@@ -92,6 +92,10 @@ if (mode === 'check') {
 const controls = page.getByTestId('controls')
 const open = async () => {
   const launch = new URL(url)
+  if (recording && process.env.QA_TAKE === 'gate') {
+    launch.searchParams.set('world', '1799')
+    launch.searchParams.set('traveler', 'sirocco')
+  }
   if (recording && process.env.QA_TAKE === 'ascent') {
     launch.searchParams.set('world', '6534')
     launch.searchParams.set('traveler', 'kite')
@@ -294,6 +298,63 @@ async function recordRun() {
     if (!production) await json(family + '-touch', { frames, metrics: await api('metrics') })
   }
   await page.waitForTimeout(750)
+  if (process.env.QA_TAKE === 'gate') {
+    // No staging or teleport. This address faces a pass in the ice.
+    // The title and action label are visible to a production player.
+    await page.getByText(chartTitle(synthesize(1799)), { exact: true }).waitFor()
+    await sound.start()
+    const { burst } = pads(viewport.width, viewport.height)
+    const start = Date.now()
+    const watch = await page.evaluateHandle(() => {
+      const samples = []
+      const began = performance.now()
+      const frame = () => {
+        samples.push(performance.now() - began)
+        if (samples.at(-1) < 15000) requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+      return samples
+    })
+    await send('touchStart', [{ x: action, y: burst, id: 2 }])
+    await page.getByText('CROSS', { exact: true }).waitFor({ timeout: 5600 })
+    const ring = Date.now() - start
+    const to = chartTitle(synthesize(1852097756))
+    await page.getByText(to, { exact: true }).waitFor({ timeout: 6200 })
+    const crossed = Date.now() - start
+    await send('touchEnd', [])
+    await page.waitForTimeout(1530)
+    if (!production) {
+      const state = await api('state')
+      assert.equal(state.world.atlas, 1852097756)
+      assert.equal(state.recoveries, 0)
+      assert.equal(state.crossing, false)
+      assert.equal(state.feedback.cues.cross, 1)
+      assert.ok(state.speed > 15)
+      await json('arrived', state)
+    }
+    await send('touchStart', [stick(0.13, 0.96)])
+    await page.waitForTimeout(2330)
+    await send('touchMove', [stick(-0.49, -0.65)])
+    await page.waitForTimeout(1890)
+    await send('touchEnd', [])
+    await page.waitForTimeout(700)
+    await sound.stop('gate')
+    const raf = await watch.jsonValue()
+    await watch.dispose()
+    const longest = Math.max(...raf.slice(1).map((t, i) => t - raf[i]))
+    console.log(
+      'Sanaï Ice to',
+      to,
+      'in',
+      crossed,
+      'ms. Longest browser rAF gap',
+      longest.toFixed(1),
+      'ms',
+    )
+    await json('gate', { ring, crossed, raf })
+    await pointer.detach()
+    return
+  }
   if (process.env.QA_TAKE === 'ascent') {
     // All input goes through the on-screen controls. Holding the kick
     // should stay latched while the action changes and a second finger

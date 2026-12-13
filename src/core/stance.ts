@@ -29,8 +29,7 @@ export function footfall(p: Pose) {
 }
 export function skin(w: Environment, x: number, z: number, fromY?: number) {
   const section = fromY === undefined ? undefined : w.arches?.column(x, z)
-  if (section && fromY! >= section.center && fromY! >= section.top - 1 && section.top > w.height(x, z))
-    return section.top
+  if (section && section.supports(fromY!) && section.top > w.height(x, z)) return section.top
   const x0 = Math.floor(x / PITCH) * PITCH,
     z0 = Math.floor(z / PITCH) * PITCH
   const u = (x - x0) / PITCH,

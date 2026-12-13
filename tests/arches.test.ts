@@ -141,6 +141,28 @@ describe('wind-eroded openings', () => {
     expect(s.forces.jump).toEqual(v3())
     expect(s.p.kick).toBe(0)
   })
+  it('meets the foot of a vertical pier without stepping onto its crown', () => {
+    const w = new World(synthesize(538927))
+    // At the end of one unconstrained step the top of the rock is
+    // less than a metre up, but the normal is almost horizontal.
+    const x = 306.55,
+      z = -829.724
+    const roof = w.arches!.column(x, z)!
+    expect(roof.top).toBeGreaterThan(0.39)
+    expect(roof.normal(roof.top, v3()).y).toBeLessThan(0.05)
+    expect(w.height(x, z, 0)).toBe(0)
+    expect(w.height(x, z, roof.top + 0.1)).toBe(roof.top)
+    expect(w.normal(x, z, v3(), 0).y).toBe(1)
+    const start = { x: 306.42, y: 0, z: -829.7508, yaw: 1.75 }
+    const s = new Simulation(w, start, 0.38)
+    s.place(start, v3(15.6, 0, 3.29))
+    for (let i = 0; i < 80; i++) {
+      s.step({ ...neutral(0.38), drive: 0.8 })
+      expect(s.p.y).toBeCloseTo(0, 4)
+      expect(w.arches!.contains(s.p.x, s.p.y, s.p.z, 1.88)).toBe(false)
+    }
+    expect(s.distance).toBeGreaterThan(9)
+  })
   it('carries real momentum around a glancing pier instead of building speed in place', () => {
     const w = new World(synthesize(40))
     const start = { x: -166, y: 0, z: -693, yaw: 5.061565198206351 }

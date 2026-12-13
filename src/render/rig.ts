@@ -56,6 +56,11 @@ class ContactPlane {
       if (side) {
         pole.x += side * weight * 0.78 * smooth(1.08, 0.08, Math.abs(this.n.x))
         pole.z -= 1.4 * weight
+        // At a head-on pier a crouched knee has two equally short
+        // routes around the face. Lead to the outside of its hip before
+        // the projected hinge can change sides at the centre.
+        const turn = smooth(0.47, 0.88, this.n.z) * smooth(0.42, 0.13, d)
+        pole.x += side * 2.45 * turn
       } else {
         pole.addScaledVector(this.n, 0.27 * weight)
         pole.y -= 0.54 * weight
@@ -321,7 +326,8 @@ export class Rig {
     // vertical speed to gather the legs so that a changing face angle
     // cannot snap a fully extended line back into a crouch.
     const arrival = mix(-p.vy, closing, smooth(0.34, 0.88, under.y))
-    const edgeSpeed = smooth(10, 26, Math.hypot(p.vx, p.vz)) * smooth(-0.79, -0.23, p.pitch)
+    const edgeSpeed =
+      smooth(5, 16, Math.max(Math.hypot(p.vx, p.vz), 0.87 * p.pace)) * smooth(-0.79, -0.23, p.pitch)
     // A bridge deck has its own support surface. Use the smaller of
     // the space to the bed and the actual clearance above the arch.
     const shoeGap = Math.min(room, p.clearance)
@@ -525,6 +531,8 @@ export class Rig {
     // leg coming through first. Reach and compression follow the
     // measured corner, so high and low banks have different timing.
     hy = mix(hy, 0.864 - 0.187 * vaultKnee + 0.04 * ibis, vault)
+    let lowestSeat = -Infinity,
+      highestSeat = Infinity
     for (let k = 0; k < 2; k++) {
       const l = this.limbs[k],
         sign = k * 2 - 1
@@ -620,9 +628,15 @@ export class Rig {
       // A planted foot limits hip height. In flight the pelvis leads,
       // and the free ankle can follow without pulling the spine down.
       const support = l.ankle3.y + 0.058 - 0.035 * bend * sign
+      lowestSeat = Math.max(lowestSeat, support + 0.456)
       const ceiling = support + Math.sqrt(Math.max(0, legReach ** 2 - span))
+      highestSeat = Math.min(highestSeat, ceiling)
       hy = Math.min(hy, mix(ceiling, hy, Math.max(trailing, vault)))
     }
+    // Compress into a landing without folding a shin above the hips
+    // when the uphill foot is planted higher than the downhill foot.
+    const absorb = p.landing * (1 - flight) * (1 - vault) * (1 - surf)
+    hy += Math.max(0, Math.min(lowestSeat, highestSeat) - hy) * absorb
     const pelvis = this.pelvis.set(hx, hy, hz)
     // The spine rotates about the hips. Its length stays constant through
     // both edge changes and the release of a loaded turn.
@@ -991,7 +1005,10 @@ export class Rig {
       }
       if (plant > 0.0001) {
         const press =
-          smooth(0, 1, plant) * smooth(-0.22, 0.18, -side * (palmX + 0.12)) * smooth(-0.72, 0, palmZ)
+          smooth(0, 1, plant) *
+          smooth(-0.49, 0.38, -side * (palmX + 0.12)) *
+          smooth(-0.69, 0.14, palmZ) *
+          smooth(0, 0.64, palmX * palmX + palmZ * palmZ)
         // Reach along the wall with a bent arm. The hand passes in
         // front of the shoulder as the body pushes back into space.
         const sweep = 4 * press * (1 - press)
