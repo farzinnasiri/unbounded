@@ -12,7 +12,6 @@ const leather = 0x533036,
   hide = 0x824536
 const gold = 0xffc767,
   white = 0xffdd9a,
-  red = 0xe42f1c,
   ash = 0x7d1125,
   hot = 0xff5824,
   garnet = 0xa51523
@@ -191,6 +190,20 @@ export function wrap(b: Ink, r: Rig, style: Attire) {
         const gap = smooth(0.36, 0.03, Math.abs(px - knee.x)) * smooth(0.32, 0.08, Math.abs(py - knee.y))
         pz -= Math.max(0, pz - knee.z + 0.152) * gap * span
       }
+      if (runner && t < 0.69 && u > -0.24 && u < 0.74) {
+        // The knot draws the fabric in with it when he grips the sash.
+        const du = u - 0.25,
+          dt = t - 0.25
+        const tie = 1 - smooth(0.11, 0.405, Math.sqrt(du * du + dt * dt))
+        const a = r.claspAcross,
+          v = r.claspUp,
+          p = r.clasp
+        const x = du * 0.45 - dt * 0.17,
+          y = -dt * (0.24 + 0.16 * span)
+        px = mix(px, p.x + a.x * x + v.x * y, tie)
+        py = mix(py, p.y + a.y * x + v.y * y, tie)
+        pz = mix(pz, p.z + a.z * x + v.z * y, tie)
+      }
       const point = r.project(r.front, px, py, pz)
       b.dot(point.x, point.y, 0, u + 4, t, point.z)
     }
@@ -217,6 +230,21 @@ const cowl = [
   [0.072, 0.163, 0.136, 0xff6826],
   [0.051, 0.098, 0.067, 0x670e21],
 ] as const
+// A hammered sun sewn through the folded fabric. Share the same
+// stroke budget and depth buffer as the rest of the drawing.
+const stud = Array.from({ length: 11 }, (_, i) => ({
+  x: Math.cos((i * Math.PI) / 5),
+  y: Math.sin((i * Math.PI) / 5),
+}))
+const bezel = [
+  [0.052, -0.014, ash],
+  [0.052, 0.008, 0x851923],
+  [0.043, 0.017, 0x54162b],
+  [0.032, 0.02, 0xffb24f],
+  [0.017, 0.024, 0xf3762d],
+  [0, 0.033, 0xfff2ad],
+] as const
+
 export function collar(b: Ink, r: Rig, style: Attire) {
   const neck = r.chest
   const runner = +(style === 'sirocco'),
@@ -249,23 +277,23 @@ export function collar(b: Ink, r: Rig, style: Attire) {
     b.join(neckband.length)
   }
   if (runner) {
-    const s = r.clasp
-    const q = r.project(r.front, s.x, s.y, s.z)
-    b.layer(q, undefined, 0.021)
-    b.oval(q.x, q.y, 0.048, 0.045, ash, 7)
-    b.leaf(
-      q.x - 0.044,
-      q.y,
-      q.x + 0.012,
-      r.neck.y + 0.078,
-      q.x + 0.041,
-      q.y - 0.022,
-      q.x + 0.083 * r.view,
-      q.y + 0.057,
-      red,
-      5,
-    )
-    b.oval(q.x, q.y, 0.016, 0.018, gold, 6)
+    const s = r.clasp,
+      a = r.claspAcross,
+      v = r.claspUp,
+      f = r.claspFace
+    b.start()
+    for (const [radius, depth, pigment] of bezel) {
+      for (const { x, y } of stud) {
+        const q = r.project(
+          r.front,
+          s.x + (a.x * x + v.x * y) * radius + f.x * depth,
+          s.y + (a.y * x + v.y * y) * radius + f.y * depth,
+          s.z + (a.z * x + v.z * y) * radius + f.z * depth,
+        )
+        b.dot(q.x, q.y, pigment, 0, -0.52, q.z)
+      }
+      b.join(stud.length)
+    }
   }
 }
 

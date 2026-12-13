@@ -41,8 +41,8 @@ export class Traveler {
     }
     const design = style === 'sirocco' ? 0 : style === 'ibis' ? 1 : 2
     b.begin(design)
-    b.style.value = design
-    this.palette.fabric.value.set(r.fold, r.phase * 0.42)
+    b.cutAndLoad.value.set(design, p.burst)
+    this.palette.fabric.value.set(r.fold, r.phase * 0.42, p.wetness, p.reserve)
     b.eye.value.copy(r.eye)
     this.tailor.tunic(style)
     for (let k = 0; k < 2; k++) {

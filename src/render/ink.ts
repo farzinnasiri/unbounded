@@ -4,6 +4,7 @@ import {
   DoubleSide,
   Mesh,
   MeshBasicNodeMaterial,
+  Vector2,
   Vector3,
 } from 'three/webgpu'
 import { attribute, positionGeometry, positionWorld, cameraPosition, varying, uniform } from 'three/tsl'
@@ -14,7 +15,8 @@ import { type Pigments, shader, noiseCode } from './materials'
 // seam follows the warp and the solar mark stays on the moving cloth.
 const inkCode =
   `
-fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32,point:vec3f,media:vec2f,optic:vec4f,sunDir:vec3f,eye:vec3f)->vec3f {
+fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec4f,eclipse:f32,cutAndLoad:vec2f,point:vec3f,media:vec2f,optic:vec4f,sunDir:vec3f,eye:vec3f)->vec3f {
+ let style=cutAndLoad.x;
  let front=step(2.,cut.x);
  let u=cut.x-4.*front;
  let t=cut.y;
@@ -151,7 +153,26 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let stroke=min((1.-abs(u))/max(.0001,textile.x),lip/max(.0001,textile.y));
    let edge=1.-smoothstep(.48,1.57,stroke+toothy*6.);
    cloth=mix(cloth,mix(vec3f(.226,.055,.117),vec3f(1.,.615,.266),smoothstep(.52,.88,wash)),edge*.87);
-   cloth=mix(cloth,mix(gold,vec3f(1.,.916,.741),kite)*(.89+.092*shade+.054*drag),
+   // Water drains towards the hem. Pigment remains dark below the
+   // ragged waterline even after the body clears the free surface.
+   let soaked=air.z;
+   let tide=lip-1.11*soaked+.069*ridge+.109*(drag-.5);
+   let damp=(1.-smoothstep(-.02,.04,tide))*smoothstep(.0,.13,soaked);
+   cloth=mix(cloth,cloth*vec3f(.64,.62,.89)+vec3f(.016,.006,.051),damp);
+   cloth+=vec3f(.19,.224,.19)*damp*smoothstep(.59,.87,drag+.21*sun-.26*abs(tide));
+   // The gilded edge reaches the two tips at full reserve. On release
+   // the gold lifts into the outer folds. The centre mark stays legible
+   // as burnished copper when empty.
+   let burn=cutAndLoad.y;
+   let needle=abs(u)-1.12*air.w+.022*(drag-.5);
+   let charged=(1.-smoothstep(-.04,.04,needle))*smoothstep(.0,.08,air.w);
+   let selvedge=1.-smoothstep(.014,.036,lip-.021*burn+.011*toothy);
+   let heat=smoothstep(.72,.96,t+.111*ridge);
+   let illuminated=mix(gold,vec3f(1.,.964,.777),.65*burn+.3*kite);
+   cloth=mix(cloth,illuminated,charged*selvedge*(.56+.42*burn)*(1.-front));
+   cloth+=burn*heat*(1.-front)*vec3f(.246,.102,.017);
+   let emblem=mix(vec3f(.78,.32,.139),illuminated,.36+.64*air.w);
+   cloth=mix(cloth,emblem*(.89+.092*shade+.054*drag),
      stamp*(.94+.052*tooth-.28*step(.865,drag)));
    pigment=cloth+vec3f(.065,.043,.033)*(drag-.5);
  }
@@ -186,7 +207,7 @@ export class Ink {
   private gradientX = 0
   private gradientY = 0
   readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>
-  readonly style = uniform(1)
+  readonly cutAndLoad = uniform(new Vector2(1, 0))
   readonly eye = uniform(new Vector3())
   constructor(palette: Pigments) {
     const g = new BufferGeometry()
@@ -219,7 +240,7 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
       palette.climate,
       palette.fabric,
       varying(palette.atlas.sunlight.at(positionWorld).x),
-      this.style,
+      this.cutAndLoad,
       positionWorld,
       palette.media,
       palette.optics,

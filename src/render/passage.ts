@@ -595,6 +595,29 @@ class Flecks {
         }
         continue
       }
+      // A broken line of droplets sheds from the two corners after a
+      // breach. Each one starts with the traveler's actual velocity.
+      if (s.wetness > 0.16 && !reducedMotion && age < 0.4 && s.y > this.world.sea) {
+        const h = hash(seed + Math.imul(s.tick, 0x6ab5d))
+        const f = (h & 1023) / 1024
+        const u = ((h >>> 10) & 1023) / 1024
+        const v = ((h >>> 20) & 1023) / 1024
+        if (f < s.wetness * 0.79) {
+          const side = (h & 0x40000000 ? 1 : -1) * (0.18 + 0.21 * v + s.fabric * (0.29 + u))
+          const drift = 0.31 + 0.55 * u - age * s.speed * (0.97 - 0.47 * age)
+          const y =
+            s.y + 0.42 + 0.61 * v + (0.68 - u + s.vy) * age - 0.5 * this.world.spec.gravity * age * age
+          if (y > this.world.sea)
+            this.put(
+              s.x + side * s.sx + 0.55 * s.wx * age * age + drift * s.dz,
+              y,
+              s.z + side * s.sz + 0.55 * s.wz * age * age - drift * s.dx,
+              0.017 + 0.024 * v,
+              -3,
+              s.wetness * (1 - smooth(0.09, 0.38, age)),
+            )
+        }
+      }
       // An adjustment frees a little dust from the boots or the loaded
       // hem. Wind carries it away from where the gesture happened.
       if (s.retune > 0.06 && age < 0.29) {

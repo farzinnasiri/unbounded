@@ -71,6 +71,7 @@ export class Mantle {
     const billow = 0.14 * r.gust + 0.16 * active + 0.185 * Math.abs(r.wind)
     const act = r.action
     const swim = act.swim
+    const soaked = p.wetness * (1 - swim) * (1 - 0.88 * wing)
     const ibis = 1 - kite - runner
     const hang =
       (r.jump * (0.029 + 0.032 * kite + 0.118 * r.unwind) +
@@ -353,10 +354,10 @@ export class Mantle {
           ty += pad * backY
           tz += pad * backZ
         }
-        if (p.planing > 0) {
+        if (p.skimStance > 0) {
           // The fast blade trails a wind-filled arc above the free leg.
           // Keep the high corner loose and the inboard hem off the calf.
-          const s = p.planing * (1 - r.wall)
+          const s = p.skimStance * (1 - r.wall)
           const chord = (0.79 + 0.57 * ibis + 0.17 * runner) * u * (1 - 0.16 * t)
           const billow = 0.15 * h + 0.46 * e * e * t - 0.33 * t - 0.23 * toe * t
           tx = mix(tx, neck.x + chord * cs + 0.21 * t * breeze - 0.12 * blade * t, s)
@@ -372,7 +373,7 @@ export class Mantle {
           )
         }
         // A wet hem hangs for a beat on the low-arm side.
-        ty -= act.emerge * t * (0.25 + 0.17 * u)
+        ty -= act.emerge * t * (0.25 + 0.17 * u) + soaked * 0.138 * t * t
         tz -= act.emerge * t * 0.19
         ty = Math.max(0.105 - Math.min(1.2, p.clearance), ty)
         if (r.nearRock) {

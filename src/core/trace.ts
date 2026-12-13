@@ -31,6 +31,7 @@ function stamp() {
     ice: 0,
     melt: 0,
     swim: 0,
+    wetness: 0,
     vy: 0,
     rock: 0,
     shock: 0,
@@ -111,6 +112,7 @@ export class Trace {
     s.load = p.load
     s.edge = clamp(p.lateral / 1.45, -1, 1)
     s.swim = p.immersion
+    s.wetness = p.wetness
     s.skim = p.grounded ? 0 : p.planing * (1 - smooth(0.02, 0.39, p.y - (world.sea ?? 0)))
     s.vy = p.vy
     const cap = p.grounded && world.arches?.column(p.x, p.z)

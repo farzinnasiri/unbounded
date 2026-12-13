@@ -88,6 +88,9 @@ export class Rig {
   readonly action = new Gesture()
   readonly brim = new Brim()
   readonly clasp = new Vector3()
+  readonly claspAcross = new Vector3()
+  readonly claspUp = new Vector3()
+  readonly claspFace = new Vector3()
   hold = 0
   look = 0
   readonly limbs = [new Limb(), new Limb()]
@@ -642,11 +645,22 @@ export class Rig {
       )
       if (this.nearRock) this.slide(shoulder, 0.076)
       if (k && runner) {
-        this.clasp.set(
-          shoulder.x - 0.054 - 0.049 * look,
-          shoulder.y + 0.027 - (0.166 * (neck.z - pelvis.z)) / 0.584 - 0.044 * look,
-          neck.z - (0.204 * (neck.y - pelvis.y)) / 0.584 + 0.19 * (shoulder.z - neck.z) - 0.064 * hold,
+        // A tiny local frame for the fastening, shared by the silk,
+        // metal and reaching fingertips. It turns with the ribcage.
+        const up = this.claspUp.subVectors(neck, pelvis).normalize()
+        const across = this.claspAcross.set(
+          Math.cos(bank),
+          -Math.sin(bank),
+          0.27 + 1.23 * (shoulder.z - neck.z),
         )
+        const front = this.claspFace.crossVectors(up, across).normalize()
+        across.crossVectors(front, up).normalize()
+        this.clasp
+          .copy(neck)
+          .lerp(shoulder, 0.578)
+          .addScaledVector(up, -0.052 - 0.023 * look)
+          .addScaledVector(across, -0.026 - 0.031 * look)
+          .addScaledVector(front, 0.216 + 0.055 * hold)
       }
       const inside = Math.max(0, side * p.carveLoad),
         outside = Math.max(0, -side * p.carveLoad)

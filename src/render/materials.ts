@@ -670,7 +670,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
 
 export class Pigments {
   readonly print = paper()
-  readonly fabric = uniform(new Vector2())
+  readonly fabric = uniform(new Vector4())
   readonly soles = [uniform(new Vector3()), uniform(new Vector3())]
   readonly scout = uniform(new Vector4())
   readonly impact = uniform(new Vector4())

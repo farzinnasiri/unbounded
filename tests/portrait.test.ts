@@ -506,3 +506,48 @@ it('keeps joint lengths and ground contact consistent across turns, dives and co
     camera.dispose()
   }
 })
+
+it('sews the fastening into the same point on the moving sash at every angle', () => {
+  const w = new World(defaults.salt)
+  const sim = new Simulation(w, w.launch(), 0.38)
+  const scene = new Landscape(w)
+  const { traveler, camera } = scene
+  const g = traveler.mesh.geometry,
+    points = g.getAttribute('position'),
+    cut = g.getAttribute('cut')
+  const rig = new Rig()
+  const pin = new Vector3()
+  let sample = -1
+  for (let tick = 0; tick < 650; tick++) {
+    sim.step({ ...neutral(0.38), drive: tick > 360 ? 1 : 0, jump: tick === 451 })
+    if (tick % 8 !== 0) continue
+    const { p } = sim
+    const a = (tick * Math.PI) / 96
+    camera.manual = {
+      eye: {
+        x: p.x + 2.7 * Math.sin(a),
+        z: p.z + 2.7 * Math.cos(a),
+        y: p.y + 1.55 + 0.67 * Math.sin(a * 0.41),
+      },
+      target: { x: p.x, y: p.y + 1, z: p.z },
+    }
+    camera.update(w, p, preferences, -1, 402 / 874)
+    rig.pose(w, p, sim.wind, sim.n, sim.tick * DT, camera.lens, 'sirocco')
+    traveler.update(p, sim.wind, sim.n, sim.tick * DT, camera.lens, 'sirocco')
+    if (sample === -1) {
+      for (let i = 0; i < points.count; i++)
+        if (cut.getX(i) === 4.25 && cut.getY(i) === 0.25) {
+          sample = i
+          break
+        }
+      expect(sample).toBeGreaterThan(0)
+    }
+    const s = rig.clasp
+    rig.project(pin, s.x, s.y, s.z)
+    expect(
+      Math.hypot(pin.x - points.getX(sample), pin.y - points.getY(sample), pin.z - points.getZ(sample)),
+    ).toBeLessThan(0.0001)
+    expect(rig.claspFace.length()).toBeCloseTo(1)
+  }
+  scene.dispose()
+})
