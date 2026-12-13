@@ -85,6 +85,33 @@ describe('chase camera', () => {
     }
     expect(angle(prior - yaw)).toBeGreaterThan(0.75)
   })
+  it('looks out across the open side while running along either face of a gorge', () => {
+    for (const side of [-1, 1]) {
+      const world: Environment = {
+        spec: defaults.wind,
+        height: (x) => Math.max(0, side * x * 5),
+        grip: () => 0.1,
+        normal: (_x, _z, n) => unit(set(n, -side * 5, 1, 0)),
+        windAt: (_x, _y, _z, v) => set(v, 0, 0, 0),
+      }
+      const p = new Simulation(world, { x: side * 0.8, y: 4, z: 0, yaw: 0 }).p
+      Object.assign(p, { airTime: 3, airborneBlend: 1, spread: 0.82, vx: 0, vz: -11 })
+      const c = new ChaseCamera()
+      for (let i = 0; i < 120; i++) {
+        p.z -= 11 / 60
+        c.update(world, p, preferences, 1 / 60, 402 / 874)
+      }
+      const eye = c.lens.position
+      const position = new Vector3(p.x, p.y + 1.02, p.z).project(c.lens)
+      const sight = c.lens.getWorldDirection(new Vector3())
+      expect((p.x - eye.x) * side).toBeGreaterThan(0.21)
+      expect(side * position.x).toBeGreaterThan(0.12)
+      expect(side * position.x).toBeLessThan(0.36)
+      expect(-side * sight.x).toBeGreaterThan(0.01)
+      expect(Math.abs(sight.y)).toBeLessThan(0.32)
+      expect(eye.y - world.height(eye.x, eye.z)).toBeGreaterThan(0.4)
+    }
+  })
   it('sees through the first inside turn on the steep shelf in sea 49', () => {
     // Preserve this earlier launch even if the preferred spawning depth changes.
     const w = new World(synthesize(49))

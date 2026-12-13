@@ -25,6 +25,7 @@ export class ChaseCamera {
   private lift = 0
   private boom = 0
   private sidelong = 0
+  private edge = 0
   private readonly archCamera = new ArchCamera()
   private dive = 0
   private crest = 0
@@ -37,7 +38,7 @@ export class ChaseCamera {
     this.manual = null
     this.held = false
     this.orbitYaw = this.orbitPitch = this.delay = 0
-    this.lift = this.sidelong = 0
+    this.lift = this.sidelong = this.edge = 0
     this.archCamera.reset()
   }
   look(yaw: number, pitch: number, held: boolean) {
@@ -120,8 +121,30 @@ export class ChaseCamera {
     const heading = Math.atan2(p.vx, -p.vz)
     const drift = clamp(angle(heading - p.yaw), -0.8, 0.8) * smooth(1, 10, Math.hypot(p.vx, p.vz))
     const trailYaw = p.yaw + drift * mix(0.48, 0.25, wing)
-    const aheadYaw =
+    let aheadYaw =
       !reduced && !this.held && flight > 0.63 ? this.alongFace(world, p, heading, trailYaw) : 0
+    // At a skimming angle keep the lens slightly outside the wall.
+    // A tangent sightline through the shoulder leaves the whole
+    // foreground at the mercy of the next wrinkle in the cliff.
+    const n = p.clearance < 5 ? world.normal(p.x, p.z, this.ground) : undefined
+    let margin = 0,
+      exposure = 0
+    if (!reduced && !this.held && n && n.y < 0.76) {
+      const cross = Math.abs(p.vx * n.z - p.vz * n.x)
+      const glide = smooth(0.41, 0.78, cross / Math.max(1, Math.hypot(p.vx, p.vz)))
+      const off = angle(Math.atan2(-n.x, n.z) - trailYaw)
+      const side = Math.abs(off)
+      margin =
+        smooth(5, 0.54, p.clearance) *
+        smooth(0.76, 0.42, n.y) *
+        smooth(0.32, 0.68, side) *
+        smooth(2.42, 1.94, side) *
+        smooth(1.1, 4.7, cross) *
+        glide
+      exposure = margin * Math.sign(off)
+      aheadYaw = mix(aheadYaw, Math.sign(off) * clamp(side - 1.53, -0.89, 0.43), margin)
+    }
+    this.edge = follow(this.edge, exposure, 4.7)
     // Keep looking past the impact while the body redirects itself.
     this.sidelong = follow(
       this.sidelong,
@@ -255,10 +278,12 @@ export class ChaseCamera {
     // On a steep face anticipate the approaching wall to either side
     // before passive downhill alignment turns the boom into the slope.
     let brace = 0
-    if (p.clearance < 5) {
-      const ny = world.normal(p.x, p.z, this.ground).y
+    if (n) {
+      const ny = n.y
       const ascent = -(this.ground.x * fx + this.ground.z * fz)
-      const ease = 1 - 0.89 * smooth(0.05, 0.81, ascent) * smooth(2, 14, p.vy)
+      const ease =
+        (1 - 0.89 * smooth(0.05, 0.81, ascent) * smooth(2, 14, p.vy)) *
+        (1 - 0.82 * margin * smooth(-0.32, 0.08, ascent))
       brace = Math.acos(clamp(ny)) * 0.82 * smooth(0.77, 0.24, ny) * smooth(5, 0, p.clearance) * ease
     }
     // A ridge normal can reverse across one step. Ease the anticipatory
@@ -300,7 +325,9 @@ export class ChaseCamera {
       this.pitch * led +
       reach * (0.079 * this.dive + 0.026 * fast * (1 - wing)) -
       (reduced ? 0 : 0.072 * p.landing)
-    const anticipate = (1 - looking) * p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight)
+    const anticipate =
+      (1 - looking) *
+      (p.turn * (reduced ? 0.1 : 0.31 - 0.062 * flight) - 0.102 * this.edge * reach * (1 - cliff))
     this.target.set(
       p.x + fx * lead - fz * anticipate,
       anchor + mix(aim - 1.24 * this.jumpLag, (reach * 0.148 - this.jumpLag) * cos, cliff),
