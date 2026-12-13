@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { MeshBasicNodeMaterial } from 'three/webgpu'
+import {
+  MeshBasicNodeMaterial,
+  Mesh,
+  PerspectiveCamera,
+  type InstancedBufferGeometry,
+} from 'three/webgpu'
+import { STRIDE, CAPACITY } from '../src/render/elevation'
 import { defaults, signature } from '../src/core/config'
 import { random, v3, length } from '../src/core/math'
 import { World } from '../src/core/world'
@@ -206,6 +212,47 @@ describe('terrain lattice', () => {
       }
       expect(slots.size).toBe(64 * 64)
     }
+  })
+  it('draws all nine border layouts in one batch with distinct aligned storage addresses', () => {
+    const m = new MeshBasicNodeMaterial()
+    const terrain = new Terrain(w, m)
+    const c = new PerspectiveCamera(92, 1, 0.1, 10000)
+    c.position.set(0, 5000, 0)
+    c.rotation.x = -Math.PI * 0.5
+    c.updateMatrixWorld()
+    const layoutSize = 440
+    const entries = layout(-7.3, 1, levelsFor(layoutSize))
+    terrain.update(-7.3, 1, layoutSize)
+    terrain.cull(c)
+    expect(terrain.root.children).toHaveLength(1)
+    const g = (terrain.root.children[0] as Mesh<InstancedBufferGeometry>).geometry
+    const tiles = g.getAttribute('tileOrigin')
+    expect(g.instanceCount).toBe(entries.length)
+    const slots = new Set<number>()
+    for (let i = 0; i < entries.length; i++) {
+      const packed = tiles.getW(i)
+      expect(packed & 15).toBe(entries[i].border)
+      const address = packed & ~15
+      expect(address % STRIDE).toBe(0)
+      expect(address).toBeLessThan(STRIDE * CAPACITY)
+      slots.add(address)
+    }
+    expect(slots.size).toBe(entries.length)
+    const v = g.getAttribute('position')
+    const flat = g.getIndex()!
+    for (const edges of new Set(entries.map((t) => t.border))) {
+      const mapped = new Uint16Array(flat.count)
+      for (let i = 0; i < flat.count; i++) {
+        const id = flat.getX(i)
+        const fold = v.getY(id) & edges
+        const x = v.getX(id) - Number(!!(fold & 12))
+        const z = v.getZ(id) - Number(!!(fold & 3))
+        mapped[i] = z * SIDE + x
+      }
+      expect(mapped).toEqual(indices(edges))
+    }
+    terrain.dispose()
+    m.dispose()
   })
   it('reuses a bounded pool through crossings, revisits, warps and changes in draw distance', () => {
     const material = new MeshBasicNodeMaterial()

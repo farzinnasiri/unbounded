@@ -26,6 +26,19 @@ export const HALO = SIDE + 4
 export const STRIDE = Math.ceil((HALO * HALO) / 64) * 64
 export const CAPACITY = 64 + 8 * 48
 
+// Each odd boundary vertex can belong to just one edge. Fold it
+// before computing the parent morph, normal or storage address. This
+// makes all nine edge layouts share one instanced draw per pass.
+const stitch = wgslFn<Node[]>(`
+fn stitchVertex(v:vec3f,tile:vec4f)->vec3f {
+  let index=u32(tile.w);
+  let edge=index & u32(v.y);
+  let x=v.x-select(0.,1.,(edge & 12u)!=0u);
+  let z=v.z-select(0.,1.,(edge & 3u)!=0u);
+  let address=f32(index & ~15u)+x+2.+(z+2.)*${HALO}.;
+  return vec3f(x,address,z);
+}`)
+
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.
 const bedCode = `
@@ -185,12 +198,15 @@ export class HeightAtlas {
   reset() {
     this.pending = 0
   }
+  vertex(tile: Node<'vec4'>) {
+    return stitch(positionGeometry, tile) as Node<'vec3'>
+  }
   // Match sampleTile exactly. Odd vertices converge to a parent edge, not
   // a bilinear surface, to keep the diagonals closed through an LOD change.
-  surface(tile: Node<'vec4'>, phase: Node<'float'>) {
+  surface(tile: Node<'vec4'>, vertex: Node<'vec3'>, phase: Node<'float'>) {
     const pitch = tile.z
-    const address = int(tile.w.add(positionGeometry.y))
-    const delta = int(positionGeometry.x.mod(2)).sub(int(positionGeometry.z.mod(2)).mul(int(HALO)))
+    const address = int(vertex.y)
+    const delta = int(vertex.x.mod(2)).sub(int(vertex.z.mod(2)).mul(int(HALO)))
     const a = address.sub(delta),
       b = address.add(delta)
     const data = this.heights
@@ -208,7 +224,7 @@ export class HeightAtlas {
     }
     const elevation = mix(y(address), avg(0), phase)
     const bed = mix(data.element(address), data.element(a).add(data.element(b)).mul(0.5), phase)
-    const coords = tile.xy.add(positionGeometry.xz.mul(pitch))
+    const coords = tile.xy.add(vertex.xz.mul(pitch))
     return { position: vec3(coords.x, elevation, coords.y), field: vec4(diff(1), diff(HALO), bed, pitch) }
   }
   async read(r: WebGPURenderer) {

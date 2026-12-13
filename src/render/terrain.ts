@@ -54,10 +54,17 @@ export function layout(x: number, z: number, levels: number): Tile[] {
 // Collapse odd perimeter vertices onto an even neighbor, without skirts
 // or T-junctions. Inside the transition the child triangles converge on
 // precisely the parent's diagonal, including its material attributes.
+function edge(x: number, z: number) {
+  if (z % 2 && (x === 0 || x === CELLS)) return x === 0 ? 1 : 2
+  if (x % 2 && (z === 0 || z === CELLS)) return z === 0 ? 4 : 8
+  return 0
+}
+
 export function indices(border: number) {
   function index(x: number, z: number) {
-    if (((x === 0 && border & 1) || (x === CELLS && border & 2)) && z % 2) z--
-    if (((z === 0 && border & 4) || (z === CELLS && border & 8)) && x % 2) x--
+    const fold = edge(x, z) & border
+    if (fold & 3) z--
+    if (fold & 12) x--
     return x + SIDE * z
   }
   const arr = new Uint16Array(CELLS * CELLS * 6)
@@ -125,24 +132,23 @@ export function sampleTile(
 // A tile address is the origin in metres, grid spacing, and the first
 // element of the corresponding block in the GPU elevation buffer.
 type Patch = { slot: number; x: number; z: number; step: number; border: number }
-const borders = [0, 1, 2, 4, 5, 6, 8, 9, 10]
 class Batch {
   readonly geometry = new InstancedBufferGeometry()
   readonly tiles = new InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4)
   readonly mesh: Mesh
   count = 0
-  constructor(border: number, material: Material) {
+  constructor(material: Material) {
     const positions = new Float32Array(SIDE * SIDE * 3)
     let k = 0
     for (let z = 0; z < SIDE; z++)
       for (let x = 0; x < SIDE; x++) {
         positions[k++] = x
-        positions[k++] = x + 2 + (z + 2) * HALO
+        positions[k++] = edge(x, z)
         positions[k++] = z
       }
     this.geometry.setAttribute('position', new BufferAttribute(positions, 3))
     this.geometry.setAttribute('tileOrigin', this.tiles)
-    this.geometry.setIndex(new BufferAttribute(indices(border), 1))
+    this.geometry.setIndex(new BufferAttribute(indices(0), 1))
     this.mesh = new Mesh(this.geometry, material)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
@@ -153,7 +159,9 @@ class Batch {
     a[k] = p.x
     a[k + 1] = p.z
     a[k + 2] = p.step
-    a[k + 3] = p.slot * STRIDE
+    // STRIDE is a multiple of 64. Use the low four address bits to
+    // stitch this instance's outgoing edges in the vertex shader.
+    a[k + 3] = p.slot * STRIDE + p.border
   }
   end() {
     this.geometry.instanceCount = this.count
@@ -166,7 +174,7 @@ export class Terrain {
   readonly root = new Group()
   private readonly lookup = new Map<string, Patch>()
   private readonly pool: Patch[] = []
-  private readonly batches: Batch[] = []
+  private readonly batch: Batch
   private readonly frustum = new Frustum()
   private readonly view = new Matrix4()
   private readonly bounds = new Box3()
@@ -187,15 +195,13 @@ export class Terrain {
     readonly atlas = new HeightAtlas(world),
   ) {
     this.material = material
-    for (const mask of borders) {
-      const b = (this.batches[mask] = new Batch(mask, material))
-      this.root.add(b.mesh)
-    }
+    this.batch = new Batch(material)
+    this.root.add(this.batch.mesh)
   }
   setMaterial(m: Material) {
     if (m === this.material) return
     this.material = m
-    for (const mask of borders) this.batches[mask].mesh.material = m
+    this.batch.mesh.material = m
   }
   update(x: number, z: number, distance: number) {
     const sx = Math.floor(x / (BASE * CELLS)),
@@ -243,9 +249,9 @@ export class Terrain {
       const w = p.step * CELLS
       box.min.set(p.x, low, p.z)
       box.max.set(p.x + w, high, p.z + w)
-      if (this.frustum.intersectsBox(box)) this.batches[p.border].push(p)
+      if (this.frustum.intersectsBox(box)) this.batch.push(p)
     }
-    for (const mask of borders) this.batches[mask].end()
+    this.batch.end()
   }
   async compare(renderer: WebGPURenderer, spacing = 5) {
     const heights = await this.atlas.read(renderer)
@@ -271,7 +277,7 @@ export class Terrain {
     return { count, wet, near, max, mean: error / count }
   }
   dispose() {
-    for (const mask of borders) this.batches[mask].geometry.dispose()
+    this.batch.geometry.dispose()
     this.atlas.dispose()
     this.root.clear()
     this.pool.length = 0

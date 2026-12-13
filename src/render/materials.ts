@@ -16,7 +16,6 @@ import {
   cameraPosition,
   float,
   max,
-  positionGeometry,
   positionWorld,
   screenUV,
   sampler,
@@ -492,11 +491,12 @@ export class Pigments {
   ) {
     const m = new MeshBasicNodeMaterial()
     const patch = attribute('tileOrigin', 'vec4')
-    const xz = patch.xy.add(positionGeometry.xz.mul(patch.z))
+    const vertex = this.atlas.vertex(patch)
+    const xz = patch.xy.add(vertex.xz.mul(patch.z))
     const delta = abs(xz.sub(this.focus))
     const dist = max(delta.x, delta.y).div(patch.z.mul(CELLS))
     const t = smoothstep(2.51, 2.98, dist)
-    const surface = arch ?? this.atlas.surface(patch, t)
+    const surface = arch ?? this.atlas.surface(patch, vertex, t)
     m.positionNode = surface.position
     // A height sample carries horizontal derivatives and grid pitch.
     // The stone rings have a full normal, including a downward component.
