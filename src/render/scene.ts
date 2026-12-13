@@ -1,4 +1,5 @@
 import {
+  LinearSRGBColorSpace,
   PerspectiveCamera,
   RenderTarget,
   Scene,
@@ -45,7 +46,14 @@ export class Landscape {
   readonly clouds?: Clouds
   private overlay?: Inspector
   private debugging = false
-  private readonly reflection = new RenderTarget(1, 1, { type: UnsignedByteType, depthBuffer: true })
+  // Three shares a render context between equal attachment formats. Its
+  // pipeline key also includes colour space. Match the linear scene target
+  // or every mirror/main pair recompiles the sky, rock and traveler.
+  private readonly reflection = new RenderTarget(1, 1, {
+    type: UnsignedByteType,
+    depthBuffer: true,
+    colorSpace: LinearSRGBColorSpace,
+  })
   private readonly virtual = new PerspectiveCamera()
   private mirrored = false
   readonly passes = { tiles: 0, terrainEnd: 0, offscreenEnd: 0 }

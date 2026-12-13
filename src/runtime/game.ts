@@ -86,7 +86,10 @@ export class Game {
       trackTimestamp: false,
     }))
     r.info.autoReset = false
-    r.onDeviceLost = () => this.fail('The graphics device was interrupted. Reopen this world.')
+    r.onDeviceLost = (info) => {
+      if (__DEV__) console.error('WebGPU device lost', info.reason, info.message)
+      this.fail('The graphics device was interrupted. Reopen this world.')
+    }
     r.onError = (error: unknown) => {
       const message = (error as { message?: string })?.message ?? String(error)
       this.fail(message)
@@ -97,12 +100,19 @@ export class Game {
     if (timestamps) this.gpuQueries = RenderTimer.create(device, r.backend)
     await this.load(spec, spot)
   }
+  async submitted() {
+    await this.device?.queue.onSubmittedWorkDone()
+  }
   async load(spec: Signature, spot?: Spot) {
     if (this.loading || this.disposed) return
     const world = new World(spec)
     this.loading = true
     this.stop()
     try {
+      // The old field and its render targets can still be in the GPU queue.
+      // Drain on a world switch only, outside the display-paced frame loop.
+      if (this.land) await this.submitted()
+      if (this.disposed || this.lost) return
       this.land?.dispose()
       const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38
       this.sim = new Simulation(world, world.launch(), tune)

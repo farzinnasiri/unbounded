@@ -98,7 +98,7 @@ export function attachProbe(game: Game) {
     suspended: game.suspended,
     view: { eye: game.land.camera.lens.position.toArray(), target: game.land.camera.target.toArray() },
   })
-  const advance = (ticks: number, inputs?: Partial<Input>) => {
+  const step = (ticks: number, inputs?: Partial<Input>) => {
     if (!Number.isInteger(ticks) || ticks < 0 || ticks > 216000) throw Error('Invalid tick count')
     game.play(false)
     game.recorder.clear()
@@ -110,13 +110,19 @@ export function attachProbe(game: Game) {
       if (s.tick % 2 === 0)
         game.land.camera.update(s.world, s.p, game.options, DT * 2, game.land.camera.lens.aspect)
     }
+  }
+  const present = () => {
     game.controls.changed()
     game.refresh()
     return state()
   }
   const api = {
     state,
-    advance,
+    advance: (ticks: number, inputs?: Partial<Input>) => {
+      step(ticks, inputs)
+      return present()
+    },
+    submitted: () => game.submitted(),
     soundtrack: (route: Segment[], report?: RecordedReport) => soundtrack(game, route, report),
     options: (patch: Partial<Game['options']>) => {
       Object.assign(
@@ -178,8 +184,10 @@ export function attachProbe(game: Game) {
     replay: (steps: Segment[]) => {
       game.play(false)
       game.restart()
-      for (const part of steps) advance(part.ticks, part.input)
-      return state()
+      // Replaying a recording can involve thousands of changes in a single
+      // JS turn. Advance the camera at 60 Hz and submit only the final view.
+      for (const part of steps) step(part.ticks, part.input)
+      return present()
     },
     replayReport: async (report: RecordedReport, count?: number) => {
       if (game.trial) throw Error('Finish the test before replaying')

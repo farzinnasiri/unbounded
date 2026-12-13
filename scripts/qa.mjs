@@ -47,7 +47,8 @@ const context = await browser.newContext({
 const page = await context.newPage()
 // A long profile represents the bundle we started with. Ignore Metro's
 // hot-reload socket if a developer edits a file mid-ride.
-if (mode === 'timing' && seconds > 90) await page.routeWebSocket(/\/hot\?/, () => {})
+if ((mode === 'timing' && seconds > 90) || mode === 'journey')
+  await page.routeWebSocket(/\/hot\?/, () => {})
 const sound = recording ? await recordSound(page, output) : null
 const snapshot = async (name) =>
   page.screenshot({
@@ -62,11 +63,31 @@ const report = (message) => {
 }
 page.on('pageerror', (err) => report('Exception ' + err.message))
 page.on('console', (msg) => {
-  if (msg.type() === 'error') report(msg.text())
+  if (msg.type() === 'error') {
+    report(msg.text())
+    // A disconnected GPU process may leave a pending evaluation unresolved.
+    if (msg.text().startsWith('WebGPU device lost')) void page.close().catch(() => {})
+  }
   if (msg.type() === 'warning' && /GPU|WGSL|Three|shader|texture/.test(msg.text()))
     console.warn(msg.text().slice(0, 380))
 })
 
+if (mode === 'check') {
+  // Count pipeline creation at the actual WebGPU boundary. The mirror can
+  // otherwise churn pipelines without changing the number of shader modules.
+  await page.addInitScript(() => {
+    if (!globalThis.GPUDevice) return
+    const gpu = GPUDevice.prototype
+    globalThis.pipelineCreations = 0
+    for (const key of ['createRenderPipeline', 'createRenderPipelineAsync']) {
+      const create = gpu[key]
+      gpu[key] = function (descriptor) {
+        globalThis.pipelineCreations++
+        return create.call(this, descriptor)
+      }
+    }
+  })
+}
 const controls = page.getByTestId('controls')
 const open = async () => {
   await page.goto(url, { waitUntil: 'domcontentloaded' })
@@ -524,13 +545,16 @@ async function journey() {
     let now = start
     for (const segment of route) {
       now = await api('advance', segment.ticks, segment.input)
+      // The probe can submit many forced frames during one display interval.
+      // Each segment is a completed render, even on a headless GPU process.
+      await api('submitted')
       if (now.tick % (120 * step) === 0) {
         frames++
         await photograph(now)
       }
     }
-    const error = Math.abs(now.distance - summary.distance)
-    assert.ok(error < 0.05, 'distance diverged by ' + error + ' m for ' + name)
+    assert.equal(now.distance, summary.distance, 'Distance diverged for ' + name)
+    assert.deepEqual(now.pose, summary.finalPose, 'Pose diverged for ' + name)
     assert.equal(frames, Math.floor(seconds / step))
     assert.equal(now.recoveries, 0)
     await json(name + '-route', { route, summary, trace })
@@ -1337,6 +1361,18 @@ try {
       )
       if (mode === 'check') {
         assert.deepEqual((await api('replay', route)).pose, end.pose)
+        // The moving pass can reveal an unseen material. Identical views
+        // after warm-up must reuse all pipelines, including mirror and sky.
+        await api('submitted')
+        const before = await page.evaluate(() => globalThis.pipelineCreations)
+        assert.ok(before > 0, 'No WebGPU render pipeline observed')
+        for (let frame = 0; frame < 10; frame++) {
+          await api('advance', 0)
+          await api('submitted')
+        }
+        const after = await page.evaluate(() => globalThis.pipelineCreations)
+        assert.equal(after, before, family + ' rebuilt a pipeline at rest')
+        console.log(family, 'reused all pipelines across ten forced frames')
         const info = await api('inspect', end.pose.x, end.pose.z)
         assert.ok(info.height <= end.pose.y + 0.00001)
         const field = await api('compareTerrain')

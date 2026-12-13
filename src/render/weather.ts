@@ -1,4 +1,5 @@
 import {
+  LinearSRGBColorSpace,
   CustomBlending,
   Mesh,
   MeshBasicNodeMaterial,
@@ -17,7 +18,7 @@ import type { Terrain } from './terrain'
 // positions, render depth + air once at lower resolution, then composite
 // the premultiplied plate behind the full-resolution ink and particles.
 export class Weather {
-  readonly plate = new RenderTarget(1, 1, { depthBuffer: true })
+  readonly plate = new RenderTarget(1, 1, { depthBuffer: true, colorSpace: LinearSRGBColorSpace })
   readonly mesh: Mesh<PlaneGeometry, MeshBasicNodeMaterial>
   private depth = new MeshBasicNodeMaterial({ colorWrite: false })
   private alpha = 1
