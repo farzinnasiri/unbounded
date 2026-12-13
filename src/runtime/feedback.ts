@@ -11,6 +11,7 @@ import { hapticApi, hapticReadout, openSound, pulse, stopPulse } from './platfor
 const pattern: Partial<Record<Cue, readonly [number, number, number]>> = {
   move: [0.54, 0.41, 0],
   burst: [1, 0.41, 0.095],
+  cross: [0.85, 0.22, 0.19],
   jump: [0.94, 0.78, 0.035],
   brake: [0.91, 0.37, 0.051],
   tune: [0.59, 0.78, 0],
@@ -139,6 +140,10 @@ export class Feedback {
     } catch {
       /* A missing actuator must not block the rest of the lab. */
     }
+  }
+  cross(s: Simulation) {
+    this.tune = s.world.spec.gravity / 13
+    this.play('cross', 0.81, s.tick)
   }
   step(s: Simulation) {
     this.tune = s.p.tune

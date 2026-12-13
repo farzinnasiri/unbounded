@@ -3,11 +3,56 @@ import { synthesize, chartTitle, region } from '../src/core/atlas'
 import { signature, defaults } from '../src/core/config'
 import { arrival, currentPage, remember, pageFor, readJournal, VISITS } from '../src/core/journal'
 import { World } from '../src/core/world'
-import { Simulation, neutral, HZ } from '../src/core/sim'
+import { carry, nextWorld } from '../src/core/crossing'
+import { Simulation, neutral, HZ, speed } from '../src/core/sim'
 import { v3 } from '../src/core/math'
 
 const spot = { x: 57, z: 23, altitude: 4, vx: 3, vy: 1, vz: 0.5, yaw: 0.61, tune: 0.85 }
 describe('discovering and revisiting worlds', () => {
+  it('chooses fresh codes without modifying their laws or losing an old mark', () => {
+    const book = readJournal(null)
+    const known = [19195, 5, 6, 40, 47].map(synthesize)
+    const variety = new Set<string>()
+    const mark = remember(book, known[1], spot)
+    mark.mark = spot
+    let repeated = 0
+    for (let i = 0; i < 96; i++) {
+      const w = nextWorld(book, known, i)
+      expect(nextWorld(book, known, i)).toEqual(w)
+      expect(w).toEqual(synthesize(w.atlas!))
+      expect(known.some((s) => s.atlas === w.atlas)).toBe(false)
+      expect(pageFor(book, w)).toBeUndefined()
+      variety.add(region(w))
+      if (region(currentPage(book).world) === region(w)) repeated++
+      remember(book, w, spot)
+    }
+    expect(variety.size).toBeGreaterThanOrEqual(7)
+    expect(repeated).toBeLessThan(8)
+    expect(pageFor(book, known[1])?.mark).toEqual(spot)
+  })
+  it('preserves momentum, slip angle, height above open water and charge across worlds', () => {
+    const w = new World(synthesize(5))
+    const start = { ...w.launch(), y: w.sea + 21.3 }
+    const ride = new Simulation(w, start)
+    ride.place(start, v3(-43, -9, 15))
+    ride.p.reserve = 0.12
+    ride.p.airTime = 3
+    ride.p.airborneBlend = 1
+    const bearing = (s: Simulation) => s.p.vx * Math.sin(s.p.yaw) - s.p.vz * Math.cos(s.p.yaw)
+    for (const spec of [defaults.salt, defaults.wind, synthesize(19195), synthesize(6)]) {
+      const world = new World(spec)
+      const to = new Simulation(world, world.launch())
+      carry(ride, to)
+      expect(to.p.reserve).toBe(0.12)
+      expect(speed(to.p)).toBeCloseTo(speed(ride.p), 7)
+      expect(bearing(to)).toBeCloseTo(bearing(ride), 7)
+      expect(to.p.vy).toBe(-9)
+      expect(to.p.clearance).toBeCloseTo(21.3, 5)
+      expect(to.p).toEqual(to.previous)
+      for (let i = 0; i < 3 * HZ; i++) to.step(neutral(to.p.tune))
+      expect(to.recoveries).toBe(0)
+    }
+  })
   it('reproduces complete laws from unsigned codes and preserves them in JSON', () => {
     for (const n of [0, 5, 6, 40, 47, 190, 355, 2156873110, 4294967295]) {
       const s = synthesize(n)

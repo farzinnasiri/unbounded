@@ -4,6 +4,7 @@ import Svg, { Path, Circle } from 'react-native-svg'
 import { synthesize, placeName, region, chartTitle } from '../core/atlas'
 import type { Signature } from '../core/config'
 import { currentPage, type Journal } from '../core/journal'
+import { nextWorld } from '../core/crossing'
 import { clamp } from '../core/math'
 import { World } from '../core/world'
 import { Button, shared, color } from './labControls'
@@ -70,9 +71,7 @@ export function Destinations({ journal, visit }: Props) {
     if (valid) visit(synthesize(Number(code)))
   }
   const random = () => {
-    let next = Math.floor(Math.random() * 4294967296)
-    while (choices.some((p) => p.atlas === next)) next = (next + 1) >>> 0
-    visit(synthesize(next))
+    visit(nextWorld(journal, chart, Math.floor(Math.random() * 4294967296)))
   }
   return (
     <View style={styles.area}>

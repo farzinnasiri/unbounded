@@ -15,6 +15,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { StatusBar } from 'expo-status-bar'
 import { useKeepAwake } from 'expo-keep-awake'
 import { defaults, type Signature } from './src/core/config'
+import { nextWorld } from './src/core/crossing'
+import { chart } from './src/ui/Destinations'
 import { chartTitle } from './src/core/atlas'
 import {
   arrival,
@@ -41,6 +43,7 @@ function Play({ retry }: { retry: () => void }) {
   const [error, setError] = useState('')
   const [menu, setMenu] = useState<'world' | 'lab' | 'test' | 'report' | null>(null)
   const [hud, setHud] = useState<Hud>('fps')
+  const keepPad = useRef(false)
   const [busy, setBusy] = useState(true)
   const [waiting, setWaiting] = useState(false)
   useEffect(() => {
@@ -49,7 +52,7 @@ function Play({ retry }: { retry: () => void }) {
       setWaiting(false)
       return
     }
-    const delay = setTimeout(() => setWaiting(true), 215)
+    const delay = setTimeout(() => setWaiting(true), 1450)
     return () => clearTimeout(delay)
   }, [game, busy])
   const insets = useSafeAreaInsets()
@@ -149,15 +152,17 @@ function Play({ retry }: { retry: () => void }) {
   useEffect(() => {
     alive.current?.resize(width, height, PixelRatio.get())
   }, [width, height])
-  async function load(s: Signature) {
+  async function load(s: Signature, crossing = false) {
     if (!game || busy) return
     save()
     const old = pageFor(journal.current, s)
     const spot = s.seed === old?.world.seed ? old.last : undefined
+    keepPad.current = crossing && menu === null
     setBusy(true)
     setMenu(null)
     try {
-      await game.load(s, spot)
+      if (crossing) game.feedback.unlock()
+      await game.load(s, spot, crossing)
     } catch (e) {
       setError(String(e))
     } finally {
@@ -167,7 +172,11 @@ function Play({ retry }: { retry: () => void }) {
   const book = journal.current
   const visit = (target: Signature) => {
     if ((target.atlas ?? target.family) === book.current) close()
-    else void load(pageFor(book, target)?.world ?? target)
+    else void load(pageFor(book, target)?.world ?? target, true)
+  }
+  const cross = () => {
+    if (!game || busy || game.land.crossing) return
+    visit(nextWorld(book, chart, Math.floor(Math.random() * 4294967296)))
   }
   return (
     <View style={styles.all}>
@@ -177,7 +186,7 @@ function Play({ retry }: { retry: () => void }) {
         style={StyleSheet.absoluteFill}
         android={{ backingView: 'SurfaceView', opaque: true }}
       />
-      {game && !menu && !busy && !error && (
+      {game && !menu && (!busy || keepPad.current) && !error && (
         <>
           <Pad
             width={width}
@@ -186,12 +195,16 @@ function Play({ retry }: { retry: () => void }) {
             game={game}
             onLab={openLab}
             onWorld={openWorld}
+            onCross={cross}
           />
           <View pointerEvents="box-none" style={[styles.bar, { top: Math.max(insets.top + 7, 18) }]}>
             <Pressable
               onPress={openWorld}
+              onLongPress={cross}
+              delayLongPress={620}
               hitSlop={9}
-              style={styles.chip}
+              accessibilityHint="Hold to cross into a new world"
+              style={({ pressed }) => [styles.chip, pressed && styles.cross]}
               accessibilityRole="button"
               accessibilityLabel="Worlds"
             >
@@ -300,6 +313,7 @@ const styles = StyleSheet.create({
     borderWidth: 0.8,
     borderColor: '#f6f7ed55',
   },
+  cross: { backgroundColor: '#3c3030b0', borderColor: '#ffeab1', transform: [{ scale: 0.95 }] },
   title: { color: '#fffef2', fontWeight: '500', letterSpacing: 0.45, fontSize: 13 },
   kicker: { color: '#ffeab1', fontWeight: '600', fontSize: 12, letterSpacing: 4 },
   loading: {

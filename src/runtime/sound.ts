@@ -12,6 +12,7 @@ import type { Cue, Resonance } from '../core/feedback'
 type Voice = keyof Waves
 const stroke: Record<Cue, Voice> = {
   move: 'tap',
+  cross: 'lift',
   tune: 'brass',
   detent: 'brass',
   jump: 'tap',
@@ -170,22 +171,38 @@ export class Soundscape {
     source.buffer = this.table[voice]
     const variation = 1 + 0.09 * Math.sin(tick * 5.91)
     source.playbackRate.value =
-      kind === 'burst'
-        ? 1.42
-        : kind === 'breach'
-          ? 1.67
-          : voice === 'brass'
-            ? 0.68 + 0.55 * tune
-            : kind === 'drop'
-              ? 1.39
-              : kind === 'catch'
-                ? 0.74
-                : kind === 'brake'
-                  ? 0.63
-                  : variation
+      kind === 'cross'
+        ? 0.86 + 0.21 * tune
+        : kind === 'burst'
+          ? 1.42
+          : kind === 'breach'
+            ? 1.67
+            : voice === 'brass'
+              ? 0.68 + 0.55 * tune
+              : kind === 'drop'
+                ? 1.39
+                : kind === 'catch'
+                  ? 0.74
+                  : kind === 'brake'
+                    ? 0.63
+                    : variation
     level.gain.setValueAtTime(strength * (kind === 'detent' ? 0.42 : 0.84), t)
     source.connect(level)
     source.start(t)
+    // An octave sweeps up through a fifth as the horizon opens. Use
+    // the same brass and wind resonators, with gravity setting pitch.
+    if (kind === 'cross') {
+      const rate = source.playbackRate.value
+      source.playbackRate.setValueAtTime(rate * 0.51, t)
+      source.playbackRate.exponentialRampToValueAtTime(rate, t + 0.52)
+      const bell = this.ctx.createBufferSource()
+      const overtone = this.levels[this.cursor++ % this.levels.length]
+      bell.buffer = this.table.brass
+      bell.playbackRate.value = rate * 0.746
+      overtone.gain.setValueAtTime(strength * 0.43, t + 0.25)
+      bell.connect(overtone)
+      bell.start(t + 0.25)
+    }
   }
   update(f: Resonance, seed: number, t = this.ctx.currentTime) {
     const slow = 0.5 + 0.5 * Math.sin(0.31 * t + 0.3 * Math.sin(0.71 * t) + (seed % 31))

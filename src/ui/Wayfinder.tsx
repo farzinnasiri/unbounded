@@ -212,10 +212,11 @@ export function Wayfinder({
                   ? 'Hold Jump to launch. Push to dive and pull back to flare. Gold threads show rising air.'
                   : 'Push to run and lean to carve. Slide up for grip or down to drift. Tap Jump to clear a lip.'}
             </Text>
+            <Text style={shared.note}>Hold the world name during play to cross with your momentum.</Text>
             {web && width > 370 && (
               <Text style={[shared.note, { color: color.brass }]}>
-                WASD / arrows · Drag to look · Q E to tune · Space to jump · Shift to brake · M for worlds
-                · L for lab
+                WASD / arrows · Drag to look · Q E to tune · Space to jump · Shift to brake · F to surge ·
+                N to cross · M for worlds · L for lab
               </Text>
             )}
           </View>

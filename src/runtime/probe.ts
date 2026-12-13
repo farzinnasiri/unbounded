@@ -96,6 +96,7 @@ export function attachProbe(game: Game) {
     surface: { ...game.sim.surface, material: substance(game.sim.surface) },
     forces: JSON.parse(JSON.stringify(game.sim.forces)),
     suspended: game.suspended,
+    crossing: !!game.land.crossing,
     view: { eye: game.land.camera.lens.position.toArray(), target: game.land.camera.target.toArray() },
   })
   const step = (ticks: number, inputs?: Partial<Input>) => {
@@ -181,6 +182,7 @@ export function attachProbe(game: Game) {
     pause: () => game.play(false),
     resume: () => game.play(true),
     reset: () => game.restart(),
+    cross: async (code: number) => game.load(synthesize(code), undefined, true),
     discover: async (code: number) => game.load(synthesize(code)),
     load: async (value: Signature) => game.load(signature(value)),
     seed: async (seed: number) => game.load(signature({ ...game.land.world.spec, seed })),

@@ -11,6 +11,7 @@ type Props = {
   bottom: number
   onLab: () => void
   onWorld: () => void
+  onCross: () => void
 }
 const keys = new Set([
   'KeyW',
@@ -29,7 +30,9 @@ const keys = new Set([
   'KeyQ',
   'KeyE',
 ])
-export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
+export function Pad({ game, width, height, bottom, onLab, onWorld, onCross }: Props) {
+  const crossing = useRef(onCross)
+  crossing.current = onCross
   const area = useRef<React.ComponentRef<typeof View>>(null)
   const { controls: c } = game
   const p = useMemo(() => pads(width, height, bottom), [width, height, bottom])
@@ -124,6 +127,7 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
       } else if (!e.repeat && e.type === 'keydown') {
         if (e.code === 'KeyR') game.restart()
         if (e.code === 'KeyM') onWorld()
+        if (e.code === 'KeyN') crossing.current()
         if (e.code === 'Backquote' || e.code === 'KeyL') onLab()
       }
     }

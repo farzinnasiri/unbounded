@@ -17,6 +17,7 @@ export type Cue =
   | 'land'
   | 'splash'
   | 'drop'
+  | 'cross'
 export type PlayCue = (kind: Cue, strength: number, tick: number) => void
 
 // Edge-triggered, with hysteresis measured in simulation ticks. The same

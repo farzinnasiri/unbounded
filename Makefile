@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-tide qa-surfaces qa-wardrobe silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-cross qa-traverse qa-soar qa-floes qa-gully qa-tide qa-surfaces qa-wardrobe silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -56,6 +56,21 @@ qa-links: ## Check three web arrival links and preserve locally edited worlds
 
 qa-discover: ## Visit generated worlds, switch, restore a mark and re-enter a world code
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa discover
+
+qa-cross: ## Check moving crossings, reduced motion and held steering
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa cross
+
+qa-traverse: ## Check charge, pressure, skimming, swimming and breaches
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa traverse
+
+qa-soar: ## Inspect the ascent and high-altitude views
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa soar
+
+qa-floes: ## Inspect frozen shelves, channels and near-water collision
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa floes
+
+qa-gully: ## Inspect tight banks from several angles
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa gully
 
 qa-arches: ## Check approaches, clearances and views across rock arches
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa arches

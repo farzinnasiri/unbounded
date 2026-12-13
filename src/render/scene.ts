@@ -24,6 +24,7 @@ import { Air } from './air'
 import { Clouds } from './clouds'
 import { Passage } from './passage'
 import { Inspector } from './inspector'
+import type { Crossing } from './crossing'
 import { ChaseCamera } from './camera'
 import type { RenderTimer } from './timer'
 
@@ -57,7 +58,11 @@ export class Landscape {
   private readonly virtual = new PerspectiveCamera()
   private mirrored = false
   readonly passes = { tiles: 0, terrainEnd: 0, offscreenEnd: 0 }
-  constructor(readonly world: World) {
+  constructor(
+    readonly world: World,
+    public crossing?: Crossing,
+  ) {
+    if (crossing) this.scene.add(crossing.mesh)
     const atlas = new HeightAtlas(world)
     const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas, this.impressions))
     this.terrain = new Terrain(world, m.terrain, atlas)
@@ -103,6 +108,10 @@ export class Landscape {
         Math.max(1, Math.round(height * scale)),
       )
   }
+  finishCrossing() {
+    this.crossing?.dispose()
+    this.crossing = undefined
+  }
   prepare(
     p: Pose,
     sim: Simulation,
@@ -112,6 +121,7 @@ export class Landscape {
     aspect: number,
     dt: number,
   ) {
+    if (this.crossing?.advance(time)) this.finishCrossing()
     const m = this.pigments
     const { wind, trace } = sim
     this.debugging = flags.collision || flags.normals || flags.motion || flags.wind
@@ -178,6 +188,7 @@ export class Landscape {
       // travel through air. Exclude the water from this pass.
       m.media.value.x = enabled ? -this.world.sea : this.world.sea
     }
+    if (this.crossing) this.crossing.mesh.visible = !enabled
     if (this.overlay) this.overlay.mesh.visible = !enabled && this.debugging
     this.passage.root.visible = !enabled
     this.littoral.mesh.visible = !enabled
@@ -247,6 +258,7 @@ export class Landscape {
     renderer.render(this.scene, this.camera.lens)
   }
   dispose() {
+    this.finishCrossing()
     this.scene.clear()
     this.terrain.dispose()
     this.traveler.dispose()

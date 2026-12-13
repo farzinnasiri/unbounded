@@ -12,6 +12,8 @@ import { Controls } from '../core/controls'
 import { RideRecorder } from '../core/recording'
 import { restoreSpot, type Spot } from '../core/journal'
 import { World } from '../core/world'
+import { carry } from '../core/crossing'
+import { Crossing } from '../render/crossing'
 import { Landscape } from '../render/scene'
 import { RenderTimer } from '../render/timer'
 import { Feedback } from './feedback'
@@ -105,22 +107,51 @@ export class Game {
   async submitted() {
     await this.device?.queue.onSubmittedWorkDone()
   }
-  async load(spec: Signature, spot?: Spot) {
+  async load(spec: Signature, spot?: Spot, crossing = false) {
     if (this.loading || this.disposed) return
     const world = new World(spec)
+    const continuous = crossing && !this.suspended
     this.loading = true
-    this.stop()
+    this.stop(continuous)
+    let print: Crossing | undefined
     try {
+      if (crossing && this.land) {
+        const { width, height } = this.metrics.live
+        // Leave the living figure out of the departing landscape. Render
+        // it once over both horizons, even when crossing in a bank.
+        const figure = this.land.traveler.mesh
+        const visible = figure.visible
+        figure.visible = false
+        try {
+          print = new Crossing(
+            this.renderer,
+            this.land.scene,
+            this.land.camera.lens,
+            width,
+            height,
+            this.options.reducedMotion,
+            world.spec.seed,
+          )
+        } finally {
+          figure.visible = visible
+        }
+      }
       // The old field and its render targets can still be in the GPU queue.
       // Drain on a world switch only, outside the display-paced frame loop.
       if (this.land) await this.submitted()
       if (this.disposed || this.lost) return
+      const departing = this.sim
       this.land?.dispose()
       const tune = world.sea > 1 ? 0.5 : world.wing > 0.5 ? 0.79 : 0.38
       this.sim = new Simulation(world, world.launch(), tune)
-      this.land = new Landscape(world)
+      this.land = new Landscape(world, print)
+      print = undefined
       if (spot) restoreSpot(this.sim, spot)
-      this.controls.reset(spot?.tune ?? tune)
+      else if (crossing && departing) carry(departing, this.sim)
+      if (continuous) {
+        if (!this.controls.visual.tuning) this.controls.input.tune = spot?.tune ?? tune
+        this.controls.changed()
+      } else this.controls.reset(spot?.tune ?? tune)
       this.clock.dropped = 0
       this.metrics.reset()
       this.recorder.clear()
@@ -132,6 +163,7 @@ export class Game {
       this.draw(true)
       this.onWorld(world.spec)
     } finally {
+      print?.dispose()
       this.loading = false
       this.schedule()
     }
@@ -249,6 +281,7 @@ export class Game {
     const { sim, clock, metrics, frame } = this
     this.trial = new Trial({ sim, clock, metrics, frame, playing: this.playing }, finish)
     this.playing = true
+    this.land.finishCrossing()
     this.sim = sim.fromStart()
     this.feedback.beginTrial()
     this.metrics = new Metrics()
@@ -305,6 +338,7 @@ export class Game {
       const ticks = this.sim.tick - before
       const middle = now()
       const s = this.sim
+      if (this.land.crossing && before === 0 && ticks > 0) this.feedback.cross(s)
       this.feedback.frame(s)
       const end = __DEV__ && this.rehearsal && s.tick >= this.rehearsal.stopAt
       const pose = end ? s.p : interpolate(s.previous, s.p, this.clock.alpha, s.frame)
@@ -336,14 +370,14 @@ export class Game {
       this.handle = nextFrame(this.loop)
     }
   }
-  private stop() {
+  private stop(keepInput = false) {
     if (this.handle !== null) cancelFrame(this.handle)
     this.handle = null
     this.last = 0
     this.next = 0
     this.clock.remainder = 0
     this.rehearsal = undefined
-    this.controls.cancel()
+    if (!keepInput) this.controls.cancel()
     this.feedback.pause()
   }
   setBackground(value: boolean) {
@@ -363,6 +397,7 @@ export class Game {
     else this.schedule()
   }
   returnTo(spot: Spot) {
+    this.land.finishCrossing()
     this.stop()
     this.recorder.clear()
     restoreSpot(this.sim, spot)
@@ -372,6 +407,7 @@ export class Game {
     this.schedule()
   }
   restart() {
+    this.land.finishCrossing()
     this.recorder.clear()
     this.sim.restart()
     this.controls.reset(this.sim.p.tune)

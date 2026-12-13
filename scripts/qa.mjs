@@ -1046,7 +1046,85 @@ try {
   else if (mode === 'ui') await stepUI()
   else if (mode === 'links') await testLinks()
   else if (mode === 'discover') await discoveries()
-  else if (mode === 'journey') await journey()
+  else if (mode === 'cross') {
+    await api('pause')
+    await api('options', { traveler: 'ibis', quality: 'ultra', resolution: 1, adaptive: false })
+    await api('reset')
+    const before = await api('advance', 236, { drive: 1, steer: 0.13, burst: true, tune: 0.32 })
+    await snapshot('departure')
+    const trials = []
+    for (const code of [19195, 6, 40]) {
+      const t0 = Date.now()
+      const start = await api('state')
+      await api('cross', code)
+      await api('submitted')
+      const took = Date.now() - t0
+      const arrival = await api('state')
+      assert.equal(arrival.world.atlas, code)
+      assert.ok(arrival.crossing)
+      assert.ok(Math.abs(start.speed - arrival.speed) < 0.00001)
+      assert.equal(start.pose.reserve, arrival.pose.reserve)
+      let last = 0
+      for (const tick of [0, 18, 33, 51, 70, 95, 118, 154]) {
+        const end = await api('advance', tick - last, { drive: 0.12, tune: arrival.pose.tune })
+        last = tick
+        assert.equal(end.crossing, tick < 142)
+        if (code === 19195 || [33, 70, 154].includes(tick))
+          await snapshot(code + '-' + String(tick).padStart(3, '0'))
+      }
+      console.log(code, took, arrival.speed.toFixed(2), arrival.pose.reserve.toFixed(2))
+      trials.push({ start, arrival, took })
+    }
+    await api('options', { reducedMotion: true })
+    await api('cross', 5)
+    assert.equal((await api('advance', 42)).crossing, false)
+    await api('options', { reducedMotion: false })
+    await api('resume')
+    await page.keyboard.down('w')
+    await page.keyboard.press('n')
+    await page.waitForFunction(() => globalThis.__unbounded.state().world.atlas !== 5)
+    await page.waitForFunction(() => !globalThis.__unbounded.state().crossing)
+    const hotkey = await api('state')
+    assert.equal(hotkey.input.drive, 1)
+    await page.keyboard.up('w')
+    const chip = page.getByLabel('Worlds', { exact: true })
+    const r = await chip.boundingBox()
+    const button = { x: r.x + r.width * 0.5, y: r.y + r.height * 0.5, id: 2 }
+    const waitForChange = () =>
+      page.waitForFunction(
+        (code) => globalThis.__unbounded.state().world.atlas !== code,
+        hotkey.world.atlas,
+        { timeout: 4200 },
+      )
+    if (desktop || safari) {
+      await page.mouse.move(button.x, button.y)
+      await page.mouse.down()
+      await waitForChange()
+      await page.mouse.up()
+    } else {
+      const touch = await context.newCDPSession(page)
+      const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints })
+      const { x, y, radius } = pads(viewport.width, viewport.height)
+      const thumb = { x: x + radius * 0.42, y: y - radius * 0.71, id: 1 }
+      await send('touchStart', [thumb])
+      await send('touchStart', [thumb, button])
+      await waitForChange()
+      await page.waitForFunction(() => globalThis.__unbounded.state().tick >= 12)
+      const result = await api('state')
+      assert.ok(result.input.steer > 0.22 && result.input.drive > 0.5)
+      await send('touchEnd', [])
+      await touch.detach()
+    }
+    await page.waitForFunction(() => !globalThis.__unbounded.state().crossing)
+    const held = await api('state')
+    assert.ok(!held.suspended)
+    assert.equal(held.feedback.cues.cross, 1)
+    assert.equal(held.input.steer, 0)
+    assert.equal(held.input.drive, 0)
+    assert.ok(!held.feedback.error)
+    assert.ok(held.feedback.peak > 0)
+    await json('travel', { before, trials, hotkey, held })
+  } else if (mode === 'journey') await journey()
   else if (mode === 'floes') {
     await api('pause')
     await api('options', { traveler: 'ibis', quality: 'ultra', resolution: 1, adaptive: false })
