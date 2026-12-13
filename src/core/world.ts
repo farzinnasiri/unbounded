@@ -1,3 +1,4 @@
+import { classify, surface, type Surface } from './surface'
 import { type Signature, signature } from './config'
 import { PI, TAU, type V3, cell, clamp, mix, random, set, smooth, unit, v3 } from './math'
 
@@ -19,6 +20,7 @@ export interface Environment {
   height(x: number, z: number): number
   normal(x: number, z: number, out: V3): V3
   grip(x: number, z: number, n: V3): number
+  surfaceAt?(x: number, z: number, n: V3, out: Surface): Surface
   windAt(x: number, y: number, z: number, out: V3): V3
 }
 
@@ -30,6 +32,10 @@ export class World implements Environment {
   readonly air = v3()
   readonly daylight: number
   readonly wing: number
+  readonly glacial: number
+  readonly mirror: boolean
+  readonly streams: boolean
+  private readonly ground = surface()
   readonly heightScale: number
   readonly waves = new Float64Array(24)
   private readonly inv: number
@@ -45,6 +51,15 @@ export class World implements Environment {
     const t = ((s.hour - 6) * TAU) / 24
     unit(set(this.sun, Math.cos(t), Math.sin(t) * 0.84, -0.52))
     this.daylight = smooth(-0.2, 0.29, this.sun.y)
+    // The paint, reflection pass and streamlines follow physical fields,
+    // so a dense glacial world can have both mirrors and rising currents.
+    this.glacial = smooth(
+      0.18,
+      0.86,
+      s.salinity * 0.94 + (1 - smooth(-7, 9, s.temperature)) * 0.74 + 0.28 * s.precipitation,
+    )
+    this.mirror = s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83
+    this.streams = s.density * s.lift > 0.48 && s.wind + s.convection > 1
     this.heating = s.convection * (0.15 + 0.85 * smooth(-0.12, 0.65, this.sun.y))
     this.wing = smooth(0.25, 1.65, s.density * s.lift)
     this.inv = 1 / s.wavelength
@@ -160,10 +175,11 @@ export class World implements Environment {
       ),
     )
   }
+  surfaceAt(x: number, z: number, n: V3, out: Surface) {
+    return classify(this.spec, this.bed(x, z), n, this.sun, this.air, out)
+  }
   grip(x: number, z: number, n: V3) {
-    const s = this.spec
-    const crust = smooth(-0.035, 0.13, this.bed(x, z) / (this.heightScale || 1))
-    return s.friction * (1 + (1 - s.hardness) * 2.65 * crust + 0.55 * (1 - n.y))
+    return this.surfaceAt(x, z, n, this.ground).grip
   }
   // Buoyant cores seeded by local heating. Each core tilts with the
   // prevailing wind. A wider annulus returns cooler air toward the valley.
@@ -211,7 +227,19 @@ export class World implements Environment {
     wx -= 0.77 * reach * dx * climb
     wz -= 0.77 * reach * dz * climb
     const thermal = this.thermal(x, z, y) * (1 - smooth(105, 330, altitude))
-    const vertical = thermal + 1.65 * climb * reach + 0.093 * wave * s.wind
+    // Heat over exposed melt bends the same columns that carry the
+    // ribbons and move the wing. Advection tilts their roots downwind.
+    let vent = 0
+    if (s.geothermal > 0.34) {
+      const lee = altitude * 0.024 * s.wind
+      const bed = this.bed(x - a.x * lee, z - a.z * lee)
+      vent =
+        smooth(0.34, 0.94, s.geothermal) *
+        (1 - smooth(-0.84, 1.52, bed)) *
+        (0.36 + 0.64 * clamp(-bed * 0.077))
+      vent *= Math.min(14, s.convection) * reach
+    }
+    const vertical = vent + thermal + 1.65 * climb * reach + 0.093 * wave * s.wind
     return set(out, wx, vertical, wz)
   }
 

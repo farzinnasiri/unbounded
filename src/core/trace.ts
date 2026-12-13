@@ -1,5 +1,7 @@
+import { Marks } from './marks'
 import { clamp, smooth } from './math'
 import type { V3 } from './math'
+import type { Surface } from './surface'
 import type { Pose } from './sim'
 import type { Environment } from './world'
 import { print, setFeet, skin } from './stance'
@@ -22,6 +24,10 @@ function stamp() {
     wz: 0,
     turn: 0,
     wet: 0,
+    powder: 0,
+    ice: 0,
+    melt: 0,
+    rock: 0,
     shock: 0,
     load: 0,
     edge: 0,
@@ -46,16 +52,18 @@ function stamp() {
 export type Footprint = ReturnType<typeof stamp>
 export const span = 1.17
 export class Trace {
+  readonly marks = new Marks()
   private readonly rows = Array.from({ length: HISTORY }, stamp)
   private head = 0
   count = 0
   clear() {
+    this.marks.clear()
     this.head = this.count = 0
   }
   ago(i: number) {
     return this.rows[(this.head - 1 - i + HISTORY) % HISTORY]
   }
-  write(world: Environment, p: Pose, wind: V3, tick: number, path: number, normal: V3) {
+  write(world: Environment, p: Pose, wind: V3, tick: number, path: number, normal: V3, contact: Surface) {
     if (tick % TRACE_TICKS !== 0) return
     const s = this.rows[this.head]
     const before = this.count ? this.ago(0).tune : p.tune
@@ -76,7 +84,11 @@ export class Trace {
     s.shock = p.grounded ? p.landing : 0
     s.load = p.load
     s.edge = clamp(p.lateral / 1.45, -1, 1)
-    s.wet = world.spec.family === 'salt' ? 1 - smooth(0.02, 0.43, p.y) : 0
+    s.wet = contact.brine
+    s.powder = contact.powder
+    s.ice = contact.ice
+    s.melt = contact.melt
+    s.rock = contact.stone
     s.bank = p.roll
     s.speed = Math.hypot(p.vx, p.vz)
     s.sx = Math.cos(p.yaw)
@@ -101,7 +113,8 @@ export class Trace {
       clamp(p.spread * 1.18) *
       smooth(5, 19, s.speed) *
       (0.12 + 0.58 * clamp(p.load * 0.58) + 0.3 * clamp(Math.abs(p.lateral)))
-    if (s.foot > 0)
+    this.marks.write(p, s, this.count > 1 ? this.ago(1) : undefined)
+    if (s.foot > 0 && s.wet > 0.004)
       for (let k = 0; k < 5; k++) {
         const lateral = (k * 0.5 - 1) * span
         const h = skin(world, p.x + s.dx * lateral, p.z + s.dz * lateral)

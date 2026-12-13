@@ -134,7 +134,7 @@ const timing = async (name) => {
     })
     assert.equal(s.recoveries, 0)
     assert.equal(s.feedback.state, 'running')
-    assert.ok(t.latest.chunks <= 400 && t.latest.chunks > 0)
+    assert.ok(t.latest.chunks <= 448 && t.latest.chunks > 0)
     if (seconds > 90)
       console.log(
         name,
@@ -348,7 +348,7 @@ async function stress(family) {
         field.max < (far ? 0.9 : 0.15) && field.mean < (far ? 0.03 : 0.006),
         JSON.stringify({ family, i, x, z, field }),
       )
-      assert.ok(latest.chunks <= 400 && latest.chunks >= 352)
+      assert.ok(latest.chunks <= 448 && latest.chunks >= 400)
       records.push({ i, seed: spec.seed, x, z, options, field, sunlight, latest })
     }
     await api('reset')
@@ -744,7 +744,69 @@ try {
   if (mode === 'trial' || mode === 'trial-site') await phoneTrial()
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
-  else if (mode === 'replay') {
+  else if (mode === 'surfaces') {
+    await api('pause')
+    const { world: spec, pose: open } = await api('state')
+    const snow = { x: -160, z: -306, yaw: 0 }
+    const pan = { x: open.x, z: open.z, yaw: open.yaw }
+    await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
+    for (const [name, law, at] of [
+      ['Powder', {}, snow],
+      ['Ice', { temperature: -31 }, pan],
+      ['Brine', {}, pan],
+      ['Rock', { temperature: 25, precipitation: 0.06 }, snow],
+      [
+        'Lava',
+        {
+          geothermal: 0.99,
+          temperature: 57,
+          convection: 15,
+          precipitation: 0.03,
+          salinity: 0,
+          hour: 17.6,
+        },
+        pan,
+      ],
+    ]) {
+      await api('pause')
+      await api('load', { ...spec, ...law })
+      await api('pause')
+      const y = (await api('inspect', at.x, at.z)).height
+      const start = { ...at, y }
+      await api('place', start, { x: Math.sin(at.yaw) * 18, y: 0, z: -Math.cos(at.yaw) * 18 })
+      await api('advance', 90, { tune: 0.8 })
+      const { surface, pose } = await api('state')
+      console.log(
+        name,
+        surface.material,
+        surface.grip.toFixed(3),
+        'friction',
+        Math.hypot(pose.vx, pose.vy, pose.vz).toFixed(2),
+        'm/s',
+      )
+      assert.equal(surface.material, name)
+      await snapshot(name)
+      const rear = async () => {
+        const { pose: p } = await api('state')
+        await api('camera', {
+          eye: { x: p.x - 4 * Math.sin(at.yaw), y: p.y + 9, z: p.z + 4 * Math.cos(at.yaw) },
+          target: { x: p.x - 3 * Math.sin(at.yaw), y: p.y, z: p.z + 3 * Math.cos(at.yaw) },
+        })
+      }
+      await rear()
+      await snapshot(name + '-line')
+      if (name === 'Powder') {
+        await api('camera', null)
+        await api('place', start)
+        await api('advance', 414, { tune: 0.71, drive: 0.34 })
+        await rear()
+        await snapshot(name + '-walk')
+        await api('advance', 180, { brake: true })
+        await snapshot(name + '-pause')
+      }
+      await api('camera', null)
+    }
+  } else if (mode === 'replay') {
     // The test context is disposable. Keep device metadata outside the page.
     assert.ok(
       ['localhost', '127.0.0.1', '[::1]'].includes(new URL(page.url()).hostname),

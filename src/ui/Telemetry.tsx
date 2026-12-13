@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from 'react'
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
+import { substance } from '../core/surface'
 import { speed, HZ } from '../core/sim'
 import type { Game } from '../runtime/game'
 import type { Hud } from './Lab'
@@ -47,7 +48,7 @@ function FrameGraph({ game, small = false }: { game: Game; small?: boolean }) {
 function pose(game: Game) {
   const { p, world } = game.sim
   return {
-    contact: p.grounded ? 'Grounded' : 'Airborne',
+    contact: p.grounded ? substance(game.sim.surface) : 'Airborne',
     speed: speed(p).toFixed(1) + ' m/s',
     altitude: p.y.toFixed(1) + ' m',
     agl: Math.max(0, p.y - world.height(p.x, p.z)).toFixed(1) + ' m',
@@ -224,6 +225,7 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
         distanceM: game.sim.distance,
         pose: game.sim.p,
         wind: game.sim.wind,
+        surface: game.sim.surface,
         accelerations: game.sim.forces,
         recoveries: game.sim.recoveries,
         options: game.options,
@@ -364,7 +366,15 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
           <Reading label="Scene preparation" value={ms(worst.prepareMs) + ' ms'} />
           <Reading label="Terrain dispatch" value={ms(worst.tileDispatchMs) + ' ms'} />
           <Reading
-            label={game.land.world.spec.family === 'salt' ? 'Mirror' : 'Air & clouds'}
+            label={
+              game.land.world.mirror
+                ? game.land.weather
+                  ? 'Mirror & air'
+                  : 'Mirror'
+                : game.land.weather
+                  ? 'Air & clouds'
+                  : 'Offscreen'
+            }
             value={ms(worst.offscreenMs) + ' ms'}
           />
           <Reading label="Main scene" value={ms(worst.mainMs) + ' ms'} />
@@ -410,6 +420,26 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
       />
       <Reading label="Distance" value={Math.round(game.sim.distance) + ' m'} />
       <Reading label="Recoveries" value={String(game.sim.recoveries)} />
+      <Section>Material below</Section>
+      <Reading
+        label={substance(game.sim.surface)}
+        value={game.sim.surface.temperature.toFixed(1) + ' °C air'}
+      />
+      <Reading
+        label="Friction / edge response"
+        value={game.sim.surface.grip.toFixed(3) + ' / ' + game.sim.surface.bite.toFixed(2)}
+      />
+      <Reading
+        label="Powder / ice / brine / melt"
+        value={[
+          game.sim.surface.powder,
+          game.sim.surface.ice,
+          game.sim.surface.brine,
+          game.sim.surface.melt,
+        ]
+          .map((v) => Math.round(100 * v) + '%')
+          .join(' / ')}
+      />
       <Section>Forces & local wind</Section>
       <Forces game={game} />
     </>

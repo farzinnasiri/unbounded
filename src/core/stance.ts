@@ -5,7 +5,7 @@ import { clamp, smooth, type V3 } from './math'
 // Gameplay contact uses the analytic bed. A thin print on that bed has
 // to meet the actual triangle at each boot, especially across a shoreline.
 // The near ring is split along (+x, -z), including at negative addresses.
-export const PITCH = 0.3125
+export const PITCH = 0.15625
 export const STRIDE_LENGTH = 1.56
 export function skin(w: Environment, x: number, z: number) {
   const x0 = Math.floor(x / PITCH) * PITCH,
@@ -36,7 +36,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
   const weight = p.carveLoad * ground
   const atRest = (1 - smooth(0.09, 1.63, speed)) * ground
   const edge = (p.tune - 0.38) * (1 - smooth(0.18, 1.4, w.spec.density * w.spec.lift)) * atRest
-  const fold = smooth(0.944, 0.54, n.y) * ground
+  const fold = Math.max(0.81 * smooth(1, 0.41, n.y), p.brace) * ground
   for (let k = 0; k < 2; k++) {
     const f = k ? right : left
     const sign = k ? 1 : -1
@@ -47,7 +47,7 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const spread = 0.118 + (0.109 - 0.045 * fold) * curve + 0.262 * out + 0.124 * edge
     const stagger = 0.021 + 0.32 * curve + 0.126 * atRest + 0.107 * Math.abs(weight)
     const lateral = sign * spread - 0.024 * curve
-    const depth = (STRIDE_LENGTH * plant * walking - sign * stagger + 0.042 * curve) * (1 - 0.9 * fold)
+    const depth = (STRIDE_LENGTH * plant * walking - sign * stagger + 0.042 * curve) * (1 - 0.86 * fold)
     let dx = cy * lateral - sy * depth,
       dz = sy * lateral + cy * depth
     // Minimal rotation from the horizontal into the tangent plane.
@@ -60,8 +60,9 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
       h = skin(w, p.x + dx, p.z + dz)
       // A sharp lip may be taller than a shin. Retract this foot
       // along the support plane instead of stretching it up the wall.
-      if (Math.abs(h - y) > 0.34) {
-        const retreat = 0.29 / Math.abs(h - y)
+      const reach = 0.21 - 0.135 * curve + 0.017 * fold
+      for (let j = 0; j < 2 && Math.abs(h - y) > reach + 0.006; j++) {
+        const retreat = reach / Math.abs(h - y)
         dx *= retreat
         dz *= retreat
         h = skin(w, p.x + dx, p.z + dz)

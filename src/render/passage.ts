@@ -17,8 +17,8 @@ import { DT, type Pose } from '../core/sim'
 import { hash, mix, smooth, clamp, type V3 } from '../core/math'
 import { noiseCode, shader, type Pigments } from './materials'
 
-// Porous salt absorbs the print almost at once. Brine carries two spreading
-// pigment fronts out from the loaded soles. Neither is a persistent road.
+// The wake expands away from the loaded soles and dissipates in the
+// film of brine. Longer-lived cuts into solid material use Impressions.
 const wakeCode =
   `
 fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
@@ -33,25 +33,25 @@ fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
   let fiber=value2(uv);
   let grit=value2(uv*vec2f(3.2,1.8));
   let brush=smoothstep(.22,.62,.65*fiber+.35*grit);
-  let spread=age*(.18+1.67*wet)*(1.+.37*abs(load))*(.65+.74*fiber);
+  let spread=age*(.13+1.14*wet)*(1.+.37*abs(load))*(.65+.74*fiber);
   let tooth=(fiber-.5)*(.101+.63*age)+(grit-.5)*(.071+.34*age);
   let left=u-contact.z+spread*(1.+.64*load);
   let right=u-contact.w-spread*(1.-.64*load);
   let delta=min(abs(left),abs(right));
   let outside=clamp(.5-sign(u)*load*.5,0.,1.);
-  let width=(.019+.061*wet+.048*outside+.37*age)*(.37+.89*brush);
+  let width=(.017+.055*wet+.04*outside+.29*age)*(.37+.89*brush);
   let edge=abs(delta+tooth);
   let core=1.-smoothstep(.0,width*1.15,edge);
-  let foam=(1.-smoothstep(.0,.048+.067*age,abs(edge-width)))*smoothstep(.44,.9,grit*.65+fiber*.55);
+  let foam=(1.-smoothstep(.0,.048+.067*age,abs(edge-width)))*smoothstep(.48,1.,grit*.65+fiber*.47);
   let wash=(1.-smoothstep(.006,.16+.49*age,edge))*wet*(.07+.31*brush);
-  let ink=mix(vec3f(.029,.36,.53),vec3f(.017,.107,.695),wet);
+  let ink=mix(vec3f(.029,.36,.53),vec3f(.023,.132,.608),wet);
   var c=mix(ink,vec3f(.94,1.,1.),clamp(foam*(1.3+wet)+.27*grit*brush,0.,1.));
   var a=min(1.,.78*core+1.32*foam+wash)*(.57+.57*outside);
   let loom=climate.x;
-  c=mix(c,vec3f(1.,.91,.54),loom);
-  let life=mix(.15,.168,wet)*(.46+.77*fiber)*(.58+.88*outside);
+  c=mix(c,vec3f(.7,.96,.96),.17*loom);
+  let life=(.19+.129*wet)*(.64+.55*fiber)*(.72+.52*outside);
   let fade=1.-smoothstep(.007,life,age);
-  a*=fade*fade*(.34+.62*wet)*(.17+.85*brush)*(1.-.86*loom);
+  a*=fade*fade*wet*(.36+.73*brush);
   a*=(1.-smoothstep(.81,1.14,abs(u)))*smoothstep(-.018,.0,signedAge);
   let mist=1.-smoothstep(.0,.97,abs(u));
   let tipFade=1.-smoothstep(.045,.5,age);
@@ -119,7 +119,14 @@ export class Tracks {
       // Never interpolate across takeoff, a pivot or a missing contact.
       if (i) {
         const prev = trace.ago(i - 1)
-        if (s.foot > 0 && prev.foot > 0 && s.dx * prev.dx + s.dz * prev.dz > 0.67 && age < 1.34)
+        if (
+          s.wet > 0.008 &&
+          prev.wet > 0.008 &&
+          s.foot > 0 &&
+          prev.foot > 0 &&
+          s.dx * prev.dx + s.dz * prev.dz > 0.67 &&
+          age < 1.34
+        )
           for (let u = 0; u < 4; u++) this.segment(start + u)
         if (s.wing > 0 && prev.wing > 0 && age < 0.55) {
           this.segment(start + 5)
@@ -219,21 +226,29 @@ fn drifting(local:vec3f,instance:vec4f,style:vec2f,basis:mat4x4f,velocity:vec4f,
 const dustCode = `
 fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
   let streak=step(1.5,style.x);
-  let fire=style.x-2.*streak;
+  let fire=clamp(style.x-2.*streak,0.,1.);
+  if(style.x<-.5){
+    let fleck=fract(sin(dot(floor(screen*vec2f(725.,1713.)),vec2f(32.3,124.87)))*137.843);
+    let r=length(q*vec2f(1.03,.82));
+    let cloud=(1.-smoothstep(.058,1.,r+.18*fleck));
+    let snow=mix(vec3f(.25,.65,.95),vec3f(1.,1.,1.),cloud);
+    let ash=mix(vec3f(.387,.029,.012),vec3f(.96,.186,.035),cloud);
+    return vec4f(mix(snow*(.51+.65*climate.y),ash,step(1.5,-style.x)),alpha*cloud*(.57+.47*fleck));
+  }
   let d=length(q*vec2f(1.52,.98));
   let edge=1.-smoothstep(.27,.65,d);
   let bloom=(1.-smoothstep(.1,1.13,d))*.46;
   let flame=mix(vec3f(1.,.49,.035),vec3f(1.,.96,.6),edge);
   let spray=mix(vec3f(.19,.82,.98),vec3f(.97,1.,1.),edge);
-  let c=mix(spray,flame,fire);
+  let c=mix(mix(spray,flame,fire),vec3f(1.88,.18+.57*edge,.035),step(1.13,style.x)*(1.-streak));
   let side=length((screen-vec2f(.5,.53))*vec2f(1.,.83));
   let window=mix(1.,smoothstep(.15,.43,side),streak);
   return vec4f(c*(.41+.84*climate.y),min(1.,edge+bloom)*alpha*window);
 }
 `
 const nearCount = 228
-// Each stamp emits up to eight spray grains and two tuning glints.
-const motes = 26 * 10 + 228 + nearCount
+// Two glints, at most ten spray grains, two loose plumes per sample.
+const motes = 26 * 14 + 228 + nearCount
 class Flecks {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly centers = new Float32Array(motes * 4)
@@ -276,7 +291,7 @@ class Flecks {
     this.mesh = new Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
-    const fire = world.spec.family === 'wind' ? 3 : 2
+    const fire = 3 - world.glacial
     for (let i = 0; i < nearCount; i++) {
       const n = Math.imul(i + 1, 0x7359a) ^ world.spec.seed
       const h = hash(n)
@@ -303,7 +318,7 @@ class Flecks {
   }
   update(p: Pose, trace: Trace, time: number, wind: V3, reducedMotion: boolean) {
     this.count = nearCount
-    const loom = +(this.world.spec.family === 'wind')
+    const loom = 1 - this.world.glacial
     const seed = this.world.spec.seed
     for (let i = 0; i < Math.min(trace.count, 26); i++) {
       const s = trace.ago(i),
@@ -336,25 +351,35 @@ class Flecks {
         }
       }
       if (emission <= 0.008) continue
-      const pressure = clamp((0.31 * s.speed) / 25 + 0.13 * s.load + 0.55 * Math.abs(s.edge) + s.shock)
-      const count = 1 + Math.floor(pressure * 5.2 + s.wet * 1.8)
+      const pressure = clamp(0.013 * s.speed + 0.17 * s.load + 0.54 * Math.abs(s.edge) + s.shock)
+      const snowy = s.powder,
+        melt = s.melt
+      const count = 2 + Math.floor(pressure * 5.2 + 2 * s.wet + 2.7 * snowy + 2 * melt)
+      // The boot actually in the snow throws the heaviest crest. A
+      // less dense cloud stays aloft while individual grains fall back.
       for (let k = 0; k < count; k++) {
         const h = hash(seed + Math.imul(s.tick, 0x75abc1) + k * 79)
         const a = (h & 1023) / 1024,
           b = ((h >>> 10) & 1023) / 1024
         const side = ((h >>> 20) & 255) / 255 < 0.5 - 0.38 * s.edge ? 1 : -1
-        const impulse = (0.41 + 3.13 * pressure + s.shock * 2.15) * (0.68 + 0.32 * s.wet)
-        const high = age * (a * impulse + 0.35 - 0.5 * age * this.world.spec.gravity)
-        if (high < 0) continue
-        const d = (side === 1 ? s.right : s.left) + side * (b * 0.081 + age * (0.24 + b * 1.16) * impulse)
-        const drift = age * (0.8 + 1.7 * b) + side * s.lead * s.wet
+        const foot = side > 0 ? s.b : s.a
+        const impulse =
+          (0.67 + 3.46 * pressure + s.shock * 2.15) * (0.72 + 0.39 * s.wet + 0.34 * snowy + 0.2 * melt)
+        const veil = (snowy > 0.3 || melt > 0.3) && k < 2
+        const high = age * (a * impulse + 0.32 - 0.5 * age * this.world.spec.gravity * (veil ? 0.51 : 1))
+        if (high < 0 || foot.lift > 0.03) continue
+        const d = side * (b * 0.068 + age * (0.245 + b * 1.12) * impulse)
+        const drift = age * (0.68 + 1.66 * b + 0.09 * s.speed)
+        const opacity = emission * (1 - smooth(0.071, 0.455, age)) * (1 - 0.47 * s.rock)
         this.put(
-          s.x + s.dx * d + s.dz * drift + age * s.wx * 0.14,
-          s.y + 0.034 + high + (s.ground[side > 0 ? 3 : 1] - s.y) * 0.65,
-          s.z + s.dz * d - s.dx * drift + age * s.wz * 0.14,
-          (0.007 + 0.024 * b) * (0.52 + pressure),
-          loom * 0.67,
-          emission * (1 - smooth(0.09, 0.62, age)) * (1 - 0.5 * loom),
+          foot.x + s.dx * d + s.dz * drift + age * s.wx * 0.14,
+          foot.y + 0.042 + high,
+          foot.z + s.dz * d - s.dx * drift + age * s.wz * 0.14,
+          veil
+            ? (0.085 + 0.89 * age) * (0.78 + pressure)
+            : (0.012 + 0.031 * b) * (0.72 + pressure + 0.42 * snowy + 0.42 * melt),
+          veil ? (melt > 0.3 ? -2 : -1) : 0.48 * s.rock + melt * 1.28 + 0.09 * loom,
+          opacity * (veil ? 0.48 : 1),
         )
       }
     }

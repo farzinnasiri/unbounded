@@ -1,8 +1,21 @@
+import { substance } from './surface'
 import { clamp, smooth } from './math'
 import { HZ, speed, type Simulation } from './sim'
 import type { TouchCue } from './controls'
 
-export type Cue = TouchCue | 'step' | 'open' | 'edge' | 'catch' | 'lift' | 'land' | 'splash' | 'drop'
+export type Cue =
+  | TouchCue
+  | 'crush'
+  | 'chime'
+  | 'sizzle'
+  | 'step'
+  | 'open'
+  | 'edge'
+  | 'catch'
+  | 'lift'
+  | 'land'
+  | 'splash'
+  | 'drop'
 export type PlayCue = (kind: Cue, strength: number, tick: number) => void
 
 // Edge-triggered, with hysteresis measured in simulation ticks. The same
@@ -16,30 +29,60 @@ export class ContactCues {
   private rising = false
   private diving = false
   private skating = false
+  private layer = ''
+  private changed = -HZ
   private stride = 0
   private last = -1
   update(s: Simulation, play: PlayCue) {
-    const { tick, p, previous, wind, world } = s
+    const { tick, p, previous, wind, surface } = s
     const air = p.airborneBlend
-    const wet = world.spec.family === 'salt' && p.grounded && p.y < 0.03
+    const wet = surface.brine > 0.51 && p.grounded
+    const layer = substance(surface)
+    const touch =
+      layer === 'Powder'
+        ? 'crush'
+        : layer === 'Ice'
+          ? 'chime'
+          : layer === 'Lava'
+            ? 'sizzle'
+            : wet
+              ? 'splash'
+              : 'land'
     const step = Math.floor(p.gait / Math.PI + 0.5)
     if (tick !== this.last + 1 || this.last < 0) {
       this.opening = this.landed = this.lastEdge = -HZ
       this.loaded = this.diving = this.rising = false
       this.turn = 0
       this.skating = wet
+      this.layer = layer
+      this.changed = tick - HZ
       this.stride = step
     }
     this.last = tick
     const sp = speed(p)
     if (tick === s.impactTick && tick - this.landed > HZ * 0.22 && s.impactSpeed > 1.5) {
       const amount = 0.18 + 0.82 * smooth(1.5, 11, s.impactSpeed)
-      play(wet ? 'splash' : 'land', amount, tick)
+      play(touch, amount, tick)
       this.landed = tick
     } else if (!this.skating && wet && previous.grounded && sp > 9 && tick - this.landed > HZ * 0.5) {
       play('splash', 0.24 * smooth(6, 23, sp), tick)
       this.landed = tick
     }
+    // Crossing into powder has a softer, longer bite than the brittle
+    // click on ice. Guard the transition against chatter on a narrow lip.
+    if (
+      layer !== this.layer &&
+      p.grounded &&
+      previous.grounded &&
+      !wet &&
+      sp > 3 &&
+      tick - this.landed > HZ * 0.31 &&
+      tick - this.changed > HZ * 0.47
+    ) {
+      play(touch === 'land' ? 'edge' : touch, 0.23 + 0.43 * smooth(4, 23, sp), tick)
+      this.changed = tick
+    }
+    this.layer = layer
     this.skating = wet
     if (
       p.grounded &&
@@ -49,7 +92,11 @@ export class ContactCues {
       sp < 5 &&
       tick - this.landed > HZ * 0.15
     )
-      play('step', (0.27 + 0.5 * smooth(0.28, 2, sp)) * (1 - smooth(3, 5, sp)), tick)
+      play(
+        layer === 'Powder' ? 'crush' : layer === 'Ice' ? 'chime' : 'step',
+        (0.27 + 0.5 * smooth(0.28, 2, sp)) * (1 - smooth(3, 5, sp)),
+        tick,
+      )
     this.stride = step
     if (p.grounded) {
       const edge = p.lateral
@@ -105,6 +152,9 @@ export class ContactCues {
 export class Resonance {
   air = 0
   brine = 0
+  ice = 0
+  powder = 0
+  melt = 0
   slip = 0
   rush = 0
   pressure = 0
@@ -117,7 +167,7 @@ export class Resonance {
   cloth = 0
   flow = 0
   sample(s: Simulation) {
-    const { wind, p, world } = s
+    const { wind, p, surface } = s
     const relX = wind.x - p.vx,
       relY = wind.y - p.vy,
       relZ = wind.z - p.vz
@@ -129,7 +179,10 @@ export class Resonance {
     this.wing = p.airborneBlend * p.spread
     this.turn = clamp(p.lateral * 0.67, -1, 1)
     this.ground = (1 - smooth(0.02, 0.36, p.clearance)) * smooth(1, 22, groundSpeed)
-    this.brine = world.spec.family === 'salt' ? 1 - smooth(0.02, 0.4, p.y) : 0
+    this.brine = surface.brine * (1 - smooth(0.02, 0.4, p.y))
+    this.powder = surface.powder
+    this.ice = surface.ice
+    this.melt = surface.melt
     this.slip =
       clamp(Math.abs(this.turn) * 0.84 + smooth(0, 16, Math.abs(cross)) * 0.32 + 0.74 * clamp(-p.surge)) *
       this.ground

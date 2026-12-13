@@ -14,6 +14,7 @@ import { Terrain } from './terrain'
 import { HeightAtlas } from './elevation'
 import { Traveler } from './traveler'
 import { Pigments } from './materials'
+import { Impressions } from './impressions'
 import { Weather } from './weather'
 import { Air } from './air'
 import { Clouds } from './clouds'
@@ -31,6 +32,7 @@ export class Landscape {
   readonly pigments: Pigments
   readonly traveler: Traveler
   readonly passage: Passage
+  readonly impressions = new Impressions()
   readonly weather?: Weather
   readonly air?: Air
   readonly clouds?: Clouds
@@ -42,11 +44,11 @@ export class Landscape {
   readonly passes = { tiles: 0, terrainEnd: 0, offscreenEnd: 0 }
   constructor(readonly world: World) {
     const atlas = new HeightAtlas(world)
-    const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas))
+    const m = (this.pigments = new Pigments(world, this.reflection.texture, atlas, this.impressions))
     this.terrain = new Terrain(world, m.terrain, atlas)
     this.traveler = new Traveler(world, m)
     this.passage = new Passage(world, m)
-    if (world.spec.family === 'wind') {
+    if (world.streams) {
       this.air = new Air(world, m)
       this.clouds = new Clouds(world, m)
       this.weather = new Weather(this.terrain, m.terrain)
@@ -68,12 +70,12 @@ export class Landscape {
         Math.max(1, Math.round(width * wash)),
         Math.max(1, Math.round(height * wash)),
       )
-      return
     }
-    this.reflection.setSize(
-      Math.max(1, Math.round(width * scale)),
-      Math.max(1, Math.round(height * scale)),
-    )
+    if (this.world.mirror)
+      this.reflection.setSize(
+        Math.max(1, Math.round(width * scale)),
+        Math.max(1, Math.round(height * scale)),
+      )
   }
   prepare(
     p: Pose,
@@ -114,7 +116,7 @@ export class Landscape {
     const impact = sim.impactPosition,
       elapsed = time - sim.impactTick * DT
     const weight =
-      elapsed < 0 || elapsed > 0.81 || impact.y > 0.045 || this.world.spec.family !== 'salt'
+      elapsed < 0 || elapsed > 0.81 || impact.y > 0.045 || !this.world.mirror
         ? 0
         : smooth(1.7, 9.2, sim.impactSpeed) * (1 - smooth(0.08, 0.81, elapsed))
     const radius = weight ? 0.19 + Math.sqrt(this.world.spec.gravity * 0.47) * elapsed : 0
@@ -123,6 +125,7 @@ export class Landscape {
     m.dome.scale.setScalar(cam.far * 0.89)
     m.dome.position.copy(cam.position)
     this.traveler.update(p, wind, sim.n, time, cam, o.traveler)
+    this.impressions.update(trace.marks, p.x, p.z, time)
     this.passage.tracks.update(trace, time, this.traveler.tips, p)
     this.passage.flecks.update(p, trace, time, wind, o.reducedMotion || !!this.camera.manual)
   }
@@ -140,12 +143,14 @@ export class Landscape {
     }
     if (this.overlay) this.overlay.mesh.visible = !enabled && this.debugging
     this.passage.root.visible = !enabled
+    if (this.weather) this.weather.mesh.visible = !enabled
     this.terrain.setMaterial(enabled ? m.reflected : m.terrain)
     m.dome.position.copy(enabled ? this.virtual.position : c.position)
   }
   async warm(renderer: WebGPURenderer) {
     this.terrain.atlas.flush(renderer)
-    if (this.world.spec.family === 'salt') {
+    await this.impressions.warm(renderer)
+    if (this.world.mirror) {
       this.mirror(true)
       renderer.setRenderTarget(this.reflection)
       try {
@@ -169,10 +174,8 @@ export class Landscape {
     renderer.info.reset()
     this.passes.tiles = this.terrain.atlas.flush(renderer)
     this.passes.terrainEnd = performance.now()
-    if (
-      this.world.spec.family === 'salt' &&
-      (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)
-    ) {
+    this.impressions.draw(renderer)
+    if (this.world.mirror && (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)) {
       this.mirror(true)
       renderer.setRenderTarget(this.reflection)
       try {
@@ -199,6 +202,7 @@ export class Landscape {
     this.terrain.dispose()
     this.traveler.dispose()
     this.passage.dispose()
+    this.impressions.dispose()
     this.air?.dispose()
     this.clouds?.dispose()
     this.weather?.dispose()

@@ -19,6 +19,9 @@ const stroke: Record<Cue, Voice> = {
   land: 'land',
   splash: 'splash',
   step: 'step',
+  chime: 'chime',
+  crush: 'crush',
+  sizzle: 'sizzle',
   open: 'catch',
   catch: 'catch',
   edge: 'grit',
@@ -184,8 +187,9 @@ export class Soundscape {
     // high band blooms just above terrain and the lower tone returns at pullout.
     this.rumble.play(
       t,
-      113 + 152 * wind + 36 * slow,
-      (0.046 + 0.085 * f.flow + 0.44 * wind + 0.19 * f.dive + 0.14 * loaded) * gust,
+      113 + 152 * wind + 36 * slow - 54 * f.melt * f.ground,
+      (0.046 + 0.085 * f.flow + 0.44 * wind + 0.19 * f.dive + 0.14 * loaded + 0.16 * f.melt * f.ground) *
+        gust,
       -0.18 * f.turn,
       0.075,
     )
@@ -203,8 +207,14 @@ export class Soundscape {
     )
     this.cut.play(
       t,
-      (686 + 1160 * f.brine + 2233 * edge) * (1 + 0.11 * chop),
-      ((0.061 + 0.018 * f.brine) * f.ground + 0.171 * edge) * chop,
+      (686 +
+        1160 * f.brine +
+        2520 * f.ice +
+        993 * f.melt -
+        242 * f.powder +
+        (2233 - 1390 * f.powder) * edge) *
+        (1 + 0.11 * chop),
+      ((0.061 + 0.018 * f.brine + 0.105 * f.powder + 0.043 * f.melt) * f.ground + 0.171 * edge) * chop,
       -0.79 * f.turn,
       0.025,
     )

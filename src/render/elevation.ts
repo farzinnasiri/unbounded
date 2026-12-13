@@ -24,7 +24,7 @@ export const CELLS = 24
 export const SIDE = CELLS + 1
 export const HALO = SIDE + 4
 export const STRIDE = Math.ceil((HALO * HALO) / 64) * 64
-export const CAPACITY = 64 + 7 * 48
+export const CAPACITY = 64 + 8 * 48
 
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.

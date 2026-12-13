@@ -30,7 +30,8 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
   for (const key of Object.keys(p) as (keyof Pose)[]) {
     if (key === 'grounded') continue
     const v =
-      (key === 'pressed' || key === 'kick' || key === 'grace' || key === 'buffer') && !(key in s.pose)
+      (key === 'pressed' || key === 'kick' || key === 'grace' || key === 'buffer' || key === 'brace') &&
+      !(key in s.pose)
         ? 0
         : s.pose[key]
     if (!Number.isFinite(v) || Math.abs(v) > 1e8) return fail()

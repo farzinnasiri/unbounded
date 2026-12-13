@@ -1,5 +1,13 @@
 export type Family = 'salt' | 'wind'
 export const titles = { salt: 'Salt Print', wind: 'Wind Loom' } as const
+// A version 1 address carries the geometry and air laws. When read, its
+// preset supplies the missing surface laws and it exports as version 2.
+const surfaceLaws = {
+  temperature: [-55, 65],
+  precipitation: [0, 1],
+  salinity: [0, 1],
+  geothermal: [0, 1],
+} as const
 // SI units. Wind bearing is the direction air moves toward, clockwise from -Z.
 export const ranges = {
   gravity: [1, 26],
@@ -18,12 +26,13 @@ export const ranges = {
   hardness: [0, 1],
   haze: [0.1, 2.5],
   hour: [0, 24],
+  ...surfaceLaws,
 } as const
 export type Law = keyof typeof ranges
-export type Signature = { version: 1; family: Family; seed: number } & Record<Law, number>
+export type Signature = { version: 2; family: Family; seed: number } & Record<Law, number>
 export const defaults: Record<Family, Signature> = {
   salt: {
-    version: 1,
+    version: 2,
     family: 'salt',
     seed: 421,
     gravity: 10.2,
@@ -42,9 +51,13 @@ export const defaults: Record<Family, Signature> = {
     hardness: 0.12,
     haze: 0.76,
     hour: 10,
+    temperature: -3.4,
+    precipitation: 0.88,
+    salinity: 0.81,
+    geothermal: 0,
   },
   wind: {
-    version: 1,
+    version: 2,
     family: 'wind',
     seed: 136,
     gravity: 8.35,
@@ -63,17 +76,22 @@ export const defaults: Record<Family, Signature> = {
     hardness: 0.79,
     haze: 1.12,
     hour: 16.25,
+    temperature: 23,
+    precipitation: 0.16,
+    salinity: 0.04,
+    geothermal: 0,
   },
 }
 export function signature(value: unknown): Signature {
   if (!value || typeof value !== 'object') throw new Error('Expected a world object')
-  const s = value as Signature
-  if (s.version !== 1 || (s.family !== 'salt' && s.family !== 'wind'))
+  const s = value as Omit<Signature, 'version'> & { version: number }
+  if ((s.version !== 1 && s.version !== 2) || (s.family !== 'salt' && s.family !== 'wind'))
     throw new Error('Unknown world or version')
   if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff)
     throw new Error('Seed must be an unsigned 32-bit integer')
   const result = { ...defaults[s.family], seed: s.seed }
   for (const name of Object.keys(ranges) as Law[]) {
+    if (s.version === 1 && Object.hasOwn(surfaceLaws, name)) continue
     const [min, max] = ranges[name]
     if (!Number.isFinite(s[name]) || s[name] < min || s[name] > max)
       throw new Error(name + ' must be between ' + min + ' and ' + max)

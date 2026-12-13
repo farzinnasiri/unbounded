@@ -23,7 +23,7 @@ export function makeVoices() {
     Math.sin(TAU * (f * t + (fall * (1 - Math.exp(-t * k))) / k))
   const bell = (t: number, hz: number, decay: number) => Math.sin(TAU * hz * t) * Math.exp(-t * decay)
   return {
-    noise: wave(3.21, (_, n) => n),
+    noise: wave(2.57, (_, n) => n),
     tap: wave(
       0.094,
       (t, n, _l, b) =>
@@ -35,6 +35,32 @@ export function makeVoices() {
         0.27 * drop(t, 79, 91, 36) * Math.exp(-t * 26) +
         ((b - low) * 0.39 + 0.11 * n) * Math.exp(-t * 34) * (0.73 + 0.24 * Math.cos(234 * t)) +
         0.23 * low * Math.exp(-t * 13),
+    ),
+    // Settling snow grains and a short series of flexural ice modes.
+    crush: wave(0.37, (t, n, low, b) => {
+      const settle = Math.exp(-22 * t) + 0.64 * Math.exp(-42 * Math.abs(t - 0.078))
+      const grains = 0.6 + 0.27 * Math.sin(391 * t + 2 * Math.sin(80 * t)) + 0.13 * Math.cos(1011 * t)
+      return (
+        (0.93 * low + 0.48 * (b - low) + 0.13 * n) * grains * settle +
+        0.27 * drop(t, 95, 156, 61) * Math.exp(-20 * t)
+      )
+    }),
+    chime: wave(
+      0.41,
+      (t, n, _, b) =>
+        0.185 * bell(t, 618, 21) +
+        0.132 * bell(t, 1793, 14) +
+        0.085 * bell(t, 3350, 32) +
+        (0.29 * n + 0.22 * b) * Math.exp(-t * 79) +
+        0.125 * drop(t, 217, 540, 37) * Math.exp(-29 * t),
+    ),
+    sizzle: wave(
+      0.48,
+      (t, n, low, b) =>
+        0.33 * drop(t, 68, 135, 28) * Math.exp(-9 * t) +
+        (0.42 * b + 0.34 * n + 0.49 * low) *
+          Math.exp(-t * 6) *
+          (0.58 + 0.42 * Math.sin(617 * t + 41 * Math.sin(54 * t))),
     ),
     brass: wave(
       0.36,

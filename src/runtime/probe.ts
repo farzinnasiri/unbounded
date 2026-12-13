@@ -3,6 +3,7 @@ import { soundtrack } from './soundtrack'
 import { readReplay, type RecordedReport } from './replay'
 import { encode } from 'fast-png'
 import { DataUtils, RenderTarget, SRGBColorSpace, Vector3 } from 'three/webgpu'
+import { surface, substance } from '../core/surface'
 import { DT, speed, type Input } from '../core/sim'
 import { readJournal } from '../core/journal'
 import { v3, type V3 } from '../core/math'
@@ -91,6 +92,7 @@ export function attachProbe(game: Game) {
     recoveries: game.sim.recoveries,
     wind: { ...game.sim.wind },
     normal: { ...game.sim.n },
+    surface: { ...game.sim.surface, material: substance(game.sim.surface) },
     forces: JSON.parse(JSON.stringify(game.sim.forces)),
     suspended: game.suspended,
     view: { eye: game.land.camera.lens.position.toArray(), target: game.land.camera.target.toArray() },
@@ -215,6 +217,7 @@ export function attachProbe(game: Game) {
         normal: n,
         wind: w.windAt(x, y, z, v3()),
         friction: w.grip(x, z, n),
+        surface: w.surfaceAt(x, z, n, surface()),
       }
     },
     atmosphere: (wind = true, clouds = true) => {

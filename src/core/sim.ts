@@ -13,14 +13,16 @@ import {
   v3,
   type V3,
 } from './math'
+import { edgeResponse, surface } from './surface'
 import { Trace } from './trace'
 import type { Environment, Launch } from './world'
 
-// Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
-export const HZ = 120
-export const DT = 1 / HZ
+import { DT } from './time'
+export { HZ, DT } from './time'
 import { STRIDE_LENGTH } from './stance'
 export { STRIDE_LENGTH } from './stance'
+
+// Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
 export type Input = { steer: number; drive: number; tune: number; brake: boolean; jump?: boolean }
 export const neutral = (tune = 0.4): Input => ({ steer: 0, drive: 0, tune, brake: false, jump: false })
 export type Pose = {
@@ -44,6 +46,7 @@ export type Pose = {
   load: number
   lateral: number
   carveLoad: number
+  brace: number
   surge: number
   cloth: number
   landing: number
@@ -82,6 +85,7 @@ function pose(spawn: Launch, tune: number): Pose {
     load: 1,
     lateral: 0,
     carveLoad: 0,
+    brace: 0,
     surge: 0,
     cloth: 0,
     landing: 0,
@@ -114,6 +118,7 @@ const poseKeys = [
   'load',
   'lateral',
   'carveLoad',
+  'brace',
   'surge',
   'cloth',
   'landing',
@@ -179,6 +184,7 @@ export function aerodynamics(
 
 export class Simulation {
   readonly trace = new Trace()
+  readonly surface = surface()
   readonly p: Pose
   readonly previous: Pose
   readonly frame: Pose
@@ -225,6 +231,8 @@ export class Simulation {
   private sample() {
     const { x, y, z } = this.p
     this.world.normal(x, z, this.n)
+    if (this.world.surfaceAt) this.world.surfaceAt(x, z, this.n, this.surface)
+    else this.surface.grip = this.world.grip(x, z, this.n)
     this.world.windAt(x, y + 0.9, z, this.wind)
   }
   place(location: Launch, velocity = v3()) {
@@ -339,7 +347,8 @@ export class Simulation {
     if (p.grounded) {
       // A hard edge redirects a glide. A skidding turn rotates the body
       // before the velocity catches up. Steering never sets the speed.
-      const turnRate = mix(2.85, 0.54 + 1.01 * edge, smooth(0, 18, sp))
+      const response = edgeResponse(this.surface, edge, sp)
+      const turnRate = mix(2.85, (0.54 + 1.01 * edge) * (0.77 + 0.23 * response), smooth(0, 18, sp))
       p.yaw = angle(p.yaw + DT * p.turn * turnRate)
       const bearing = Math.atan2(v.x, -v.z)
       const free = drive <= 0.01 && Math.abs(steering) < 0.01 && !input.brake
@@ -357,9 +366,10 @@ export class Simulation {
       }
       const delta = angle(p.yaw - bearing)
       if (sp > 1e-5) {
-        const maxTurn = DT * (1.15 + edge * 2 + 2 * smooth(10, 0, sp))
+        const maxTurn = DT * response * (1.15 + edge * 2 + 2 * smooth(10, 0, sp))
         const authority = free ? 0.13 : 1 - slipping * smooth(0.65, 2.12, Math.abs(delta))
-        const carve = clamp(delta * (2.5 + edge * 12) * DT, -maxTurn, maxTurn) * authority
+        const carve =
+          clamp(delta * (2.5 + edge * 12) * DT * response * response, -maxTurn, maxTurn) * authority
         // Rotate the velocity in the tangent plane. Rebuilding it from
         // a horizontal angle is singular at a wall and can reverse vy.
         const theta = carve * smooth(0.24, 0.72, n.y)
@@ -392,7 +402,7 @@ export class Simulation {
       // push fades before gliding speed and is zero on release.
       const traction =
         throttle > 0 && sp < 8
-          ? Math.min(4.5, w.grip(p.x, p.z, n) * s.gravity * (1 + edge * 1.35)) *
+          ? Math.min(4.5, this.surface.grip * s.gravity * (1 + edge * 1.35)) *
             smooth(0.015, 0.14, throttle) *
             smooth(8, 3, sp)
           : 0
@@ -451,11 +461,16 @@ export class Simulation {
       const reaction = Math.max(0, load)
       if (separation <= 0.002) {
         support = true
-        const grip = w.grip(p.x, p.z, n)
+        const grip = this.surface.grip
         const brake = (input.brake ? 1 : Math.max(0, -drive)) * smooth(0.48, 0.79, n.y)
         const drag =
           grip * reaction * (1 + edge * 1.35) +
-          brake * (16 + sp * 0.36) +
+          this.surface.plough *
+            sp *
+            sp *
+            clamp(reaction / s.gravity) *
+            (0.66 + Math.abs(p.turn) + 0.48 * edge) +
+          brake * (16 + sp * 0.36) * (1 - 0.29 * this.surface.ice + 0.1 * this.surface.powder) +
           Math.abs(p.turn) * edge * 0.026 * sp
         const friction = Math.min(length(v) / DT, drag)
         if (friction > 0) {
@@ -573,6 +588,10 @@ export class Simulation {
         smooth(0.36, 0.97, pressure) *
         clamp(p.roll * 2.35, -1, 1)
       : 0
+    // The feet tuck against a steep face. Let both legs unfold over
+    // several ticks when the surface suddenly drops out from under them.
+    const tuck = smooth(1, 0.41, n.y) * smooth(1.13, 0.14, p.clearance)
+    p.brace = approach(p.brace, tuck, tuck > p.brace ? 33 : 9, DT)
     p.carveLoad = approach(p.carveLoad, bite, support ? 7.7 : 12, DT)
     p.load = approach(p.load, clamp(pressure, 0, 3.5), 12, DT)
     p.surge = approach(p.surge, clamp((length(v) - sp) / (s.gravity * DT), -2.5, 1.5), 7, DT)
@@ -582,7 +601,7 @@ export class Simulation {
     const stride = length(v) * DT
     if (support) p.gait += Math.min(0.18, stride * ((2 * Math.PI) / STRIDE_LENGTH))
     this.distance += Math.hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
-    this.trace.write(w, p, this.wind, this.tick, this.distance, n)
+    this.trace.write(w, p, this.wind, this.tick, this.distance, n, this.surface)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {
       this.anchor.x = p.x
       this.anchor.y = p.y
