@@ -1,6 +1,7 @@
 import { footfall } from './stance'
-import { substance } from './surface'
-import { clamp, smooth } from './math'
+import { plantTime } from './vault'
+import { substance, surface as makeSurface } from './surface'
+import { clamp, smooth, v3 } from './math'
 import { HZ, speed, type Simulation } from './sim'
 import type { TouchCue } from './controls'
 
@@ -24,6 +25,8 @@ export type PlayCue = (kind: Cue, strength: number, tick: number) => void
 // Edge-triggered, with hysteresis measured in simulation ticks. The same
 // pass over a ridge should make one impact at any display refresh rate.
 export class ContactCues {
+  private palm = makeSurface()
+  private normal = v3()
   private landed = -HZ
   private opening = -HZ
   private lastEdge = -HZ
@@ -73,6 +76,21 @@ export class ContactCues {
         play(this.submerged ? 'splash' : 'breach', 0.21 + 0.73 * smooth(1.42, 11, Math.abs(p.vy)), tick)
         this.landed = tick
       }
+    }
+    // The wrist reaches the lip about a tenth of a second after
+    // the kick. Sound the material under the palm, even if the boots
+    // are still in water.
+    const grip = plantTime - 0.092
+    if (previous.vault > grip && p.vault <= grip) {
+      const { world } = s
+      const { palmX: x, palmY: y, palmZ: z } = p
+      const seat = world.surfaceAt?.(x, z, world.normal(x, z, this.normal, y), this.palm, y)
+      const tone = seat ? substance(seat) : 'Rock'
+      play(
+        tone === 'Ice' ? 'chime' : tone === 'Powder' ? 'crush' : 'edge',
+        0.57 + 0.26 * smooth(1, 8, sp),
+        tick,
+      )
     }
     if (p.planing > 0.41 && !this.planing) {
       this.planing = true

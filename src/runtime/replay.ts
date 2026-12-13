@@ -37,6 +37,10 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
               key === 'wallX' ||
               key === 'wallZ' ||
               key === 'plant' ||
+              key === 'vault' ||
+              key === 'palmX' ||
+              key === 'palmY' ||
+              key === 'palmZ' ||
               key === 'pressed' ||
               key === 'kick' ||
               key === 'grace' ||

@@ -14,6 +14,7 @@ import {
   v3,
   type V3,
 } from './math'
+import { vault, swingOver } from './vault'
 import { releaseCharge, recoverCharge } from './charge'
 import { immersed, liquidLevel, swim, plane, planing, rideBank } from './fluid'
 import { edgeResponse, surface } from './surface'
@@ -75,6 +76,10 @@ export type Pose = {
   wallX: number
   wallZ: number
   plant: number
+  vault: number
+  palmX: number
+  palmY: number
+  palmZ: number
   cloth: number
   landing: number
   airTime: number
@@ -124,6 +129,10 @@ function pose(spawn: Launch, tune: number): Pose {
     wallX: 0,
     wallZ: 0,
     plant: 0,
+    vault: 0,
+    palmX: 0,
+    palmY: 0,
+    palmZ: 0,
     cloth: 0,
     landing: 0,
     airTime: 0,
@@ -134,6 +143,13 @@ export function interpolate(a: Pose, b: Pose, t: number, out: Pose) {
   for (const key of poseKeys) out[key] = mix(a[key], b[key], t)
   out.yaw = a.yaw + angle(b.yaw - a.yaw) * t
   out.grounded = b.grounded
+  // A new grip attaches to a point on the world. Interpolating it
+  // from the previous shelf would move the hand across the map.
+  if (b.vault > a.vault) {
+    out.palmX = b.palmX
+    out.palmY = b.palmY
+    out.palmZ = b.palmZ
+  }
   return out
 }
 const poseKeys = [
@@ -167,6 +183,10 @@ const poseKeys = [
   'wallX',
   'wallZ',
   'plant',
+  'vault',
+  'palmX',
+  'palmY',
+  'palmZ',
   'cloth',
   'landing',
   'airTime',
@@ -400,6 +420,7 @@ export class Simulation {
     p.pressed = input.jump ? 1 : 0
     p.kick = Math.max(0, p.kick - DT)
     p.plant = Math.max(0, p.plant - DT)
+    p.vault = Math.max(0, p.vault - DT)
     p.grace = p.grounded ? 0.09 : Math.max(0, p.grace - DT)
     // A swimmer against a steep shore can plant both soles and kick
     // away. Near the waterline an upward stroke alone can hold the
@@ -407,7 +428,17 @@ export class Simulation {
     // even during the jump grace period.
     const pushOff = p.plant > 0 && !p.grounded
     const bankKick = wet >= 0.28 && p.clearance < 0.035 && n.y < 0.72
-    if (skim > 0.6 && p.buffer > 0 && !p.kick && p.planing > 0.27) {
+    const planted =
+      p.buffer > 0 &&
+      !p.kick &&
+      drive > 0.23 &&
+      !input.brake &&
+      (p.grounded || pushOff || wet > 0.022) &&
+      skim < 0.28 &&
+      vault(w, this.sea, p, v, wet, f.jump)
+    if (planted) {
+      skim = 0
+    } else if (skim > 0.6 && p.buffer > 0 && !p.kick && p.planing > 0.27) {
       // The leading foot can push off only under real planing load.
       const spring = (4.7 + 1.9 * skim) / DT
       set(f.jump, 0, spring, 0)
@@ -585,6 +616,7 @@ export class Simulation {
       p.yaw = angle(p.yaw + DT * mix(confidence * yawRate, 1.98 * p.turn, wet))
     }
 
+    if (p.vault > 0 && !braking) swingOver(p, v, f.contact)
     releaseCharge(p, v, n, wet, tissue, skim, !!input.burst && !input.brake, f.release)
     // Strang split for ballistic motion. Ground impulses are tangent
     // projections. Normal reaction vanishes on a convex lip or at takeoff.

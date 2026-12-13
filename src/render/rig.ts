@@ -4,6 +4,7 @@ import type { Attire } from '../core/config'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
 import { speed, type Pose } from '../core/sim'
+import { plantTime } from '../core/vault'
 import { print, setFeet, wallFold } from '../core/stance'
 
 // Positions in the rig are in metres, relative to the rider. X is right,
@@ -166,8 +167,12 @@ export class Rig {
     const gap = world.arches?.gap(p.x, p.y + 1.63, p.z, facingRock) ?? Infinity
     const pressure = smooth(0.85, 0, gap)
     const duck = pressure * Math.max(0, -facingRock.y)
-    const slopeBrace = wallFold(p, n)
-    const plant = smooth(0, 0.12, p.plant)
+    const vault = p.vault ? smooth(0, 0.079, plantTime - p.vault) * smooth(0, 0.17, p.vault) : 0
+    const fingerY = p.palmY - p.y
+    const press = vault * smooth(-0.24, 0.47, fingerY)
+    const vaultKnee = vault * smooth(1.71, 0.35, fingerY)
+    const slopeBrace = wallFold(p, n) * (1 - 0.76 * vault)
+    const plant = smooth(0, 0.12, p.plant) * (1 - vault)
     const palmX = p.wallX * cy + p.wallZ * sy
     const palmZ = p.wallZ * cy - p.wallX * sy
     const wall = (this.wall = Math.max(slopeBrace, pressure, plant))
@@ -182,6 +187,7 @@ export class Rig {
     const plungeRoom = pool * smooth(0.4, 1.35, p.airTime) * smooth(1.43, 5.6, p.clearance)
     const glide = (this.glide =
       flight *
+      (1 - vault) *
       mix(world.wing, 1, Math.max(p.immersion, plungeRoom)) *
       (1 - wall * (0.87 - 0.54 * buoyant)))
     const fast = (this.fast = smooth(2, 14, velocity))
@@ -306,6 +312,7 @@ export class Rig {
     const braceX = repelX * cy + repelZ * sy,
       braceZ = repelZ * cy - repelX * sy
     const hx =
+      -0.084 * press +
       0.139 * bend +
       (0.121 + 0.057 * runner) * p.carveLoad -
       (0.044 + 0.025 * runner - 0.029 * kite) * rest -
@@ -313,7 +320,8 @@ export class Rig {
       0.071 * runner * dive +
       sway +
       0.183 * braceX
-    const hz = 0.009 + 0.1 * sprint + 0.106 * sit + 0.137 * glide + 0.183 * braceZ - 0.058 * run
+    const hz =
+      -0.131 * press + 0.009 + 0.1 * sprint + 0.106 * sit + 0.137 * glide + 0.183 * braceZ - 0.058 * run
     const breath = 0.009 * Math.sin(time * 2.35) + (0.023 + 0.037 * run) * stride * -Math.cos(2 * p.gait)
     let hy =
       1.048 +
@@ -333,6 +341,10 @@ export class Rig {
       0.21 * duck -
       0.047 * glide -
       surf * (0.087 + 0.091 * runner - 0.09 * ibis)
+    // A hand vault rolls the pelvis over the pivot, with the free
+    // leg coming through first. Reach and compression follow the
+    // measured corner, so high and low banks have different timing.
+    hy = mix(hy, 0.864 - 0.187 * vaultKnee + 0.04 * ibis, vault)
     for (let k = 0; k < 2; k++) {
       const l = this.limbs[k],
         sign = k * 2 - 1
@@ -391,17 +403,24 @@ export class Rig {
         a.z = mix(a.z, 0.062 * palmZ, pinch)
         a.y = mix(a.y, 0.415, pinch)
       }
+      if (vault) {
+        const a = l.ankle3
+        a.x = mix(a.x, sign * (0.116 + 0.198 * vaultKnee), vault)
+        a.y = mix(a.y, k ? 0.04 + 0.207 * vaultKnee : 0.16 + 0.418 * vaultKnee, vault)
+        a.z = mix(a.z, k ? 0.331 + 0.133 * runner : 0.168 - 0.537 * vaultKnee, vault)
+        if (this.nearRock) this.slide(a, 0.06)
+      }
       const span = (hx + sign * 0.083 - l.ankle3.x) ** 2 + (hz - sign * 0.019 - l.ankle3.z) ** 2
       // A planted foot limits hip height. In flight the pelvis leads,
       // and the free ankle can follow without pulling the spine down.
       const support = l.ankle3.y + 0.058 - 0.035 * bend * sign
       const ceiling = support + Math.sqrt(Math.max(0, legReach ** 2 - span))
-      hy = Math.min(hy, mix(ceiling, hy, trailing))
+      hy = Math.min(hy, mix(ceiling, hy, Math.max(trailing, vault)))
     }
     const pelvis = this.pelvis.set(hx, hy, hz)
     // The spine rotates about the hips. Its length stays constant through
     // both edge changes and the release of a loaded turn.
-    const tip =
+    const looseTip =
       0.024 +
       (0.263 - hipSet) * sprint +
       0.15 * sit +
@@ -415,11 +434,16 @@ export class Rig {
       0.24 * emerge +
       flightTip * glide * (1 - p.immersion) +
       swimTip * swim
+    const tip = mix(
+      looseTip,
+      0.751 + 0.496 * vaultKnee + 0.062 * runner - 0.059 * ibis - 0.54 * (vault - press),
+      vault,
+    )
     const spine = this.delta
       .set(
         (0.6 + 0.14 * runner - 0.19 * ibis) * bend + act.windup + 0.39 * braceX + 0.038 * rest,
         Math.cos(lean) * Math.cos(tip),
-        -Math.sin(tip) + 0.43 * braceZ,
+        -Math.sin(tip) + 0.43 * braceZ * (1 - vault),
       )
       .normalize()
       .multiplyScalar(0.584)
@@ -652,6 +676,19 @@ export class Rig {
       // Bend two equal bones into a plane behind the upper arm. Bias the
       // elbow down as the sail takes tension, and out to brace on landing.
       if (this.nearRock) this.slide(hand, 0.055)
+      if (vault) {
+        if (k) {
+          const px = p.palmX - p.x,
+            pz = p.palmZ - p.z
+          hand.x = mix(hand.x, px * cy + pz * sy, press)
+          hand.y = mix(hand.y, fingerY + 0.039, press)
+          hand.z = mix(hand.z, pz * cy - px * sy, press)
+        } else {
+          hand.x = mix(hand.x, shoulder.x - 0.475, vault)
+          hand.y = mix(hand.y, shoulder.y + 0.24 + 0.14 * ibis + 0.161 * vaultKnee, vault)
+          hand.z = mix(hand.z, shoulder.z + 0.349 - 0.841 * vaultKnee, vault)
+        }
+      }
       axis.subVectors(hand, shoulder)
       const reach3 = Math.max(0.001, axis.length())
       const extension = Math.min(0.707, reach3)

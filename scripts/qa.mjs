@@ -1445,6 +1445,8 @@ try {
     await api('reset')
     const d = await moment('04-dive', 690, { tune: 0.79, jump: true, drive: 1 })
     assert.ok(d.trim > 0.95 && d.vy < -6)
+    assert.ok(await page.getByText('CATCH', { exact: true }).isVisible())
+    assert.ok(await page.getByText('FLARE', { exact: true }).isVisible())
     for (const id of ['sirocco', 'kite', 'ibis']) {
       await api('options', { traveler: id })
       await api('camera', {
@@ -1475,12 +1477,37 @@ try {
     await splash(-2)
     const skim = await moment('07-skim', 160, { tune: 0.55, steer: 0.35 })
     assert.ok(skim.planing > 0.9)
+    assert.ok(await page.getByText('POP', { exact: true }).isVisible())
     const pop = await moment('08-pop', 55, { tune: 0.55, jump: true })
     assert.ok(pop.y > level + 1)
     await splash(-15)
     await moment('09-pierce', 80, { tune: 0.43 })
     await moment('10-swim', 180, { drive: 1, tune: 0.33 })
     await moment('11-kick', 120, { drive: 0.79, tune: 1, jump: true })
+    await api('discover', 19195)
+    await api('options', { traveler: 'sirocco' })
+    const lip = {
+      x: -194.70873122838728,
+      y: 53.733312561714406,
+      z: 83.8708275982969,
+      yaw: 2.0324208044410614,
+    }
+    await api('place', lip, { x: 0, y: 0, z: 0 })
+    const hand = await moment('12-palm', 14, { jump: true, drive: 0.66, tune: 0.72 })
+    assert.ok(hand.vault > 0.3)
+    await api('camera', {
+      eye: {
+        x: hand.x + Math.cos(hand.yaw) * 4.5,
+        y: hand.y + 1.6,
+        z: hand.z + Math.sin(hand.yaw) * 4.5,
+      },
+      target: { x: hand.x, y: hand.y + 1, z: hand.z },
+    })
+    await snapshot('12-brace')
+    await moment('13-swing', 18, { drive: 0.66, tune: 0.72 })
+    await api('camera', null)
+    const landed = await moment('14-shelf', 110, { drive: 0.66, tune: 0.72 })
+    assert.ok(landed.y > lip.y + 0.9 && landed.vault === 0)
     await json('sequence', report)
   } else if (mode === 'arches') {
     await api('pause')
