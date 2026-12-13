@@ -50,9 +50,11 @@ final class Traversal: XCTestCase {
             let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.891, dy: 0.769))
             let panorama = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.49))
             let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.47))
-            for world in ["Salt Print", "Wind Loom"] {
+            for (world, traveler) in [("Salt Print", "Sirocco"), ("Wind Loom", "Ibis"), ("Amlis Sea", "Kite")] {
                 tap("Worlds")
                 tap(world)
+                tap("Worlds")
+                tap(traveler)
                 tap("Worlds")
                 tap("Return to start")
                 if world == "Salt Print" {
@@ -62,11 +64,18 @@ final class Traversal: XCTestCase {
                     jump.tap()
                     push(0.398, 0.844, 1)
                     push(0.056, 0.79, 1.15)
-                } else {
+                } else if world == "Wind Loom" {
                     jump.press(forDuration: 1.4)
                     push(0.219, 0.755, 4.7)
                     push(0.219, 0.943, 1.24)
                     push(0.34, 0.855, 1.5)
+                } else {
+                    push(0.219, 0.755, 2.4)
+                    full.press(forDuration: 0.15, thenDragTo: slider)
+                    push(0.35, 0.795, 1.7)
+                    observe("kite-dive")
+                    jump.press(forDuration: 3.8)
+                    observe("kite-rise")
                 }
                 brake.press(forDuration: 1.35)
                 XCTAssertTrue(element("Worlds").exists)

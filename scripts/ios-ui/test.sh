@@ -64,4 +64,10 @@ if [[ "${RECORD:-false}" == true ]]; then
     tail -10 "$work/record.log"
     exit 1
   fi
+  # Keep the full-size PNG observations. Downsample only the optional
+  # movie on the runner before transfer. A codec failure keeps the raw file.
+  if avconvert -s "$out/traversal.mp4" -o "$work/traversal-small.mp4" -p Preset1280x720 --replace \
+     && [[ -s "$work/traversal-small.mp4" ]]; then
+    mv "$work/traversal-small.mp4" "$out/traversal.mp4"
+  fi
 fi

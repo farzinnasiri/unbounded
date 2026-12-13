@@ -116,7 +116,7 @@ jobs:
           fi
       - name: Check startup on a fresh Simulator
         if: inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           RECORD: ${{ inputs.record }}
         shell: bash

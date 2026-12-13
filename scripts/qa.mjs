@@ -1,3 +1,4 @@
+import { defaults } from '../src/core/config.ts'
 import { synthesize, chartTitle, region } from '../src/core/atlas.ts'
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
@@ -493,6 +494,55 @@ async function phoneTrial() {
     }
   }
 }
+// Follow a held sequence well beyond the launch. Keep the camera and
+// contact histories live between shots. Elapsed time is simulated time.
+async function journey() {
+  await api('pause')
+  const codes = (process.env.QA_CODES ?? '5,6,40,47').split(',').filter(Boolean).map(Number)
+  const runs = [defaults.salt, defaults.wind, ...codes.map(synthesize)]
+  const seconds = Number(process.env.QA_SECONDS ?? 120)
+  const travelers = ['sirocco', 'ibis', 'kite']
+  const step = Number(process.env.QA_INTERVAL ?? 10)
+  assert.ok(Number.isInteger(seconds) && Number.isInteger(step) && step >= 1 && seconds >= step)
+  for (const [i, spec] of runs.entries()) {
+    const name = String(spec.atlas ?? spec.family)
+    await api('load', spec)
+    await api('options', { quality: 'ultra', resolution: 1, adaptive: false, traveler: travelers[i % 3] })
+    await api('reset')
+    const start = await api('state')
+    const { route, summary } = planRide(spec, seconds, start.pose.tune)
+    const trace = []
+    let frames = 0
+    const photograph = async (state) => {
+      await snapshot(name + '-' + String(state.tick / 120).padStart(4, '0'))
+      assert.equal(state.recoveries, 0)
+      assert.ok(state.pose.clearance >= -0.001)
+      trace.push(state)
+    }
+    await photograph(start)
+    let now = start
+    for (const segment of route) {
+      now = await api('advance', segment.ticks, segment.input)
+      if (now.tick % (120 * step) === 0) {
+        frames++
+        await photograph(now)
+      }
+    }
+    const error = Math.abs(now.distance - summary.distance)
+    assert.ok(error < 0.05, 'distance diverged by ' + error + ' m for ' + name)
+    assert.equal(frames, Math.floor(seconds / step))
+    assert.equal(now.recoveries, 0)
+    await json(name + '-route', { route, summary, trace })
+    console.log(
+      name,
+      Math.round(now.distance) + ' m',
+      Math.round(summary.airborneSeconds) + ' s off ground',
+      Array.from(new Set(trace.map((s) => (s.pose.immersion > 0.5 ? 'Sea' : s.surface.material)))).join(
+        ', ',
+      ),
+    )
+  }
+}
 async function discoveries() {
   const button = (name) => page.getByRole('button', { name, exact: true })
   const click = (name) => button(name).click()
@@ -841,6 +891,7 @@ try {
   else if (recording) await recordRun()
   else if (mode === 'ui') await stepUI()
   else if (mode === 'discover') await discoveries()
+  else if (mode === 'journey') await journey()
   else if (mode === 'tide') {
     await api('pause')
     const { world: spec } = await api('state')
@@ -1030,8 +1081,8 @@ try {
       await api('reset')
       if (process.env.QA_SEED) await api('seed', Number(process.env.QA_SEED))
       if (mode === 'wardrobe') {
-        const { pose: at } = await api('state')
-        const camera = async (angle, pitch = 0.075, reach = 4.2) => {
+        const { pose: startPose } = await api('state')
+        const camera = async (angle, pitch = 0.075, reach = 4.2, at = startPose) => {
           const x = at.x,
             y = at.y + 1.03,
             z = at.z,
@@ -1069,6 +1120,23 @@ try {
             await shot('dive')
             await api('advance', 87, { steer: 0.82, drive: -0.53, tune: 0.97 })
             await shot('bank')
+            if (process.env.QA_ORBITS) {
+              await api('reset')
+              await api('advance', 197, { jump: true, tune: 0.86 })
+              await api('advance', 314, { drive: 1, tune: 0.74 })
+              const { pose } = await api('state')
+              for (const [poseName, yaw, pitch, d] of [
+                ['side', -Math.PI / 2, 0.08, 5.6],
+                ['above', 0.1, 0.98, 8],
+                ['under', 0.38, -0.6, 8.5],
+                ['approach', 2.92, -0.13, 8.5],
+                ['sidefront', 2.21, 0.38, 7.7],
+              ]) {
+                await camera(yaw, pitch, d, pose)
+                await shot(poseName)
+              }
+              await api('camera', null)
+            }
           }
         }
         continue
