@@ -1,5 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu'
-import { Gesture } from './gesture'
+import { breach, Gesture } from './gesture'
 import type { Attire } from '../core/config'
 import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
@@ -172,8 +172,18 @@ export class Rig {
     const palmZ = p.wallZ * cy - p.wallX * sy
     const wall = (this.wall = Math.max(slopeBrace, pressure, plant))
     const surf = p.planing * (1 - wall) * smooth(0, 0.09, p.clearance)
-    const flight = p.airborneBlend * (1 - surf)
-    const glide = (this.glide = flight * mix(world.wing, 1, p.immersion) * (1 - wall * 0.87))
+    // A swimmer brushing the seabed is still supported by the water.
+    // The lee leg can brace while the other completes its kick.
+    const buoyant = p.immersion * (1 - p.planing)
+    const flight = Math.max(p.airborneBlend, buoyant) * (1 - surf)
+    // Wing loading limits actual lift. It should not limit how far a
+    // person can tuck and pitch into a plunge over deep water.
+    const pool = world.sea > 0 ? smooth(0.52, 3.8, world.sea - p.y + p.clearance) : 0
+    const plungeRoom = pool * smooth(0.4, 1.35, p.airTime) * smooth(1.43, 5.6, p.clearance)
+    const glide = (this.glide =
+      flight *
+      mix(world.wing, 1, Math.max(p.immersion, plungeRoom)) *
+      (1 - wall * (0.87 - 0.54 * buoyant)))
     const fast = (this.fast = smooth(2, 14, velocity))
     const stride =
       Math.max(p.run, smooth(0.16, 1.58, velocity) * (1 - smooth(2.4, 6.6, velocity))) *
@@ -215,9 +225,26 @@ export class Rig {
     const free = smooth(0, 0.15, (p.clearance * n.y) / Math.max(1.8, closing))
     const act = this.action
     act.update(p, style, free, glide, slope, closing)
-    const { push, tuck, reach, dive, recovery, run, skim } = act
-    const swimTip = 1.51 - 0.91 * slope - 0.26 * act.pull - 0.67 * skim
-    const trailing = free * glide
+    const { push, reach, dive, recovery, run, skim } = act
+    // Pass the leading knee across the flight line as gravity takes
+    // the jump. A loaded wing, a shallow skim or a flare opens it again.
+    const untilApex = p.vy / world.spec.gravity
+    const tuckOver =
+      plungeRoom *
+      (1 - p.flare) *
+      (1 - p.immersion) *
+      (1 - p.planing) *
+      (1 - dive) *
+      smooth(0.18, 2.52, p.y - world.sea) *
+      smooth(0.75, 0.31, p.spread) *
+      smooth(-0.49, 0.21, untilApex) *
+      smooth(1.67, 1.03, untilApex) *
+      (1 - wall)
+    const tuck = (act.tuck = Math.max(act.tuck, tuckOver * (0.39 + 0.29 * runner + 0.4 * kite)))
+    const emerge = (act.emerge = breach(p, world.sea) * (1 - wall))
+    const toss = emerge * (1 - 0.63 * ibis)
+    const swimTip = 1.51 - 0.91 * mix(Math.max(-0.1, slope), slope, free) - 0.26 * act.pull - 0.67 * skim
+    const trailing = Math.max(free, buoyant * (1 - wall)) * glide
     const loaded = (1 - p.flare * 0.86) * smooth(0.012, 0.27, p.clearance / Math.max(3, -p.vy))
     const stretch = loaded * clamp(0.27 + 0.38 * streaming + 0.111 * runner - 0.102 * ibis)
     // Commit the spine and both feet to the line of a dive. The head
@@ -235,7 +262,7 @@ export class Rig {
       glide * mix((0.083 + 0.917 * spread) * (1 - 0.48 * dive), 0.23 + 0.14 * act.sweep, p.immersion)
     const balance = (0.205 * ibis + 0.077 * kite) * (sit + 0.22 * sprint)
     const width = (this.fold = clamp(
-      sail +
+      sail * (1 - 0.31 * toss) +
         balance +
         (1 - flight) * world.wing * p.tune * (0.162 + 0.102 * gust) +
         surf * (0.277 + 0.289 * ibis + 0.16 * p.tune),
@@ -247,7 +274,7 @@ export class Rig {
     // into the wind while the weight stays on the planted foot.
     const gaze = 0.3 * Math.sin(time * 0.69 + 1.4 * runner) + 0.145 * Math.sin(time * 1.43) + 0.17 * wind
     const glance = (this.glance = rest * gaze + 0.37 * p.turn + 0.095 * p.carveLoad)
-    const sn = Math.sin(glance),
+    const sn = Math.sin(glance + 0.23 * emerge),
       cs = Math.cos(glance)
     this.faceSide = this.side * cs + this.view * sn
     this.faceView = this.view * cs - this.side * sn
@@ -328,14 +355,22 @@ export class Rig {
       const jumpY =
         gather * (lead ? 0.565 + 0.14 * runner + 0.093 * kite : 0.135 + 0.22 * kite + 0.036 * runner) +
         reach * (lead ? 0.075 : 0.31)
-      const fx = mix(x * cy + z * sy, trailX, trailing) + jumpX
-      const fz = mix(z * cy - x * sy, trailZ, trailing) + jumpZ
-      const fy =
-        mix(l.foot.y - p.y + 0.04, trailY, trailing) + jumpY + free * wall * (0.078 + 0.047 * sign)
+      const swing = trailing * (1 - lead * (1 - free) * buoyant * (0.39 + 0.61 * act.kick))
+      const fx = mix(x * cy + z * sy, trailX, swing) + jumpX
+      const fz = mix(z * cy - x * sy, trailZ, swing) + jumpZ
+      const fy = mix(l.foot.y - p.y + 0.04, trailY, swing) + jumpY + free * wall * (0.078 + 0.047 * sign)
       if (surf > 0) {
         const skate = k ? 0.03 : 0.189 + 0.151 * ibis
         l.ankle3.set(mix(fx, sign * 0.141, surf), mix(fy, skate, surf), mix(fz, k ? -0.212 : 0.58, surf))
       } else l.ankle3.set(fx, fy, fz)
+      if (emerge > 0) {
+        // The opposite knee drives forward while the released foot
+        // trails clear of the surface.
+        const a = l.ankle3
+        a.x = mix(a.x, sign * (0.051 + 0.12 * kite), emerge)
+        a.y = mix(a.y, k ? 0.34 + 0.19 * kite + 0.07 * runner : 0.058, emerge)
+        a.z = mix(a.z, k ? -0.26 + 0.23 * ibis : 0.41, emerge)
+      }
       // Let the outside leg swing through. The planted sole stays
       // close to the surface and under the opposite pressing hand.
       if (plant > 0 && !p.grounded) {
@@ -364,7 +399,8 @@ export class Rig {
       0.23 * run +
       0.33 * tuck +
       0.17 * reach +
-      act.drop +
+      act.drop -
+      0.24 * emerge +
       flightTip * glide * (1 - p.immersion) +
       swimTip * swim
     const spine = this.delta
@@ -545,6 +581,12 @@ export class Rig {
         hand.y = mix(hand.y, 0.036, press)
         hand.z = mix(hand.z, shoulder.z - 0.09, press)
         hand.x = mix(hand.x, shoulder.x + side * 0.058, press)
+      }
+      if (emerge > 0) {
+        const reach = k ? -0.371 : 0.63
+        hand.x = mix(hand.x, shoulder.x + side * (0.275 + 0.24 * ibis + 0.09 * kite), emerge)
+        hand.y = mix(hand.y, shoulder.y + reach * (1 - 0.42 * ibis), emerge)
+        hand.z = mix(hand.z, shoulder.z + (k ? 0.39 : -0.18), emerge)
       }
       if (surf > 0) {
         const edge = clamp(0.35 + side * p.turn, 0, 1)

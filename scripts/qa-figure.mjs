@@ -32,6 +32,15 @@ export async function inspectFigures({ page, api, defaults, output }) {
     sail: [defaults.wind, 5.2, [[172, { jump: true, tune: 0.9 }]]],
     dive: [defaults.wind, 2.96, [[470, { jump: true, drive: 1, tune: 0.79 }]]],
     swim: [water, 2.98, [[130, { drive: 1, tune: 0.45 }]]],
+    breach: [water, 3.16, [[39, { drive: 0.7, tune: 0.52, jump: true }]]],
+    apex: [
+      water,
+      3.16,
+      [
+        [43, { drive: 0.6, tune: 0.51, jump: true }],
+        [65, { tune: 0.51 }],
+      ],
+    ],
   }
   await api('pause')
   await api('options', { quality: 'ultra', resolution: 1, adaptive: false })
@@ -39,10 +48,13 @@ export async function inspectFigures({ page, api, defaults, output }) {
     const [spec, span, steps] = phases[name]
     await api('load', spec)
     await api('reset')
+    if (name === 'breach' || name === 'apex')
+      await api('place', { x: 0, y: 24, z: 0, yaw: 0 }, { x: 0, y: 10, z: -4 })
     if (name === 'swim') await api('place', { x: 0, y: 18, z: 0, yaw: 0 }, { x: 0, y: 0, z: -8 })
     for (const [ticks, input] of steps) await api('advance', ticks, input)
     const { pose, recoveries } = await api('state')
     if (name === 'swim') assert.ok(pose.immersion > 0.8)
+    if (name === 'breach' || name === 'apex') assert.ok(pose.y > water.tide && pose.vy > 0)
     assert.equal(recoveries, 0)
     const result = await page.evaluate(
       ({ pose, span, tilt, count, name }) => {

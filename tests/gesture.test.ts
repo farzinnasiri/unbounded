@@ -152,3 +152,72 @@ it('draws a swift pull and an extended glide underwater with a furled mantle', (
   expect(width).toBeLessThan(0.45)
   expect(strokes).toBeGreaterThanOrEqual(2)
 })
+
+it('keeps swimming on a seabed contact and leaves no running prints', () => {
+  const world = new World({ ...defaults.salt, ...flat, tide: 22, temperature: 12 })
+  const { sim, rig, draw } = stage(world, 0, 4)
+  for (let i = 0; i < 180; i++) {
+    sim.step({ ...neutral(0.1), drive: 1 })
+    if (i < 64) continue
+    draw('sirocco')
+    expect(sim.p.grounded).toBe(true)
+    expect(rig.action.swim).toBeGreaterThan(0.9)
+    expect(rig.chest.z).toBeLessThan(rig.pelvis.z - 0.42)
+    expect(rig.limbs[0].ankle3.z).toBeGreaterThan(rig.pelvis.z + 0.29)
+    expect(sim.trace.marks.count).toBe(0)
+  }
+})
+
+it('carries a knee out of the water and holds the dive in profile over a deep pool', () => {
+  const w = new World({
+    ...defaults.salt,
+    ...flat,
+    tide: 26,
+    temperature: 13,
+    gravity: 6.85,
+    density: 1.3,
+    lift: 0.6,
+  })
+  const { sim, rig, camera, draw } = stage(w, 24, 4, -10)
+  let height = 0,
+    above = false,
+    reach = 0,
+    knee = 0,
+    frames = 0,
+    minSpan = Infinity
+  const projected = rig.brow.clone()
+  for (let i = 0; i < 5 * 60; i++) {
+    const input = { ...neutral(0.52), jump: i < 28, drive: i < 28 ? 0.76 : sim.p.vy < 1.6 ? 0.9 : 0 }
+    sim.step(input)
+    sim.step(input)
+    draw('kite')
+    const p = sim.p,
+      h = p.y - w.sea
+    if (h > 0) above = true
+    else if (above) break
+    if (h > height) height = h
+    if (rig.action.emerge > 0.65) {
+      knee = Math.max(knee, rig.limbs[1].ankle3.y - rig.limbs[0].ankle3.y)
+      reach = Math.max(reach, rig.limbs[0].hand3.y - rig.head.y)
+    }
+    if (h > 1 && p.vy < 0 && rig.action.dive > 0.8) {
+      frames++
+      const px = 437 / Math.tan((camera.lens.fov * Math.PI) / 360)
+      for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+        rig.pose(w, p, sim.wind, sim.n, sim.tick * DT, camera.lens, style)
+        let span = 0
+        for (const limb of rig.limbs) {
+          const foot = limb.ankle3
+          rig.project(projected, foot.x, foot.y, foot.z)
+          span = Math.max(span, Math.hypot(projected.x - rig.brow.x, projected.y - rig.brow.y))
+        }
+        minSpan = Math.min(minSpan, (span * px) / rig.eye.z)
+      }
+    }
+  }
+  expect(height).toBeGreaterThan(5)
+  expect(knee).toBeGreaterThan(0.31)
+  expect(reach).toBeGreaterThan(0.23)
+  expect(frames).toBeGreaterThan(15)
+  expect(minSpan).toBeGreaterThan(70)
+})

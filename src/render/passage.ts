@@ -36,16 +36,21 @@ fn wake(t:vec4f,contact:vec4f,climate:vec4f) -> vec4f {
   if(wet>1.5 && wing<.5) {
     // The compressed centre runs blue. Sunlit spindrift peels away
     // on either side, with the longer fan outside the cut.
-    let curl=abs(u)-.26-.36*smoothstep(.0,.48,age)+.133*load*u;
-    let wave=curl+.13*(fiber-.5)+.063*(grit-.5);
-    let lip=1.-smoothstep(.007,.053+.088*age,abs(wave));
-    let foam=(1.-smoothstep(.024,.23,abs(wave+.052)))*smoothstep(.31,.67,grit*.61+fiber*.55);
-    let bow=(1.-smoothstep(.003,.029,abs(curl-.122)))*(1.-smoothstep(.1,.45,age));
-    let well=1.-smoothstep(-.19,.08,curl);
-    let light=clamp(.94*lip+.83*foam+.82*bow,0.,1.);
-    let wakeTint=mix(vec3f(.009,.261,.403),vec3f(.979,1.,.874),light);
-    let streak=clamp(1.09*light+.39*well*brush,.0,1.)*strength;
-    return vec4f(toLinear(wakeTint)*(.37+.63*climate.y),streak*(.37+.63*brush)*(1.-smoothstep(.11,.77,age)));
+    let chop=value2(vec2f(u*4.7,t.y*1.67));
+    let drift=.13*(chop-.5)+.076*(fiber-.5)+.043*(grit-.5);
+    let curl=abs(u)-.277-.31*smoothstep(.0,.48,age)+.164*load*u;
+    let wave=curl+drift;
+    let lip=1.-smoothstep(.006,.039+.041*age,abs(wave));
+    let foam=(1.-smoothstep(.024,.23,abs(wave+.052)))*smoothstep(.41,.78,grit*.68+fiber*.52);
+    let bow=(1.-smoothstep(.003,.047,abs(wave-.16+.1*chop)))*(1.-smoothstep(.1,.51,age));
+    let gap=smoothstep(.26,.72,.68*chop+.34*brush);
+    let well=1.-smoothstep(-.14,.28,wave);
+    let comb=1.-smoothstep(.04,.19,abs(wave+.28-.1*fiber));
+    let light=clamp((.9*lip+.68*foam+.91*bow)*(.28+.73*gap)+.29*comb*brush,.0,1.);
+    let tint=mix(vec3f(.006,.197,.47),vec3f(.017,.626,.76),.67*comb+.31*chop);
+    let wakeTint=mix(tint,vec3f(.979,1.,.874),light);
+    let streak=clamp(1.29*light+.55*well*(.34+.66*brush),.0,1.)*strength;
+    return vec4f(toLinear(wakeTint)*(.37+.63*climate.y),streak*(.39+.61*gap)*(1.-smoothstep(.12,.67,age)));
   }
   let spread=age*(.13+1.14*wet)*(1.+.37*abs(load))*(.65+.74*fiber);
   let tooth=(fiber-.5)*(.101+.63*age)+(grit-.5)*(.071+.34*age);
@@ -173,7 +178,7 @@ export class Tracks {
       for (let u = 0; u < 5; u++) {
         const d = (u * 0.5 - 1) * span
         if (s.skim > 0.04) {
-          const side = d * (0.36 + age * (2.16 + 0.104 * s.speed)) * (1 - 0.24 * s.edge * Math.sign(d))
+          const side = d * (0.34 + age * (2.07 + 0.063 * s.speed)) * (1 - 0.24 * s.edge * Math.sign(d))
           out[j++] = s.x + s.dx * side
           out[j++] = this.world.sea + 0.013
           out[j++] = s.z + s.dz * side
@@ -274,6 +279,14 @@ const dustCode = `
 fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
   let streak=step(1.5,style.x);
   let fire=clamp(style.x-2.*streak,0.,1.);
+  if(style.x< -5.5){
+    let axis=(style.x+6.5)*1.57;
+    let u=q+vec2f(axis*q.y,-axis*q.x);
+    let blade=length(u*vec2f(2.35-.85*u.y,1.08));
+    let edge=1.-smoothstep(.42,.94,blade);
+    let c=mix(vec3f(.029,.522,.794),vec3f(.96,1.,.94),clamp(.47+.41*u.y+.37*edge,.0,1.));
+    return vec4f(c*(.56+.56*climate.y),edge*alpha);
+  }
   if(style.x< -3.5){
     let tilt=(style.x+4.5)*1.6;
     let u=q+vec2f(tilt*q.y,-tilt*q.x*.61);
@@ -313,7 +326,8 @@ fn fleck(q:vec2f,style:vec2f,climate:vec4f,alpha:f32,screen:vec2f) -> vec4f {
 const nearCount = 228
 // Two glints, at most ten spray grains, two loose plumes per sample.
 const chips = 46
-const motes = 26 * 14 + 228 + nearCount + chips
+const sprayCount = 88
+const motes = 26 * 14 + 228 + nearCount + chips + sprayCount
 class Flecks {
   readonly mesh: Mesh<InstancedBufferGeometry, MeshBasicNodeMaterial>
   private readonly centers = new Float32Array(motes * 4)
@@ -418,10 +432,46 @@ class Flecks {
       )
     }
   }
+  // A fan of droplets follows the incoming heading while a second
+  // packet of bubbles travels down with the entry. They are anchored
+  // at the actual crossing, not attached to the moving traveler.
+  private spray(trace: Trace, time: number, reduced: boolean) {
+    const hit = trace.splash
+    const age = time - hit.time
+    if (age < 0 || age > 0.94) return
+    const pressure = smooth(0.35, 9.3, Math.abs(hit.vy))
+    const count = Math.floor(sprayCount * (0.25 + 0.75 * pressure) * (reduced ? 0.48 : 1))
+    const seed = this.world.spec.seed ^ Math.imul(Math.floor(hit.time / DT), 0x6ab23)
+    const gravity = this.world.spec.gravity
+    const speed = Math.hypot(hit.vx, hit.vz)
+    const carry = Math.min(0.74, 7 / Math.max(1, speed))
+    const damp = 1 / (1 + 0.97 * age)
+    for (let k = 0; k < count; k++) {
+      const sample = hash(seed + 83 * k)
+      const u = (sample & 1023) / 1024
+      const v = ((sample >>> 10) & 1023) / 1024
+      const w = ((sample >>> 20) & 1023) / 1024
+      const jet = (0.43 + 0.71 * v) * (1.43 + pressure * 5.1)
+      const pop = k % 4 === 0
+      const angle = 6.2831853 * u
+      const r = 0.13 + 0.11 * v + age * damp * jet * (0.31 + 0.52 * w)
+      const drift = age * carry * (0.38 + w * 0.68) * damp
+      const x = hit.x + drift * hit.vx + r * Math.cos(angle)
+      const z = hit.z + drift * hit.vz + r * Math.sin(angle)
+      const y = pop
+        ? -(0.15 + 1.17 * w) + age * (Math.min(0, hit.vy) * 0.36 * damp + 1.9 * age)
+        : age * (jet * (1.15 - 0.36 * w) - 0.5 * gravity * age)
+      if ((pop && y > 0) || (!pop && y < 0)) continue
+      const opacity = (1 - smooth(0.16, 0.42 + 0.52 * v, age)) * (0.55 + 0.45 * w)
+      const size = (pop ? 0.054 : 0.116) * (0.38 + 0.98 * w) * (1 - 0.32 * age)
+      this.put(x, this.world.sea + y, z, size, pop ? -3 : -6 - u, opacity)
+    }
+  }
   update(p: Pose, sim: Simulation, time: number, reducedMotion: boolean) {
     const { trace, wind } = sim
     this.count = nearCount
     this.scatter(sim, time, reducedMotion)
+    this.spray(trace, time, reducedMotion)
     const loom = 1 - this.world.glacial
     const seed = this.world.spec.seed
     for (let i = 0; i < Math.min(trace.count, 26); i++) {
@@ -433,8 +483,8 @@ class Flecks {
       // Pockets of air leave the cloth on a stroke, then rise at their
       // own speed while a local current carries the trail sideways.
       if (s.skim > 0.047) {
-        const load = 0.24 + 0.76 * Math.abs(s.edge)
-        for (let k = 0; k < 6; k++) {
+        const load = 0.37 + 0.63 * Math.abs(s.edge)
+        for (let k = 0; k < 10; k++) {
           const h = hash(seed + Math.imul(s.tick, 0x52aab) + k * 1789)
           const u = (h & 1023) / 1024,
             v = ((h >>> 10) & 1023) / 1024
@@ -448,8 +498,8 @@ class Flecks {
             s.x + out * s.dx + rear * s.dz,
             this.world.sea + 0.024 + height,
             s.z + out * s.dz - rear * s.dx,
-            0.015 + 0.033 * v,
-            0,
+            0.022 + 0.053 * v,
+            k % 3 === 0 ? -6 - u : 0,
             (1 - smooth(0.093, 0.42, age)) * s.skim * (0.39 + 0.53 * u),
           )
         }

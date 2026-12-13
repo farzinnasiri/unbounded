@@ -68,7 +68,8 @@ export class Mantle {
     const hang =
       (act.fall * (0.53 - 0.43 * wing) -
         act.recovery * 0.37 -
-        act.push * 0.21 +
+        act.push * 0.21 -
+        act.emerge * 0.29 +
         act.tuck * 0.035 -
         p.surge * 0.055) *
       (1 - swim)
@@ -325,6 +326,9 @@ export class Mantle {
             s,
           )
         }
+        // A wet hem hangs for a beat on the low-arm side.
+        ty -= act.emerge * t * (0.25 + 0.17 * u)
+        tz -= act.emerge * t * 0.19
         ty = Math.max(0.105 - Math.min(1.2, p.clearance), ty)
         if (r.nearRock) {
           r.slide(this.point.set(tx, ty, tz), 0.079 + t * 0.046)

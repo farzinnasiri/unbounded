@@ -2,6 +2,20 @@ import type { Attire } from '../core/config'
 import { clamp, smooth } from '../core/math'
 import type { Pose } from '../core/sim'
 
+// When the feet break the surface, lead with a single arm and let the
+// shoulders clear first. Hand control back to the wing over a few metres.
+export function breach(p: Pose, level = 0) {
+  if (level <= 0 || p.vy <= 1.65) return 0
+  const above = p.y - level
+  return (
+    smooth(1.65, 5.9, p.vy) *
+    smooth(-1.07, -0.08, above) *
+    (1 - smooth(0.35, 2.82 + 0.12 * Math.min(p.vy, 12), above)) *
+    smooth(0.32, 1.35, p.clearance - above) *
+    (1 - p.planing)
+  )
+}
+
 // Overlapping beats. A force can change immediately while the body
 // finishes the previous gesture. No animation clock or frame history:
 // a one-frame replay and a moving camera see exactly the same performance.
@@ -12,6 +26,7 @@ export class Gesture {
   fall = 0
   dive = 0
   swim = 0
+  emerge = 0
   pull = 0
   sweep = 0
   kick = 0

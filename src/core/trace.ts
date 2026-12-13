@@ -1,6 +1,7 @@
 import { sin, cos, hypot } from './numeric'
 import { Marks } from './marks'
-import { clamp, smooth } from './math'
+import { DT } from './time'
+import { clamp, mix, smooth } from './math'
 import type { V3 } from './math'
 import type { Surface } from './surface'
 import type { Pose } from './sim'
@@ -58,16 +59,33 @@ function stamp() {
 export type Footprint = ReturnType<typeof stamp>
 export const span = 1.17
 export class Trace {
+  // Unlike the short trail of footprints the last water displacement
+  // outlives the wake. Track the instant the sole pierces the interface.
+  readonly splash = { time: -Infinity, x: 0, z: 0, vx: 0, vz: 0, vy: 0 }
   readonly marks = new Marks()
   private readonly rows = Array.from({ length: HISTORY }, stamp)
   private head = 0
   count = 0
   clear() {
+    this.splash.time = -Infinity
     this.marks.clear()
     this.head = this.count = 0
   }
   ago(i: number) {
     return this.rows[(this.head - 1 - i + HISTORY) % HISTORY]
+  }
+  waterline(sea: number, prev: Pose, p: Pose, tick: number) {
+    if (sea <= 0 || (prev.grounded && p.grounded) || p.y < sea === prev.y < sea) return
+    const a = clamp((sea - prev.y) / (p.y - prev.y))
+    const vy = mix(prev.vy, p.vy, a)
+    if (Math.abs(vy) < 0.6) return
+    const hit = this.splash
+    hit.time = (tick - 1 + a) * DT
+    hit.x = mix(prev.x, p.x, a)
+    hit.z = mix(prev.z, p.z, a)
+    hit.vx = mix(prev.vx, p.vx, a)
+    hit.vz = mix(prev.vz, p.vz, a)
+    hit.vy = vy
   }
   write(world: Environment, p: Pose, wind: V3, tick: number, path: number, normal: V3, contact: Surface) {
     if (tick % TRACE_TICKS !== 0) return
@@ -120,7 +138,8 @@ export class Trace {
     s.left = (s.a.x - p.x) * s.dx + (s.a.z - p.z) * s.dz
     s.right = (s.b.x - p.x) * s.dx + (s.b.z - p.z) * s.dz
     s.lead = 0.5 * ((s.b.x - s.a.x) * s.dz - (s.b.z - s.a.z) * s.dx)
-    s.foot = p.grounded ? smooth(1.7, 7.5, s.speed) * smooth(0.57, 0.84, normal.y) : 0
+    s.foot =
+      p.grounded && p.immersion < 0.5 ? smooth(1.7, 7.5, s.speed) * smooth(0.57, 0.84, normal.y) : 0
     s.wing =
       unfurled *
       (1 - s.skim) *

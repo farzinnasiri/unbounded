@@ -1,3 +1,4 @@
+import { breach } from './gesture'
 import { ArchCamera } from './boom'
 import { PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { angle, approach, clamp, mix, smooth, type V3 } from '../core/math'
@@ -113,7 +114,7 @@ export class ChaseCamera {
     const tip = smooth(0.15, 0.78, p.trim) * smooth(0.56, 0.015, p.pitch)
     const free = smooth(0.19, 1.09, p.clearance / Math.max(6, -p.vy))
     const plunge = flight * (1 - p.immersion) * tip * free
-    const swim = p.immersion * (1 - p.planing) * smooth(0.1, 0.95, p.airborneBlend)
+    const swim = p.immersion * (1 - p.planing)
     this.crest = follow(this.crest, reduced ? 0 : plunge, 5.2)
     const rush = reduced ? 0 : clamp(p.surge, -1, 1)
     const heading = Math.atan2(p.vx, -p.vz)
@@ -127,7 +128,22 @@ export class ChaseCamera {
       aheadYaw,
       Math.abs(aheadYaw) > Math.abs(this.sidelong) ? 8.5 : 1.65,
     )
-    const shoulder = reduced ? 0 : swim * 0.331 + this.crest * 0.293
+    // A breach is nearly vertical. Hold a low three-quarter view over
+    // the pool, otherwise the ankles cross the face twice in one arc.
+    // Yield to forward speed, shallow bottoms and the player's orbit.
+    const level = world.sea ?? 0
+    const above = p.y - level
+    const pool =
+      level > 0 && !reduced
+        ? smooth(1.7, 6.1, p.clearance - above) *
+          smooth(-3.1, -0.38, above) *
+          (1 - smooth(13, 28, above)) *
+          (1 - smooth(6.6, 14, Math.hypot(p.vx, p.vz))) *
+          smooth(0.74, 4.2, Math.max(above, Math.abs(p.vy))) *
+          (1 - p.planing) *
+          p.airborneBlend
+        : 0
+    const shoulder = reduced ? 0 : mix(swim * 0.331 + this.crest * 0.293, 0.68, pool)
     const desired = trailYaw + this.sidelong + shoulder
     const orbit = follow(0, angle(desired - this.yaw), mix(7.8, 5.8, fast))
     const limit = this.fresh || dt < 0 ? Math.PI : dt * (1.42 + 1.54 * Math.abs(p.turn))
@@ -155,7 +171,8 @@ export class ChaseCamera {
         0.4 * rush +
         0.22 * Math.max(0, this.dive) -
         2.555 * this.crest -
-        2.93 * swim,
+        2.93 * swim -
+        1.27 * pool * (1 - swim),
       7.2,
     )
     const reach = (7.57 + this.boom) * o.follow
@@ -177,8 +194,8 @@ export class ChaseCamera {
         trail +
         wing * 0.058 +
         overlook +
-        0.578 * this.crest -
-        this.pitch * (1 - 0.18 * Math.max(0, this.dive)),
+        0.578 * this.crest * (1 - pool) -
+        this.pitch * (1 - 0.18 * Math.max(0, this.dive) - 0.62 * pool),
       5,
     )
     const rise = clamp(mix(this.rise, 0.285, looking) + this.orbitPitch, -0.83, 1.42)
@@ -190,7 +207,7 @@ export class ChaseCamera {
     // Collision still traces from the shoulders. Lowering its anchor
     // would let the far lip of a narrow arch block the real sightline.
     const float = (1 - flight) * smooth(0, 0.15, p.airTime) * smooth(0.1, 1.92, p.clearance)
-    this.jumpLag = follow(this.jumpLag, reduced ? 0 : 0.77 * float, 14)
+    this.jumpLag = follow(this.jumpLag, reduced ? 0 : 0.77 * float + 0.58 * breach(p, world.sea), 14)
     const anchor = p.y + 1.02 - (reduced ? 0 : 0.185 * p.landing)
     let extra = 0,
       forecast = 0

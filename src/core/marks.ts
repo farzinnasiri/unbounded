@@ -28,7 +28,7 @@ export class Marks {
   }
   write(p: Pose, current: Footprint, previous?: Footprint) {
     const s = current
-    if (!p.grounded || s.speed < 0.085) {
+    if (!p.grounded || s.swim > 0.5 || s.speed < 0.085) {
       this.last.fill(-1)
       return
     }

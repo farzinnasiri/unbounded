@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { synthesize } from '../src/core/atlas'
 import { defaults, signature } from '../src/core/config'
 import { ContactCues, Resonance, type Cue } from '../src/core/feedback'
-import { iceCover, liquidLevel } from '../src/core/fluid'
+import { iceCover, liquidLevel, rideBank } from '../src/core/fluid'
 import { length, v3 } from '../src/core/math'
 import { HZ, Simulation, speed, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
@@ -69,6 +69,59 @@ describe('moving through a fluid boundary', () => {
     expect(ride.trace.ago(0).skim).toBe(0)
     expect(splash(15, 0.55).p.y).toBeLessThan(24)
     expect(splash(4, 0.04).p.y).toBeLessThan(25)
+  })
+  it('records entry and breach in world space at the crossing time, never across relocation', () => {
+    const s = still(salt, 85.11)
+    const start = { ...s.p }
+    s.place(start, v3(2, -6, -2))
+    for (let i = 0; i < 5; i++) s.step(neutral(0.5))
+    const hit = { ...s.trace.splash }
+    expect(hit.time).toBeCloseTo(0.018, 3)
+    expect(hit.x).toBeCloseTo(2 * hit.time, 5)
+    expect(hit.z).toBeCloseTo(-2 * hit.time, 5)
+    expect(hit.vy).toBeLessThan(-5)
+    for (let i = 0; i < 16; i++) s.step(neutral(0.5))
+    expect(s.trace.splash).toEqual(hit)
+    for (let i = 0; i < 4 * HZ; i++) s.step({ ...neutral(0.8), jump: true })
+    expect(s.trace.splash.vy).toBeGreaterThan(0.6)
+    expect(s.trace.splash.time).toBeGreaterThan(hit.time)
+    s.place(start, v3())
+    expect(s.trace.splash.time).toBe(-Infinity)
+  })
+  it('rolls up a bevel from a loaded skim without borrowing speed from the bank', () => {
+    const world = new World(synthesize(19195))
+    const sim = new Simulation(world, world.launch())
+    const hold = { ...neutral(0.49), drive: 1 }
+    const energy = () => 0.5 * speed(sim.p) ** 2 + sim.p.y * world.spec.gravity
+    for (let i = 0; i < 7 * HZ; i++) {
+      const wasSkimming = sim.p.planing > 0.93
+      const before = speed(sim.p)
+      const energyIn = energy()
+      sim.step(hold)
+      if (!wasSkimming || !sim.p.grounded) continue
+      expect(sim.p.vy).toBeGreaterThan(10)
+      expect(speed(sim.p)).toBeGreaterThan(0.89 * before)
+      expect(energy()).toBeLessThan(energyIn)
+      return
+    }
+    throw new Error('No planing contact with the far bank')
+  })
+  it('keeps cross-slope speed and rejects vertical or unloaded contacts', () => {
+    for (const ny of [0, 0.2, 0.5, 0.6, 0.78, 0.91, 0.99, 1]) {
+      const nx = Math.sqrt(1 - ny * ny)
+      for (const pressure of [0, 0.25, 0.63, 1]) {
+        const v = v3(-ny * 16, nx * 16, 3),
+          force = v3()
+        const before = length(v)
+        const vn = -12
+        rideBank(v, v3(nx, ny, 0), vn, pressure, 0.65, 0.14, force)
+        expect(v.z).toBe(3)
+        expect(v.x * nx + v.y * ny).toBeCloseTo(0, 8)
+        expect(length(v) ** 2).toBeLessThan(before ** 2 + vn ** 2)
+        if (pressure < 0.32 || ny <= 0.53 || ny === 1) expect(length(force)).toBe(0)
+        else expect(length(force)).toBeGreaterThan(0)
+      }
+    }
   })
   it('forms connected ice shelves over unfrozen brine and supports a dry to wet to dry run', () => {
     const s = synthesize(19195),

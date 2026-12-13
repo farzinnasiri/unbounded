@@ -15,7 +15,7 @@ import {
   type V3,
 } from './math'
 import { releaseCharge, recoverCharge } from './charge'
-import { immersed, liquidLevel, swim, plane, planing } from './fluid'
+import { immersed, liquidLevel, swim, plane, planing, rideBank } from './fluid'
 import { edgeResponse, surface } from './surface'
 import { Trace } from './trace'
 import type { Environment, Launch } from './world'
@@ -700,6 +700,8 @@ export class Simulation {
         const bounce = 0.23 * smooth(0.61, 0.22, normal.y) * smooth(2.5, 8, -inward)
         add(f.contact, normal, (-inward * (1 + bounce)) / DT)
         add(v, normal, -inward * (1 + bounce))
+        if (!braking && skim > 0 && bounce === 0)
+          rideBank(v, normal, inward, p.planing, p.tune, depth, f.contact)
         // Do not turn a penetration correction into potential energy.
         const v2 = dot(v, v)
         if (v2 > 0)
@@ -795,6 +797,7 @@ export class Simulation {
     if (support) p.gait += Math.min(0.19, stride * ((2 * Math.PI) / (STRIDE_LENGTH + 1.57 * p.run)))
     if (!input.burst) recoverCharge(p, this.wind, sp, tissue)
     this.distance += hypot(p.x - this.previous.x, p.y - this.previous.y, p.z - this.previous.z)
+    this.trace.waterline(this.sea, this.previous, p, this.tick)
     this.trace.write(w, p, this.wind, this.tick, this.distance, n, this.surface)
     if (support && n.y > 0.86 && this.tick % 60 === 0) {
       this.anchor.x = p.x

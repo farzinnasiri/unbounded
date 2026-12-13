@@ -1,6 +1,6 @@
 import { sin, cos, hypot } from './numeric'
 import type { Signature } from './config'
-import { add, clamp, mix, set, smooth, type V3 } from './math'
+import { add, clamp, dot, mix, set, smooth, type V3 } from './math'
 import { DT } from './time'
 
 // An imposed water inventory evaporates in hot regions, or freezes out
@@ -120,4 +120,41 @@ export function plane(
   const vz = (z * cs + x * sn) * tangent + current.z
   set(force, (vx - v.x) / DT, (vertical * drag - v.y) / DT, (vz - v.z) / DT)
   set(v, vx, vertical * drag, vz)
+}
+
+// A loaded planing edge rolls up a bank like a ski tip. Recover a part
+// of the lost normal energy along the uphill tangent only. The across-
+// slope speed is untouched. Cliffs, head-on strikes and braking still stop
+// the rider. Call after inelastic projection, before correcting position.
+export function rideBank(
+  v: V3,
+  normal: V3,
+  inward: number,
+  skim: number,
+  trim: number,
+  depth: number,
+  force: V3,
+) {
+  const ny = normal.y
+  if (v.y <= 0 || ny < 0.53 || ny > 0.99999 || inward >= 0) return
+  const share =
+    0.82 *
+    smooth(0.32, 0.93, skim) *
+    smooth(0.53, 0.77, ny) *
+    smooth(0.19, 0.55, trim) *
+    (1 - smooth(0.34, 0.95, depth)) *
+    (1 - smooth(0.65, 0.93, -inward / Math.sqrt(dot(v, v) + inward * inward)))
+  if (!share) return
+  const run = Math.sqrt(1 - ny * ny)
+  const along = v.y / run
+  const gain = (Math.sqrt(along * along + share * inward * inward) - along) / run
+  const dx = -gain * normal.x * ny,
+    dy = gain * run * run,
+    dz = -gain * normal.z * ny
+  v.x += dx
+  v.y += dy
+  v.z += dz
+  force.x += dx / DT
+  force.y += dy / DT
+  force.z += dz / DT
 }
