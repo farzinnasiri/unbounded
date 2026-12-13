@@ -19,6 +19,7 @@ import {
   positionGeometry,
   positionWorld,
   screenUV,
+  sampler,
   smoothstep,
   texture,
   uniform,
@@ -558,28 +559,49 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
     )
     const region = this.impressions.region
     const localUV = positionWorld.xz.sub(region.xy).mul(region.z)
-    const receiver = positionWorld.xz
-      .sub(this.scout.xy)
-      .add(this.scout.z.sub(positionWorld.y).mul(this.sun.xz).div(max(0.33, this.sun.y)))
-    const castUV = receiver.mul(1 / 36).add(0.5)
-    const penumbra = max(this.scout.z.sub(positionWorld.y), 0)
-      .mul(0.034)
-      .add(0.024)
-      .mul(1 / 36)
-    const tap = (x: number, y: number) =>
-      texture(this.impressions.plate.texture, castUV.add(penumbra.mul(vec2(x, y)))).b
-    const silhouette = tap(-0.78, -0.46)
-      .add(tap(0.46, -0.78))
-      .add(tap(0.78, 0.46))
-      .add(tap(-0.46, 0.78))
-      .mul(0.25)
-    const mark = texture(this.impressions.plate.texture, localUV.add(0.5))
+    // The plate only covers a 36 m square. Keep the four penumbra
+    // taps inside the receiver and use explicit LOD away from derivatives.
+    const plate = texture(this.impressions.plate.texture)
+    const mark = shader<'vec4'>(
+      `
+fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3f) -> vec4f {
+  var track=vec4f(0.);
+  if(max(abs(uv.x),abs(uv.y))<.495) {
+    track=textureSampleLevel(map,s,uv+.5,0.);
+  }
+  let gap=person.z-p.y;
+  let base=p.xz-person.xy+gap*sun.xz/max(.33,sun.y);
+  var shade=0.;
+  if(gap> -1.93 && gap<34. && dot(base,base)<64.) {
+    let v=base/36.+.5;
+    let r=(max(gap,0.)*.034+.024)/36.;
+    shade=.25*(textureSampleLevel(map,s,v+r*vec2f(-.78,-.46),0.).b
+      +textureSampleLevel(map,s,v+r*vec2f(.46,-.78),0.).b
+      +textureSampleLevel(map,s,v+r*vec2f(.78,.46),0.).b
+      +textureSampleLevel(map,s,v+r*vec2f(-.46,.78),0.).b);
+  }
+  return vec4f(track.rg,shade,track.a);
+}`,
+      plate,
+      sampler(plate),
+      positionWorld,
+      localUV,
+      this.scout,
+      this.sun,
+    )
+    const s = this.world.spec
+    const dry = s.precipitation <= 0.18 && s.precipitation + 0.22 * s.salinity <= 0.21
+    const phases =
+      dry && s.geothermal <= 0.34
+        ? vec4(0)
+        : varying(shader<'vec4'>(phaseCode, normalBed, this.chemistry, this.sun, this.wind))
     m.colorNode = shader<'vec3'>(
       // Only compile the relevant pigment stack. Uniform branches
       // would evaluate both sets of terrain chemistry on some backends.
       rockCode
         .replace('let loom=climate.x;', `let loom=${(1 - this.world.glacial).toFixed(4)};`)
         .replace('let sea=0.;', `let sea=${this.world.sea.toFixed(5)};`)
+        .replace('let magma=cover.w;', s.geothermal <= 0.34 ? 'let magma=0.;' : 'let magma=cover.w;')
         .replace(
           'let heat=0.;',
           `let heat=${smooth(0.19, 0.89, this.world.spec.geothermal).toFixed(4)};`,
@@ -596,7 +618,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       arch ? float(0) : varying(float(t)),
       arch ? float(0.25) : varying(surface.field.w),
       this.scout,
-      silhouette,
+      mark.b,
       this.impact,
       broad,
       grain,
@@ -608,7 +630,7 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
       texture(this.print, positionWorld.xy.mul(vec2(0.047, 0.124)).add(broad.xy.mul(0.14))),
       this.atlas.sunlight.at(positionWorld),
       damp,
-      varying(shader<'vec4'>(phaseCode, normalBed, this.chemistry, this.sun, this.wind)),
+      phases,
       arch ? vec2(mark.a, mark.g) : mark.rg,
       localUV,
     )
