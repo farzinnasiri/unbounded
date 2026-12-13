@@ -47,23 +47,19 @@ export class Gesture {
     const land = smooth(0, 0.34, p.clearance / Math.max(2, closing))
     const flying = glide * (1 - p.immersion)
     const open = flying * smooth(0.06, 0.68, p.spread)
-    const loose = free * (1 - open) * (1 - p.immersion) * (1 - p.planing)
+    const loose = free * (1 - open) * (1 - p.immersion) * (1 - p.skimStance)
     const time = p.airTime
-    this.push = smooth(0.24, 0.41, p.kick) * smooth(0, 0.062, time)
+    this.push = smooth(0.24, 0.41, p.kick) * smooth(0, 0.062, Math.min(time, 0.45 - p.kick))
     this.tuck =
       loose *
       (1 - glide) *
       smooth(0.026, 0.191 - 0.056 * runner - 0.027 * kite, time) *
       (1 - smooth(0.49, 1.17 + 0.15 * kite, time) * 0.65) *
       land
-    this.reach = loose * (1 - land) * smooth(0.21, 0.45, time)
+    this.reach = p.touchdown * (1 - 0.7 * open)
     this.fall = free * (1 - p.immersion) * smooth(1, -8, p.vy)
     this.dive =
-      flying *
-      smooth(0.08, 0.75, p.trim) *
-      smooth(0.14, 0.72, -0.33 * slope - 0.54 * p.pitch + 0.56 * p.trim) *
-      (1 - p.flare) *
-      land
+      flying * smooth(0.025, 1, 0.927 * p.trim - 0.152 * slope - 0.228 * p.pitch) * (1 - p.flare) * land
     // Speed changes the line of action even after the walking cycle
     // has ended. The grounded compression gives way to a swept wing.
     // On a loaded pullout the wrists lead the rising tips.
@@ -76,7 +72,8 @@ export class Gesture {
       (1 - p.immersion) *
       (1 - 0.8 * Math.abs(p.carveLoad)) *
       (1 - p.brace) *
-      (1 - 0.85 * p.landing)
+      (1 - 0.85 * p.landing) *
+      (1 - smooth(0.02, 0.15, 0.45 - p.kick) * smooth(0.19, 0.36, p.kick))
     const carried = flying * (1 - this.dive) * (1 - p.planing) * smooth(0.14, 0.66, time) * land
     this.climb = carried * smooth(0.018, 0.86, slope) * smooth(5, 21, speed)
     this.cup = carried * Math.max(p.flare, smooth(1.43, 3.38, p.load) * smooth(-0.02, -0.48, p.trim))

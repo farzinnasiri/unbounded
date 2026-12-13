@@ -325,3 +325,62 @@ it('holds the brim and the clasp in world space, then clears both on a jump', ()
   expect(rig.hold).toBe(0)
   expect(rig.look).toBe(0)
 })
+
+it('steps through a standing or running jump, then transfers weight over the leading foot', () => {
+  for (const speed of [0, 20]) {
+    const { sim, rig, draw } = stage(new World({ ...defaults.salt, ...flat }), 0, speed)
+    const input = { ...neutral(0.38), drive: 1, jump: true }
+    sim.step(input)
+    expect(sim.p.grounded).toBe(false)
+    expect(sim.p.takeoff).toBeCloseTo(speed)
+    for (let i = 0; i < 240 && !sim.p.grounded; i++) sim.step(input)
+    draw('sirocco')
+    expect(sim.p.grounded).toBe(true)
+    const spread = () => rig.limbs[0].ankle3.z - rig.limbs[1].ankle3.z
+    const contact = rig.pelvis.y
+    expect(spread()).toBeGreaterThan(0.47)
+    for (let i = 0; i < 9; i++) sim.step(input)
+    draw('sirocco')
+    expect(spread()).toBeGreaterThan(0.48)
+    expect(rig.pelvis.y).toBeLessThan(contact - 0.1)
+    for (let i = 0; i < 55; i++) sim.step(input)
+    expect(sim.p.touchdown).toBeLessThan(0.04)
+  }
+})
+
+it('brings a boot forward before a shallow landing without taking support from the air', () => {
+  const w = new World({ ...defaults.salt, ...flat, tide: 26, temperature: 12, density: 0 })
+  const { sim } = stage(w, w.sea + 1.6, 42, 4)
+  let shift = 0
+  while (sim.tick < 90) {
+    const above = sim.p.y > w.sea
+    sim.step(neutral(0.73))
+    if (above) {
+      expect(sim.p.planing).toBe(0)
+      expect(sim.forces.plane.y).toBe(0)
+      shift = Math.max(shift, sim.p.skimStance)
+    }
+  }
+  expect(shift).toBeGreaterThan(0.46)
+  expect(sim.p.planing).toBeGreaterThan(0.8)
+})
+
+it('keeps the elbow on the same side of each arm through a full swim cycle', () => {
+  const w = new World({ ...defaults.salt, ...flat, tide: 36, temperature: 13 })
+  const { sim, draw, rig } = stage(w, 13, 4)
+  for (let tick = 0; tick < 160; tick++) sim.step({ ...neutral(0.5), drive: 1 })
+  const before = rig.limbs.map((arm) => arm.elbow3.clone())
+  for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+    let fastest = 0
+    for (let tick = 0; tick < 355; tick++) {
+      sim.step({ ...neutral(0.5), drive: 1 })
+      draw(style)
+      for (const [k, arm] of rig.limbs.entries()) {
+        if (tick > 0) fastest = Math.max(fastest, arm.elbow3.distanceTo(before[k]))
+        before[k].copy(arm.elbow3)
+      }
+    }
+    expect(sim.p.immersion).toBeGreaterThan(0.9)
+    expect(fastest).toBeLessThan(0.15)
+  }
+})

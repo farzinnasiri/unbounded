@@ -237,7 +237,7 @@ export class ArchField {
   gap(x: number, y: number, z: number, out: V3) {
     if (!this.locate(x, z)) return Infinity
     const c = this.sample
-    if (Math.abs(c.depth) > c.width + 3 || Math.abs(y - c.center) > c.radius + 3) return Infinity
+    if (Math.abs(c.depth) > c.width + 18 || Math.abs(y - c.center) > c.radius + 18) return Infinity
     const q = c.depth / c.arch.ratio
     const d = y - c.center
     c.gradient(y, out)

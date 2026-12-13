@@ -53,3 +53,19 @@ export function planRide(world: Signature, seconds: number, tune: number) {
     summary: { ticks, distance: s.distance, airborneSeconds: flying / HZ, finalPose: { ...s.p } },
   }
 }
+
+// Short changes of state at speed reveal joint flips that can be invisible
+// in a smooth endurance ride. Start from the same trim even in different air.
+export function makeMotionProbe(world: Signature) {
+  const steer = makeRider(world)
+  return (s: Simulation) => {
+    const tick = s.tick
+    const input = steer(s)
+    const phase = tick % 2700
+    input.jump = phase % 720 > 350 && phase % 720 < (tick < 1100 ? 359 : 640)
+    input.burst = tick > 348 && tick < 836 ? phase > 479 : phase > 2140
+    if (phase < 350) input.drive = 0
+    input.brake = phase > 1580 && phase < 2020
+    return input
+  }
+}

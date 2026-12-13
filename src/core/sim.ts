@@ -23,7 +23,7 @@ import type { Environment, Launch } from './world'
 
 import { DT } from './time'
 export { HZ, DT } from './time'
-import { gaitLength } from './stance'
+import { gaitLength, faceGap, wallFold, strideSpeed } from './stance'
 export { STRIDE_LENGTH } from './stance'
 
 // Coordinates are metres, seconds, Y up. Yaw 0 looks along -Z. Positive steering turns right.
@@ -76,11 +76,19 @@ export type Pose = {
   wallX: number
   wallZ: number
   plant: number
+  bracing: number
+  guard: number
+  yieldX: number
+  yieldZ: number
+  takeoff: number
   vault: number
   palmX: number
   palmY: number
   palmZ: number
   cloth: number
+  touchdown: number
+  skimStance: number
+  wetness: number
   settled: number
   landing: number
   airTime: number
@@ -130,11 +138,19 @@ function pose(spawn: Launch, tune: number): Pose {
     wallX: 0,
     wallZ: 0,
     plant: 0,
+    bracing: 0,
+    guard: 0,
+    yieldX: 0,
+    yieldZ: 0,
+    takeoff: 0,
     vault: 0,
     palmX: 0,
     palmY: 0,
     palmZ: 0,
     cloth: 0,
+    touchdown: 0,
+    skimStance: 0,
+    wetness: 0,
     settled: 0,
     landing: 0,
     airTime: 0,
@@ -185,11 +201,19 @@ const poseKeys = [
   'wallX',
   'wallZ',
   'plant',
+  'bracing',
+  'guard',
+  'yieldX',
+  'yieldZ',
+  'takeoff',
   'vault',
   'palmX',
   'palmY',
   'palmZ',
   'cloth',
+  'touchdown',
+  'skimStance',
+  'wetness',
   'settled',
   'landing',
   'airTime',
@@ -409,11 +433,25 @@ export class Simulation {
     set(f.plane, 0, 0, 0)
     // The hem samples the water just below the surface even while
     // the collar is in the wind. A submerged torso uses full drag.
-    let skim = 0
-    if (this.sea > 0 && !p.grounded && depth > 0 && depth < 0.98) {
+    let skim = 0,
+      catchSurface = 0
+    // Prepare a leading foot for a shallow entry. Evaluate the same
+    // speed and incidence against the current as the eventual contact.
+    // The projected catch moves the body only. Water applies no impulse
+    // until the boots actually enter it.
+    const arrival = -depth / Math.max(1.7, -v.y)
+    if (
+      this.sea > 0 &&
+      !p.grounded &&
+      depth < 0.98 &&
+      (depth > 0 || (v.y < -0.4 && arrival < 0.315 && p.clearance + depth > 0.065))
+    ) {
       w.windAt(p.x, this.sea - 1.2, p.z, this.current)
       skim = planing(depth, p.tune, input.brake, v, this.current)
       wet *= 1 - 0.85 * skim
+      if (depth < 0.058 && v.y < -0.4)
+        catchSurface =
+          planing(0.06, p.tune, input.brake, v, this.current) * smooth(0.315, 0.006, arrival) * 0.85
     }
 
     // A leg impulse needs purchase. A short grace interval permits a tap
@@ -482,7 +520,9 @@ export class Simulation {
       p.buffer = p.grace = p.plant = 0
       p.grounded = false
     }
+    if (p.kick === 0.45) p.takeoff = strideSpeed(this.previous, n)
     p.planing = approach(p.planing, skim, skim > p.planing ? 21 : 13, DT)
+    p.skimStance = approach(p.skimStance, Math.max(skim, catchSurface), 14, DT)
     // A convex lip cannot pull the rider into its back face. Resolve
     // separation using the incoming trajectory before steering the edge.
     if (p.grounded && (dot(v, n) > 0.25 || n.y < 0.42)) p.grounded = false
@@ -772,9 +812,15 @@ export class Simulation {
     }
     p.grounded = support
     if (support) p.plant = 0
+    // A wall push may be taken on the first contact tick. Loading the
+    // hand and foot takes longer, including when that push is immediate.
+    p.bracing = approach(p.bracing, smooth(0, 0.098, p.plant), p.plant > 0 ? 14 : 11, DT)
     // The force boundary is instantaneous. Let the cloth drain and the
     // camera and sound settle a fraction later as they cross it.
     p.immersion = approach(p.immersion, immersed(this.sea, p.y), 17, DT)
+    // Remember a breach until the mantle drains. Merely passing over
+    // a channel high above the water cannot start a swimming gesture.
+    p.wetness = Math.max(p.immersion, p.wetness - DT * (0.28 + Math.min(airspeed, 56) * 0.003))
     p.airTime = support ? 0 : p.airTime + DT
     p.vx = v.x
     p.vy = v.y
@@ -793,10 +839,22 @@ export class Simulation {
     const release = smooth(0.025, 0.22, p.clearance) * smooth(0.042, 0.19, p.airTime)
     const flight = support ? 0 : Math.max(p.airborneBlend, release)
     p.airborneBlend = approach(p.airborneBlend, flight, support ? 13 : 10, DT)
+    // A boot starts to lead before the collision tick. Preserve this
+    // asymmetry while weight transfers, even when the ground snaps from
+    // several centimetres away to contact in a single substep.
+    const closing = support ? 0 : -(v.x * n.x + v.y * n.y + v.z * n.z)
+    const ready = smooth(0.14, 0.41, p.airTime) * smooth(0.9, 3.8, closing)
+    const strideOut =
+      ready *
+      smooth(0.356, 0.104, (p.clearance * n.y) / Math.max(1.7, closing)) *
+      (1 - p.immersion) *
+      (1 - p.planing) *
+      smooth(0.58, 0.93, n.y)
+    p.touchdown = approach(p.touchdown, strideOut, strideOut > p.touchdown ? 22 : support ? 7 : 14, DT)
     const sinceContact = (this.tick - this.impactTick) * DT
     p.landing =
       sinceContact < 1
-        ? smooth(0.9, 10.5, this.impactSpeed) * (exp(-sinceContact * 7) - exp(-sinceContact * 34)) * 1.89
+        ? smooth(0.9, 10.5, this.impactSpeed) * sinceContact * 12.5 * exp(1 - sinceContact * 12.5)
         : 0
     const force = support ? f.carve : skim > 0.14 ? f.plane : f.lift
     const rightX = cos(p.yaw),
@@ -819,6 +877,18 @@ export class Simulation {
     // The feet tuck against a steep face. Let both legs unfold over
     // several ticks when the surface suddenly drops out from under them.
     const tuck = smooth(1, 0.41, n.y) * smooth(1.13, 0.14, p.clearance)
+    // A wing takes a short time to refurl after a sharp lip. Sample
+    // the same two shoulder clearances even on ticks with no rendering.
+    const cave = w.arches?.gap(p.x, p.y + 1.63, p.z, this.d) ?? Infinity
+    const face = wallFold(p, n, faceGap(w, p, n))
+    const cover = Math.max(face, smooth(1.47 + clamp(0.06 * sp, 0, 2.1), 0.38, cave))
+    // Yield to a pier as a body, not a compass needle. At high speed
+    // adjacent faces may have opposing normals only a tick apart.
+    const give = smooth(0.98 + Math.min(1.47, sp * 0.026), 0.27, cave)
+    const bankPressure = face * (1 - give)
+    p.yieldX = approach(p.yieldX, give * this.d.x + bankPressure * n.x, 24, DT)
+    p.yieldZ = approach(p.yieldZ, give * this.d.z + bankPressure * n.z, 24, DT)
+    p.guard = approach(p.guard, cover, cover > p.guard ? 32 : 9, DT)
     p.brace = approach(p.brace, tuck, tuck > p.brace ? 33 : 9, DT)
     p.carveLoad = approach(p.carveLoad, bite, support ? 7.7 : 12, DT)
     p.load = approach(p.load, clamp(pressure, 0, 3.5), 12, DT)

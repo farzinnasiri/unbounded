@@ -179,7 +179,7 @@ export function wrap(b: Ink, r: Rig, style: Attire) {
         const lift = smooth(0.02, 0.31, Math.abs(across)) * smooth(1, 0.55, edge) * smooth(0, 0.27, t)
         const wrist = arm.hand3
         const reach = clamp(neck.z - wrist.z - 0.079, 0, 0.49) * span * lift
-        py += reach * 0.18
+        py += r.jump * silk * (0.203 + 0.091 * u) + reach * 0.18
         if (r.hold > 0 && u > 0) {
           const pin = r.hold * smooth(0.0, 0.79, u) * smooth(0.09, 0.92, t)
           px = mix(px, wrist.x + 0.041 * (u - 0.92), pin)

@@ -5,6 +5,39 @@ import type { V3 } from '../core/math'
 
 export type RecordedReport = { world: Signature; replay: Recording }
 
+// Fields added after the original format. Missing controls and poses start
+// at rest. Present but malformed values still fail validation.
+const defaultsForOlderRuns: Partial<Pose> = {
+  reserve: 1,
+  burst: 0,
+  planing: 0,
+  wallX: 0,
+  wallZ: 0,
+  plant: 0,
+  wetness: 0,
+  skimStance: 0,
+  yieldX: 0,
+  yieldZ: 0,
+  guard: 0,
+  bracing: 0,
+  takeoff: 0,
+  vault: 0,
+  palmX: 0,
+  palmY: 0,
+  palmZ: 0,
+  pressed: 0,
+  kick: 0,
+  grace: 0,
+  buffer: 0,
+  brace: 0,
+  immersion: 0,
+  touchdown: 0,
+  settled: 0,
+  run: 0,
+  stride: 0,
+  skate: 0,
+}
+
 // This file is reachable only from the development probe and tests. Parse
 // the entire run before changing the current world or stepping any ticks.
 export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
@@ -29,31 +62,8 @@ export function readReplay(report: RecordedReport, pose: Pose, count?: number) {
   p.grounded = s.pose.grounded
   for (const key of Object.keys(p) as (keyof Pose)[]) {
     if (key === 'grounded') continue
-    const v =
-      key === 'reserve' && !(key in s.pose)
-        ? 1
-        : (key === 'burst' ||
-              key === 'planing' ||
-              key === 'wallX' ||
-              key === 'wallZ' ||
-              key === 'plant' ||
-              key === 'vault' ||
-              key === 'palmX' ||
-              key === 'palmY' ||
-              key === 'palmZ' ||
-              key === 'pressed' ||
-              key === 'kick' ||
-              key === 'grace' ||
-              key === 'buffer' ||
-              key === 'brace' ||
-              key === 'immersion' ||
-              key === 'settled' ||
-              key === 'run' ||
-              key === 'stride' ||
-              key === 'skate') &&
-            !(key in s.pose)
-          ? 0
-          : s.pose[key]
+    const v = key in s.pose ? s.pose[key] : defaultsForOlderRuns[key]
+    if (v === undefined) return fail()
     if (!Number.isFinite(v) || Math.abs(v) > 1e8) return fail()
     if (key === 'reserve' && (v < 0 || v > 1)) return fail()
     p[key] = v

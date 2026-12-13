@@ -6,7 +6,7 @@ import type { World } from '../core/world'
 import { clamp, mix, smooth, type V3 } from '../core/math'
 import type { Pose } from '../core/sim'
 import { plantTime } from '../core/vault'
-import { print, setFeet, wallFold, strideSpeed } from '../core/stance'
+import { print, setFeet, faceGap, wallFold, strideSpeed } from '../core/stance'
 
 // Positions in the rig are in metres, relative to the rider. X is right,
 // Y is up, and Z is aft. Project once per joint to place the brush strokes.
@@ -42,6 +42,25 @@ class ContactPlane {
   slide(q: Vector3, margin: number) {
     const blocked = margin - this.offset - this.n.dot(q)
     if (blocked > 0) q.addScaledVector(this.n, blocked)
+  }
+  uphill() {
+    return smooth(0.86, 0.06, this.offset) * smooth(0.08, 0.51, this.n.z)
+  }
+  // Favour a bend away from nearby stone before applying the hard
+  // constraint. The upper and lower joints must both have room.
+  guard(pole: Vector3, a: Vector3, b: Vector3, margin: number, side: number) {
+    if (this.offset >= 3) return
+    const d = this.offset + 0.5 * (this.n.dot(a) + this.n.dot(b)) - margin
+    const weight = smooth(0.37, 0.048, d)
+    if (weight > 0) {
+      if (side) {
+        pole.x += side * weight * 0.44 * smooth(0.48, 0.05, Math.abs(this.n.x))
+        pole.z -= 1.4 * weight
+      } else {
+        pole.addScaledVector(this.n, 0.61 * weight)
+        pole.y -= 1.52 * weight
+      }
+    }
   }
   // The joint may rotate on the circle perpendicular to the limb axis.
   // Choose the closest feasible angle. Both bones keep their lengths.
@@ -103,6 +122,8 @@ export class Rig {
   faceSide = 0
   faceView = 1
   blink = 0
+  jump = 0
+  unwind = 0
   glance = 0
   lean = 0
   glide = 0
@@ -166,30 +187,42 @@ export class Rig {
     // The true bed may still rise into the arm and hem on the opposite side.
     const under = flank < 3 ? world.normal(p.x, p.z, this.bed) : n
     const space = flank < 3 ? p.y - world.height(p.x, p.z) : p.clearance
-    this.floor.set(under, under.y > 0.995 ? Infinity : (space + 0.012) * under.y, cy, sy)
+    const room = faceGap(world, p, under, space)
+    this.floor.set(under, under.y > 0.995 ? Infinity : room + 0.012 * under.y, cy, sy)
     this.nearRock = this.floor.offset < 3 || this.pier.offset < 3
     facingRock.set(0, 0, 0)
     const gap = world.arches?.gap(p.x, p.y + 1.63, p.z, facingRock) ?? Infinity
-    const pressure = smooth(0.85, 0, gap)
+    // A close fly-by can cover half a metre in a tick. Give the
+    // shoulders time to fold before the shoulder plane reaches stone.
+    const caution = smooth(2, 56, velocity)
+    const pressure = smooth(0.85 + 0.42 * caution, 0.09 * caution, gap)
     const duck = pressure * Math.max(0, -facingRock.y)
     const vault = p.vault ? smooth(0, 0.079, plantTime - p.vault) * smooth(0, 0.17, p.vault) : 0
     const fingerY = p.palmY - p.y
     const press = vault * smooth(-0.24, 0.47, fingerY)
     const vaultKnee = vault * smooth(1.71, 0.35, fingerY)
-    const slopeBrace = wallFold(p, n) * (1 - 0.76 * vault)
-    const plant = smooth(0, 0.12, p.plant) * (1 - vault)
+    const slopeBrace = wallFold(p, under, room) * (1 - 0.76 * vault)
+    const cushion = smooth(0.008, 0.67, room) * smooth(2, 27, velocity)
+    const gatherWall = mix(slopeBrace, p.guard, 0.93 * cushion)
+    const plant = p.bracing * (1 - vault) * (1 - 0.7 * p.immersion)
     const palmX = p.wallX * cy + p.wallZ * sy
     const palmZ = p.wallZ * cy - p.wallX * sy
-    const wall = (this.wall = Math.max(slopeBrace, pressure, plant))
-    const surf = p.planing * (1 - wall) * smooth(0, 0.09, p.clearance)
+    const wall = (this.wall = Math.max(
+      gatherWall,
+      mix(pressure, p.guard, caution * 0.91),
+      plant,
+      p.guard * (1 - vault) * 0.97,
+    ))
+    const surf = p.skimStance * (1 - 0.52 * wall)
     // A swimmer brushing the seabed is still supported by the water.
     // The lee leg can brace while the other completes its kick.
     const buoyant = p.immersion * (1 - p.planing)
-    const flight = Math.max(p.airborneBlend, buoyant) * (1 - surf)
+    const flight = Math.max(p.airborneBlend, buoyant) * (1 - p.skimStance)
     // Wing loading limits actual lift. It should not limit how far a
     // person can tuck and pitch into a plunge over deep water.
-    const pool = world.sea > 0 ? smooth(0.52, 3.8, world.sea - p.y + p.clearance) : 0
-    const plungeRoom = pool * smooth(0.4, 1.35, p.airTime) * smooth(1.43, 5.6, p.clearance)
+    const crest = smooth(0.08, 0.51, p.wetness)
+    const drop = smooth(1.11, 2.4, p.airTime) * smooth(-0.93, -10, p.vy)
+    const plungeRoom = Math.max(drop, crest) * smooth(0.4, 1.35, p.airTime) * smooth(0.11, 1.6, room)
     const glide = (this.glide =
       flight *
       (1 - vault) *
@@ -232,15 +265,31 @@ export class Rig {
     const ibis = 1 - runner - kite
     // Cloth follows through a landing. The soles have to hit the marks
     // on contact, including when a rising slope catches a level glide.
-    const closing = -(p.vx * n.x + p.vy * n.y + p.vz * n.z)
-    const free = smooth(0, 0.15, (p.clearance * n.y) / Math.max(1.8, closing))
+    const closing = -(p.vx * under.x + p.vy * under.y + p.vz * under.z)
+    // Against steep banks the guard already controls the fold. Use
+    // vertical speed to gather the legs so that a changing face angle
+    // cannot snap a fully extended line back into a crouch.
+    const arrival = mix(-p.vy, closing, smooth(0.34, 0.88, under.y))
+    const free = smooth(0, 0.15, room / Math.max(1.8, arrival))
     const act = this.action
     act.update(p, style, free, glide, slope, closing)
     const { push, reach, dive, recovery, run, skim } = act
     // Pass the leading knee across the flight line as gravity takes
     // the jump. A loaded wing, a shallow skim or a flare opens it again.
     const untilApex = p.vy / world.spec.gravity
+    const jump = (this.jump =
+      (1 - glide) *
+      (1 - vault) *
+      (1 - wall) *
+      (1 - surf) *
+      (1 - p.immersion) *
+      smooth(0.033, 0.237, p.airTime) *
+      free *
+      smooth(0.91, 0.065, p.touchdown))
+    const unwind = (this.unwind = smooth(0.342 - 0.116 * ibis, -0.281 - 0.126 * ibis, untilApex))
+    const spreadHands = jump * (0.19 + 0.246 * ibis + 0.24 * kite + 0.51 * unwind)
     const tuckOver =
+      crest *
       plungeRoom *
       (1 - p.flare) *
       (1 - p.immersion) *
@@ -255,13 +304,14 @@ export class Rig {
     const emerge = (act.emerge = breach(p, world.sea) * (1 - wall))
     const toss = emerge * (1 - 0.63 * ibis)
     const swimTip = 1.51 - 0.91 * mix(Math.max(-0.1, slope), slope, free) - 0.26 * act.pull - 0.67 * skim
-    const trailing = Math.max(free, buoyant * (1 - wall)) * glide
+    const trailing = Math.max(free * (1 - 0.66 * wall), buoyant * (1 - wall)) * glide
     const loaded = (1 - p.flare * 0.86) * smooth(0.012, 0.27, p.clearance / Math.max(3, -p.vy))
     const stretch = loaded * clamp(0.27 + 0.38 * streaming + 0.111 * runner - 0.102 * ibis)
     // Commit the spine and both feet to the line of a dive. The head
     // leads the shoulders below the hips, then lifts out first on flare.
     const race = act.race * (1 - wall)
     const cup = act.cup
+    const divePitch = 1.67 + 0.71 * clamp(-slope) - 0.118 * ibis + 0.115 * kite
     const flightTip = mix(
       0.31 +
         0.87 * stretch -
@@ -270,11 +320,11 @@ export class Rig {
         (0.49 + 0.14 * runner) * act.climb -
         0.235 * cup +
         0.337 * act.sweepWing,
-      1.67 + 0.71 * clamp(-slope) - 0.118 * ibis + 0.115 * kite,
+      divePitch,
       dive,
     )
     const rise =
-      mix(0.21 + 0.64 * stretch - 0.391 * act.climb + 0.461 * act.sweepWing, flightTip, dive) +
+      mix(0.21 + 0.64 * stretch - 0.391 * act.climb + 0.461 * act.sweepWing, divePitch, dive) +
       act.sweepBack
     const pulse = 0.035 * Math.sin(p.flutter * 0.57 + 0.77)
     const hipSet = 0.052 * kite - 0.096 * runner + 0.044 * ibis
@@ -285,6 +335,7 @@ export class Rig {
     const width = (this.fold = clamp(
       sail * (1 - 0.31 * toss) +
         balance +
+        spreadHands * (0.153 + 0.16 * ibis + 0.081 * kite) +
         (1 - flight) * world.wing * p.tune * (0.162 + 0.102 * gust) +
         surf * (0.277 + 0.289 * ibis + 0.16 * p.tune),
     ))
@@ -320,10 +371,12 @@ export class Rig {
     // opposite bank. Keep the wing folded but mind the room for the lean.
     const recoil =
       slopeBrace > 0
-        ? slopeBrace * smooth(1.45, 0.12, world.height(p.x + 0.54 * n.x, p.z + 0.54 * n.z) - p.y)
+        ? Math.min(gatherWall, slopeBrace) *
+          smooth(1.45, 0.12, world.height(p.x + 0.54 * under.x, p.z + 0.54 * under.z) - p.y)
         : 0
-    const repelX = recoil * n.x + pressure * facingRock.x
-    const repelZ = recoil * n.z + pressure * facingRock.z
+    const carried = smooth(2, 29, velocity)
+    const repelX = mix(recoil * under.x + pressure * facingRock.x, p.yieldX, carried)
+    const repelZ = mix(recoil * under.z + pressure * facingRock.z, p.yieldZ, carried)
     const braceX = repelX * cy + repelZ * sy,
       braceZ = repelZ * cy - repelX * sy
     const hx =
@@ -346,18 +399,26 @@ export class Rig {
       (0.135 - hipSet * 0.52) * sprint -
       (0.133 - hipSet) * sit -
       0.14 * turning -
-      0.236 * recovery -
+      (0.226 + 0.046 * runner - 0.04 * kite) * recovery -
+      (0.096 + 0.064 * runner - 0.028 * ibis) * reach -
       race * (0.112 + 0.125 * runner + 0.062 * kite) -
       act.sink -
       0.057 * run -
       0.09 * push +
       0.077 * tuck -
+      jump * (0.045 * kite + 0.125 * runner) * unwind -
       blade * (0.037 + 0.041 * Math.cos(p.stride * 2)) -
       0.085 * grip -
       0.117 * wall -
       0.21 * duck -
       0.047 * glide -
       surf * (0.087 + 0.091 * runner - 0.09 * ibis)
+    // Keep room for the knees when landing into a rising face. A deep
+    // squat with the soles pinned would force one knee to turn backwards.
+    if (this.nearRock || p.guard > 0.04) {
+      const steep = Math.max(this.floor.uphill(), this.pier.uphill(), smooth(0.04, 0.71, p.guard))
+      hy += Math.max(0, 0.965 - hy) * steep * (1 - duck)
+    }
     // A hand vault rolls the pelvis over the pivot, with the free
     // leg coming through first. Reach and compression follow the
     // measured corner, so high and low banks have different timing.
@@ -390,18 +451,25 @@ export class Rig {
       const jumpX = sign * (0.091 + 0.072 * runner) * gather
       const jumpZ =
         gather * (lead ? -0.37 - 0.19 * runner + 0.17 * kite : 0.32 + 0.25 * kite + 0.11 * runner) +
-        reach * (lead ? -0.4 : 0.33) +
+        reach * free * (lead ? -0.105 : 0.098) +
         push * 0.13
       const jumpY =
+        jump *
+          (0.183 * kite * lead - 0.116 * runner * (1 - lead) + 0.14 * ibis * (1 - lead)) *
+          (1 - unwind) +
         gather * (lead ? 0.565 + 0.14 * runner + 0.093 * kite : 0.135 + 0.22 * kite + 0.036 * runner) +
-        reach * (lead ? 0.075 : 0.31)
+        reach * free * (lead ? 0.038 : 0.241)
       const swing = trailing * (1 - lead * (1 - free) * buoyant * (0.39 + 0.61 * act.kick))
       const fx = mix(x * cy + z * sy, trailX, swing) + jumpX
       const fz = mix(z * cy - x * sy, trailZ, swing) + jumpZ
-      const fy = mix(l.foot.y - p.y + 0.04, trailY, swing) + jumpY + free * wall * (0.078 + 0.047 * sign)
-      if (surf > 0) {
+      const fy =
+        mix(l.foot.y - p.y + 0.04, trailY, swing) +
+        jumpY +
+        free * p.airborneBlend * wall * (0.059 + 0.028 * sign)
+      const shoe = surf * smooth(0, 0.614, p.clearance)
+      if (shoe > 0) {
         const skate = k ? 0.03 : 0.189 + 0.151 * ibis
-        l.ankle3.set(mix(fx, sign * 0.141, surf), mix(fy, skate, surf), mix(fz, k ? -0.212 : 0.58, surf))
+        l.ankle3.set(mix(fx, sign * 0.141, shoe), mix(fy, skate, shoe), mix(fz, k ? -0.212 : 0.58, shoe))
       } else l.ankle3.set(fx, fy, fz)
       if (emerge > 0) {
         // The opposite knee drives forward while the released foot
@@ -413,9 +481,9 @@ export class Rig {
       }
       // Let the outside leg swing through. The planted sole stays
       // close to the surface and under the opposite pressing hand.
-      if (plant > 0 && !p.grounded) {
+      if (plant > 0.0001 && !p.grounded) {
         const a = l.ankle3
-        const pinch = plant * smooth(-0.2, 0.25, sign * (palmX + 0.12))
+        const pinch = plant * smooth(0, 0.35, p.airborneBlend) * smooth(-0.2, 0.25, sign * (palmX + 0.12))
         a.x = mix(a.x, 0.115 * sign + 0.02 * palmX, pinch)
         a.z = mix(a.z, 0.062 * palmZ, pinch)
         a.y = mix(a.y, 0.415, pinch)
@@ -447,7 +515,8 @@ export class Rig {
       race * (0.286 + 0.218 * runner + 0.096 * kite) +
       0.23 * run +
       0.33 * tuck +
-      0.17 * reach +
+      jump * (0.176 * runner - 0.139 * ibis - 0.228 * unwind) +
+      (0.14 + 0.126 * runner - 0.054 * ibis) * reach +
       act.drop -
       0.24 * emerge +
       flightTip * glide * (1 - p.immersion) +
@@ -503,21 +572,32 @@ export class Rig {
       const a = l.ankle3
       const axis = this.delta.set(a.x - hipX, a.y + 0.058 - hipY, a.z - hipZ)
       let length = axis.length()
-      if (length > legReach) {
-        axis.multiplyScalar(legReach / length)
-        length = legReach
+      const limit = legReach - 0.013 * trailing
+      if (length > limit) {
+        axis.multiplyScalar(limit / length)
+        length = limit
         a.set(hipX + axis.x, hipY + axis.y - 0.058, hipZ + axis.z)
       }
-      const legPitch = mix(rise, swimTip, p.immersion)
+      const legPitch = mix(rise, swimTip, p.immersion) * (1 - emerge)
       l.hip3.set(hipX, hipY, hipZ)
       l.socket3.set(a.x, a.y + 0.058, a.z)
       // Two bone knee with a forward, slightly outward bending plane.
       axis.multiplyScalar(1 / Math.max(0.001, length))
+      const shinSin = Math.sin(legPitch * trailing),
+        shinCos = Math.cos(legPitch * trailing)
+      const splay = side * (0.33 + 0.36 * sprint) * (1 - 0.86 * trailing) + 0.22 * bend
+      const arcOffset =
+        (splay * axis.x - shinSin * axis.y - shinCos * axis.z) /
+        Math.max(0.001, 1 - shinCos * axis.y + shinSin * axis.z)
       const hinge = l.knee3.set(
-        side * (0.33 + 0.36 * sprint) * (1 - 0.86 * trailing) + 0.22 * bend,
-        0.02 - trailing * Math.sin(legPitch),
-        mix(-1, -Math.cos(legPitch), trailing),
+        splay - arcOffset * axis.x,
+        -shinSin - arcOffset * (axis.y - shinCos),
+        -shinCos - arcOffset * (axis.z + shinSin),
       )
+      if (this.nearRock) {
+        this.floor.guard(hinge, l.hip3, l.socket3, 0.071, side)
+        this.pier.guard(hinge, l.hip3, l.socket3, 0.071, side)
+      }
       hinge.addScaledVector(axis, -hinge.dot(axis)).normalize()
       hinge.multiplyScalar(Math.sqrt(legSegment ** 2 - 0.25 * length * length))
       const knee = hinge
@@ -554,7 +634,8 @@ export class Rig {
               0.049 * rest +
               hold * (0.09 * runner - 0.07 * ibis) +
               0.018 * sn +
-              0.15 * tuck +
+              0.15 * tuck -
+              jump * (0.253 * runner + 0.115 * ibis) * (1 - unwind) +
               race * (0.096 * ibis - 0.207 * runner) -
               0.14 * p.carveLoad -
               act.windup),
@@ -578,7 +659,7 @@ export class Rig {
         (0.223 + 0.137 * ibis) * sprint -
         0.149 * blade +
         (0.329 + 0.162 * runner) * outside +
-        0.378 * reach +
+        (0.367 + 0.148 * ibis - 0.17 * runner) * reach +
         0.156 * tuck +
         0.067 * inside -
         0.103 * tucked +
@@ -646,6 +727,22 @@ export class Rig {
         )
         hand.z = mix(hand.z, shoulder.z - 0.069 - (0.427 + 0.066 * ibis - 0.146 * kite) * beat, pump)
       }
+      // In thin air the arms describe the passage over the apex. A
+      // sprinter's counter-swing opens into a split reach, Ibis draws a
+      // slow arc with the free wrist and Kite loads the folded corners.
+      if (jump > 0) {
+        const outward = 0.141 + 0.321 * ibis + 0.118 * kite
+        const reach = outward + unwind * (0.432 - 0.26 * ibis - 0.219 * kite)
+        const lunge = runner * (1 - k)
+        const high = ibis * k
+        const along = side * (0.56 - 0.162 * runner - 0.144 * kite) - 0.076 * high
+        const sweep = mix(along, 0.184 * side + 0.124, unwind)
+        const lift = 0.108 - 0.416 * kite + high * 0.268 + (lunge - k) * 0.147 - 0.056 * lunge
+        const release = -0.092 + 0.197 * side - 0.274 * kite + 0.125 * runner
+        hand.x = mix(hand.x, shoulder.x + side * reach, jump)
+        hand.y = mix(hand.y, shoulder.y + mix(lift, release, unwind), jump)
+        hand.z = mix(hand.z, shoulder.z + sweep, jump)
+      }
       // Sirocco drives a leading shoulder through the air. Ibis
       // extends a balancing sleeve; Kite gathers both cuffs behind.
       if (race > 0) {
@@ -677,7 +774,11 @@ export class Rig {
       }
       if (swim > 0) {
         const extension = 0.694 - 1.26 * act.pull
-        const reach = 0.061 + 0.67 * act.sweep + 0.14 * act.pull
+        // The hand passes outside the shoulder on recovery. A straight
+        // interpolation from the hip to overhead collapses the arm to
+        // zero length halfway through and flips the elbow.
+        const recover = 1 - smooth(0.02, 0.552, Math.abs(extension))
+        const reach = 0.061 + 0.56 * act.sweep + 0.14 * act.pull + 0.284 * recover
         hand.x = mix(hand.x, neck.x + side * reach, swim)
         hand.y = mix(hand.y, shoulder.y + extension * Math.cos(swimTip) - 0.23 * act.sweep, swim)
         hand.z = mix(hand.z, shoulder.z - extension * Math.sin(swimTip), swim)
@@ -702,12 +803,31 @@ export class Rig {
         hand.y = mix(hand.y, shoulder.y + 0.08 - 0.63 * edge + 0.088 * ibis, surf)
         hand.z = mix(hand.z, shoulder.z + 0.179 - 0.471 * edge, surf)
       }
-      hand.z -= 0.19 * recovery
-      if (plant > 0) {
-        const press = plant * smooth(-0.22, 0.18, -side * (palmX + 0.12))
-        hand.x = mix(hand.x, side * 0.19 * palmZ * palmZ, press)
-        hand.z = mix(hand.z, -0.113 * palmX * palmX, press)
-        hand.y = mix(hand.y, shoulder.y + 0.202, press)
+      // The outside arm stays high while the forward shoulder absorbs
+      // the drop. Keep the second hand trailing through the first edge.
+      hand.z -= 0.092 * recovery
+      if (reach > 0) {
+        const anticipate = reach * (1 - wall)
+        hand.z += anticipate * (side * (0.35 + 0.197 * runner) - 0.054)
+        hand.y += anticipate * (0.134 * ibis + side * (0.177 + 0.135 * runner))
+      }
+      // A swimmer against a shelf opens the palms before contact,
+      // with the elbows free of the rock on either side of the chest.
+      if (swim > 0 && wall > 0) {
+        const stop = smooth(0.04, 0.44, swim) * wall
+        hand.x = mix(hand.x, shoulder.x + side * 0.37, stop)
+        hand.y = mix(hand.y, shoulder.y + 0.14, stop)
+        hand.z = mix(hand.z, shoulder.z - 0.345, stop)
+      }
+      if (plant > 0.0001) {
+        const press =
+          smooth(0, 1, plant) * smooth(-0.22, 0.18, -side * (palmX + 0.12)) * smooth(-0.72, 0, palmZ)
+        // Reach along the wall with a bent arm. The hand passes in
+        // front of the shoulder as the body pushes back into space.
+        const sweep = 4 * press * (1 - press)
+        hand.x = mix(hand.x, side * 0.326 * clamp(palmZ), press)
+        hand.z = mix(hand.z, -0.33 * palmX * palmX, press) - 0.14 * sweep
+        hand.y = mix(hand.y, shoulder.y + 0.245, press)
       }
       // Keep the wrist pin inside arm's reach even at full extension.
       // Bend two equal bones into a plane behind the upper arm. Bias the
@@ -756,11 +876,45 @@ export class Rig {
       const elbowDistance = clamp(0.5 * (extension - (palm * (0.712 + palm)) / extension), -0.356, 0.356)
       axis.multiplyScalar(1 / reach3)
       if (reach3 > extension) hand.copy(shoulder).addScaledVector(axis, extension)
+      // Transport a bend direction from a relaxed, outward-down arm
+      // onto the wrist axis. Projecting one fixed pole fails when the
+      // arm passes through it. The elbow would turn through 180 degrees
+      // between two ticks of a swimming stroke.
+      const outward = side * axis.x
+      let roll =
+        0.36 +
+        0.77 * axis.z -
+        0.36 * outward -
+        0.19 * axis.y -
+        0.67 * spread +
+        0.28 * tucked +
+        0.29 * p.landing -
+        0.32 * run
+      roll = mix(roll, -0.24, plant)
+      roll = mix(roll, 1.35 + 0.26 * axis.z, swim)
+      roll = mix(roll, 1.87, tie)
+      roll = mix(roll, -1.59, hat)
+      const lateralRoll = Math.sin(roll),
+        backRoll = Math.cos(roll)
+      const scale =
+        (lateralRoll * (0.8 * outward + 0.6 * axis.y) + backRoll * axis.z) /
+        Math.max(0.001, 1 + 0.6 * outward - 0.8 * axis.y)
       const elbow = l.elbow3.set(
-        side * (0.33 + 0.59 * tucked + 0.32 * p.landing - 0.152 * run) + 0.987 * hat - 0.19 * tie,
-        -0.19 - 0.92 * spread - 0.22 * outside - 0.71 * run - 1.07 * hat - 1.29 * tie,
-        0.87 - 0.32 * spread - 0.83 * streamline + 0.21 * run - 2.83 * tie - 1.56 * hat,
+        side * 0.8 * lateralRoll - scale * (axis.x + 0.6 * side),
+        0.6 * lateralRoll - scale * (axis.y - 0.8),
+        backRoll - scale * axis.z,
       )
+      if (this.nearRock) {
+        this.floor.guard(elbow, shoulder, hand, 0.109, 0)
+        if (plant > 0) {
+          // A palm against the rock points the elbow back and down,
+          // keeping it on the outside of the wall through the push.
+          elbow.x = mix(elbow.x, 0.83 * palmX + 0.21 * side, plant)
+          elbow.y = mix(elbow.y, -1.17, plant)
+          elbow.z = mix(elbow.z, 0.57 * palmZ + 0.27, plant)
+        }
+        this.pier.guard(elbow, shoulder, hand, 0.061, 0)
+      }
       elbow
         .addScaledVector(axis, -elbow.dot(axis))
         .normalize()

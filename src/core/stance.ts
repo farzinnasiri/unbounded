@@ -14,7 +14,8 @@ const RUN_SUPPORT = 0.134
 // must not suddenly select the sprint pose for a standing hop.
 export function strideSpeed(p: Pose, n: V3) {
   const uphill = -(p.vx * n.x + p.vz * n.z) / Math.max(0.45, n.y)
-  return hypot(p.vx, p.vz, uphill)
+  const pace = hypot(p.vx, p.vz, uphill * (1 - p.airborneBlend))
+  return mix(pace, p.takeoff, smooth(0.312, 0.45, p.kick))
 }
 
 export function gaitLength(run: number) {
@@ -43,11 +44,20 @@ export function skin(w: Environment, x: number, z: number, fromY?: number) {
 // Clearance is vertical. Near a steep face the space available to the
 // shoulders is its projection onto the surface normal. Bring the hands in
 // ahead of impact, then let the wing open as the body moves away again.
-export function wallFold(p: Pose, n: V3) {
+// The tangent of a sharp ledge far below the player can intersect
+// the body even when the rock ends tens of metres lower. Check where
+// that face actually goes before treating it as a nearby obstruction.
+export function faceGap(world: Environment, p: Pose, n: V3, clearance = p.clearance) {
+  const gap = clearance * n.y
+  if (clearance <= 3 || gap >= 8 || n.y > 0.61) return gap
+  const reach = clamp(1.48 * gap + 0.51, 1.63, 6.9)
+  const lip = world.height(p.x - reach * n.x, p.z - reach * n.z)
+  return gap + Math.max(0, p.y - lip - 2) * 0.44 * smooth(3, 5, clearance)
+}
+export function wallFold(p: Pose, n: V3, gap = p.clearance * n.y) {
   if (n.y >= 0.82) return 0
-  const gap = p.clearance * n.y
   const closing = -(p.vx * n.x + p.vy * n.y + p.vz * n.z)
-  const reach = 1.38 + clamp(0.105 * closing, 0, 1.8)
+  const reach = 1.38 + clamp(0.134 * closing, 0, 5.2)
   return smooth(0.82, 0.31, n.y) * smooth(reach, 0.19, gap)
 }
 
@@ -106,8 +116,10 @@ export function setFeet(w: Environment, p: Pose, n: V3, left: Print, right: Prin
     const out = Math.max(0, -sign * weight)
     const free = smooth(-0.18, 0.92, -sign * recovery)
     const sweep = blade * free
-    const spread = 0.118 + (0.109 - 0.045 * fold) * curve + 0.262 * out + 0.124 * edge
-    const stagger = 0.021 + 0.32 * curve + 0.126 * atRest + 0.107 * Math.abs(weight)
+    const lead = p.touchdown * (1 - fold) * (1 - curve) * (1 - run)
+    const spread = 0.047 * lead + 0.118 + (0.109 - 0.045 * fold) * curve + 0.262 * out + 0.124 * edge
+    const stagger =
+      0.021 + 0.315 * lead + 0.32 * curve + 0.126 * atRest * (1 - lead) + 0.107 * Math.abs(weight)
     const lateral =
       sign * (spread - 0.119 * blade + sweep * (0.233 - 0.127 * sign * cos(p.stride))) -
       0.024 * curve +

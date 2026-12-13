@@ -73,7 +73,8 @@ export class Mantle {
     const swim = act.swim
     const ibis = 1 - kite - runner
     const hang =
-      (act.fall * (0.53 - 0.43 * wing) -
+      (r.jump * (0.029 + 0.032 * kite + 0.118 * r.unwind) +
+        act.fall * (0.53 - 0.43 * wing) -
         act.recovery * 0.37 -
         act.push * 0.21 -
         act.emerge * 0.29 +
@@ -94,6 +95,7 @@ export class Mantle {
     // momentum stays behind the traveler when the edge changes.
     const draw =
       -0.035 -
+      r.jump * (0.17 + 0.18 * runner + 0.11 * ibis) * (1 - 0.67 * r.unwind) -
       race * (0.21 * runner + 0.148 * ibis) -
       0.215 * runner -
       0.063 * ibis +
@@ -124,6 +126,7 @@ export class Mantle {
       const fall = smooth(0.0, 0.48, t)
       const width =
         0.245 +
+        r.jump * (0.079 + 0.144 * ibis - 0.159 * kite) * t +
         0.144 * fall +
         0.224 * kite * t +
         0.076 * runner * h +

@@ -6,7 +6,7 @@ import type { V3 } from './math'
 import type { Surface } from './surface'
 import type { Pose } from './sim'
 import type { Environment } from './world'
-import { print, setFeet, skin, wallFold } from './stance'
+import { print, setFeet, skin, wallFold, faceGap } from './stance'
 
 // Traversal history lives in simulation time. A replay, a 30 Hz render and
 // a 120 Hz screen leave the same track. No object is created on a tick.
@@ -93,7 +93,7 @@ export class Trace {
     const before = this.count ? this.ago(0).tune : p.tune
     s.tune = p.tune
     s.retune = smooth(0.0007, 0.021, Math.abs(p.tune - before))
-    s.folded = wallFold(p, normal)
+    s.folded = Math.max(p.guard, wallFold(p, normal, faceGap(world, p, normal)))
     const unfurled = 1 - s.folded
     s.fabric = p.airborneBlend * p.spread * unfurled
     this.head = (this.head + 1) % HISTORY
