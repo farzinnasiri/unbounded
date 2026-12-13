@@ -64,10 +64,14 @@ export function faultBlock(
     j = Math.floor(z)
   const h = cell(seed + 197, i, j)
   const yieldAt = (h & 255) / 255
-  if (yieldAt > 0.73) return base
+  // Hard beds under compression resist planing. They can shear
+  // into several narrow stacks above the more erodible basin.
+  const slip = (h >>> 24) / 255
+  const stack = smooth(0.46, 0.79, hardness) * smooth(0.63, 0.29, age) * smooth(0.12, 0.39, slip)
+  const exposed = 0.73 + 0.236 * stack
+  if (yieldAt > exposed) return base
   const rate = ((h >>> 8) & 255) / 255
   const angle = ((h >>> 16) & 255) / 255 - 0.5
-  const slip = (h >>> 24) / 255
   const dx = x - i - 0.5,
     dz = z - j - 0.5
   const edge = Math.max(Math.abs(dx), Math.abs(dz))
@@ -78,11 +82,13 @@ export function faultBlock(
   const b = h & 1 ? cross : -long
   const along = a - 0.09 * angle
   const fracture = b + 0.037 * flute - 0.093 * angle + 0.018 * grain * (1 - age)
-  const width = 0.043 + 0.129 * slip
-  const extent = 0.245 + 0.123 * rate
+  const width = 0.043 + 0.129 * slip + stack * (0.024 + 0.026 * flute)
+  const extent = 0.245 + 0.123 * rate + 0.032 * stack
   const end = Math.abs(along) - extent
   const side = Math.abs(fracture) - width
-  const distance = Math.max(end, side, 0.68 * (end + side + 0.052))
+  const plane = Math.max(end, side, 0.68 * (end + side + 0.052))
+  const joint = Math.abs(b - 0.52 * a + 0.21 * angle + 0.018 * grain - 0.094)
+  const distance = Math.max(plane, -0.162 + stack * (0.12 + 0.079 * rate) - joint)
   if (distance >= 0.157) return base
   const crossing = Math.abs(a + 0.48 * b - 0.223 * angle - 0.015 * flute)
   const notch = smooth(0.008 + 0.036 * rate, 0.049 + 0.045 * rate, crossing)
@@ -94,11 +100,14 @@ export function faultBlock(
   const upper = smooth(-0.015, -0.029, distance + 0.014 * flute)
   const layer = 0.16 * skirt + 0.19 * stair + 0.54 * cap + 0.11 * upper
   const pitch = 0.87 * along * (rate - 0.45) + 0.11 * b
-  const lift = (0.41 + rate * 0.87 + 0.28 * hardness + pitch + 0.029 * flute + 0.007 * grain) * layer
-  const root = stress * smooth(0.73, 0.41, yieldAt) * smooth(0.477, 0.35, edge)
+  const displacement = stack * (0.6 + 0.89 * slip + 0.37 * angle)
+  const lift =
+    (0.41 + rate * 0.87 + 0.28 * hardness + displacement + pitch + 0.029 * flute + 0.007 * grain) * layer
+  const root = stress * smooth(exposed, exposed - 0.32, yieldAt) * smooth(0.477, 0.35, edge)
   // Move the entire section, including its submerged foot. A fault
   // meeting a pre-existing summit cannot erode that summit away.
   const rock = lift * (1 - 0.98 * split)
-  const blend = root * skirt * (1 - 0.64 * split) * smooth(0, 0.104 + 0.17 * age, base - datum)
+  const blend =
+    root * skirt * (1 - 0.64 * split) * smooth(0, 0.104 + 0.17 * age - 0.07 * stack, base - datum)
   return mix(base, Math.max(base, rock), blend)
 }

@@ -88,10 +88,12 @@ fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,gr
  let uv=vec2f(.566*offset.x+.237*offset.y,.566*offset.y-.237*offset.x);
  let h=wordAt(vec2i(floor(uv)),seed+197u);
  let yieldAt=f32(h&255u)/255.;
- if(yieldAt>.73){return base;}
+ let slip=f32(h>>24u)/255.;
+ let stack=smoothstep(.46,.79,hardness)*(1.-smoothstep(.29,.63,age))*smoothstep(.12,.39,slip);
+ let exposed=.73+.236*stack;
+ if(yieldAt>exposed){return base;}
  let rate=f32((h>>8u)&255u)/255.;
  let angle=f32((h>>16u)&255u)/255.-.5;
- let slip=f32(h>>24u)/255.;
  let d=fract(uv)-.5;
  let edge=max(abs(d.x),abs(d.y));
  if(edge>.477){return base;}
@@ -101,9 +103,11 @@ fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,gr
  let b=select(-strike,normal,(h&1u)!=0u);
  let along=a-.09*angle;
  let fracture=b+.037*flute-.093*angle+.018*grain*(1.-age);
- let end=abs(along)-(.245+.123*rate);
- let side=abs(fracture)-(.043+.129*slip);
- let dist=max(max(end,side),.68*(end+side+.052));
+ let end=abs(along)-(.245+.123*rate+.032*stack);
+ let side=abs(fracture)-(.043+.129*slip+stack*(.024+.026*flute));
+ let plane=max(max(end,side),.68*(end+side+.052));
+ let joint=abs(b-.52*a+.21*angle+.018*grain-.094);
+ let dist=max(plane,-.162+stack*(.12+.079*rate)-joint);
  if(dist>=.157){return base;}
  let crossing=abs(a+.48*b-.223*angle-.015*flute);
  let notch=smoothstep(.008+.036*rate,.049+.045*rate,crossing);
@@ -115,10 +119,11 @@ fn faultBlock(offset:vec2f,seed:u32,stress:f32,hardness:f32,age:f32,flute:f32,gr
  let upper=1.-smoothstep(-.029,-.015,dist+.014*flute);
  let layer=.16*skirt+.19*stair+.54*cap+.11*upper;
  let pitch=.87*along*(rate-.45)+.11*b;
- let lift=(.41+rate*.87+.28*hardness+pitch+.029*flute+.007*grain)*layer;
- let root=stress*(1.-smoothstep(.41,.73,yieldAt))*(1.-smoothstep(.35,.477,edge));
+ let displacement=stack*(.6+.89*slip+.37*angle);
+ let lift=(.41+rate*.87+.28*hardness+displacement+pitch+.029*flute+.007*grain)*layer;
+ let root=stress*(1.-smoothstep(exposed-.32,exposed,yieldAt))*(1.-smoothstep(.35,.477,edge));
  let rock=lift*(1.-.98*split);
- let blend=root*skirt*(1.-.64*split)*smoothstep(0.,.104+.17*age,base-datum);
+ let blend=root*skirt*(1.-.64*split)*smoothstep(0.,.104+.17*age-.07*stack,base-datum);
  return mix(base,max(base,rock),blend);
 }
 // Keep the bevel, submerged heel and freeboard in sync with World.shelf.
