@@ -1046,7 +1046,40 @@ try {
   else if (mode === 'links') await testLinks()
   else if (mode === 'discover') await discoveries()
   else if (mode === 'journey') await journey()
-  else if (mode === 'traverse') {
+  else if (mode === 'floes') {
+    await api('pause')
+    await api('options', { traveler: 'ibis', quality: 'ultra', resolution: 1, adaptive: false })
+    const codes = (process.env.QA_CODES ?? '1844,7882,15727,28062,36545').split(',').map(Number)
+    const frames = (process.env.QA_FRAMES ?? '0,185,425,680,1030').split(',').map(Number)
+    const trials = []
+    for (const code of codes) {
+      await api('discover', code)
+      await api('pause')
+      await api('reset')
+      const w = new World(synthesize(code))
+      const results = []
+      let last = 0
+      for (const tick of frames) {
+        const {
+          pose: p,
+          surface,
+          recoveries,
+        } = await api('advance', tick - last, { drive: 1, tune: 0.57 })
+        last = tick
+        assert.equal(recoveries, 0)
+        results.push([tick, +(p.y - w.sea).toFixed(2), +p.planing.toFixed(2), surface.material])
+        await snapshot(String(code) + '-' + String(tick).padStart(4, '0'))
+      }
+      const gpu = await api('compareTerrain')
+      console.log(code, JSON.stringify(results), JSON.stringify(gpu))
+      assert.ok(
+        gpu.count > 5000 && gpu.max < 0.16 && gpu.near < 0.03,
+        'Terrain diverged from collision on a shelf',
+      )
+      trials.push({ code, results, gpu })
+    }
+    await json('measurements', trials)
+  } else if (mode === 'traverse') {
     // Visit the difficult contacts at phone scale using real game inputs.
     await api('pause')
     await api('options', { traveler: 'sirocco', quality: 'ultra', resolution: 1, adaptive: false })

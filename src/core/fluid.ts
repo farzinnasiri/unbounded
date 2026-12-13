@@ -11,6 +11,12 @@ export function liquidLevel(s: Signature) {
   const cooling = 1 - smooth(0.34, 0.94, s.geothermal)
   return s.tide * solvent * cooling
 }
+// Ice forms from the fresh precipitate where saline water can remain
+// liquid below it. A hot spring or a frozen-out basin has no free floes.
+export function iceCover(s: Signature, level = liquidLevel(s)) {
+  return smooth(0.25, -3.6, s.temperature) * smooth(0.35, 0.84, s.precipitation) * smooth(2, 9, level)
+}
+
 export function immersed(level: number, y: number) {
   return level > 0 ? smooth(0.045, 1.61, level - y) : 0
 }

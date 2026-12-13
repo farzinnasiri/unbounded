@@ -71,7 +71,7 @@ export class Landscape {
     this.scene.add(this.littoral.mesh)
     this.passage = new Passage(world, m)
     if (world.sea > 0.01) {
-      this.ocean = new Ocean(m)
+      this.ocean = new Ocean(m, world.mirror ? this.reflection.texture : undefined)
       this.scene.add(this.ocean.mesh)
     }
     if (world.streams) {
@@ -162,10 +162,17 @@ export class Landscape {
       const virtual = this.virtual
       virtual.copy(c)
       virtual.position.reflect(axis)
+      virtual.position.y += 2 * this.world.sea
       c.getWorldDirection(forward)
       virtual.up.set(0, 1, 0).applyQuaternion(c.quaternion).reflect(axis).negate()
       virtual.lookAt(forward.reflect(axis).add(virtual.position))
       virtual.updateMatrixWorld()
+    }
+    if (this.ocean) {
+      this.ocean.mesh.visible = !enabled
+      // The reflection camera is below the water plane but its rays
+      // travel through air. Exclude the water from this pass.
+      m.media.value.x = enabled ? -this.world.sea : this.world.sea
     }
     if (this.overlay) this.overlay.mesh.visible = !enabled && this.debugging
     this.passage.root.visible = !enabled
@@ -206,7 +213,11 @@ export class Landscape {
     this.arches?.shadow?.draw(renderer)
     timer?.stage('Tracks')
     this.impressions.draw(renderer)
-    if (this.world.mirror && (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)) {
+    if (
+      this.world.mirror &&
+      this.camera.lens.position.y > this.world.sea &&
+      (force || !this.mirrored || o.quality === 'ultra' || frame % 2 === 0)
+    ) {
       this.mirror(true)
       renderer.setRenderTarget(this.reflection)
       try {

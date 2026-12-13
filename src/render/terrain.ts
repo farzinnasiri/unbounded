@@ -243,7 +243,7 @@ export class Terrain {
     )
     // Include the mirrored frustum as well. A conservative vertical bound
     // avoids a GPU readback in the frame loop and never clips a new peak.
-    const high = this.world.heightScale * 3.4 + 1
+    const high = Math.max(this.world.heightScale * 3.4 + 1, this.world.sea + 2)
     const low = this.world.mirror ? -high : 0
     for (const p of this.lookup.values()) {
       const w = p.step * CELLS

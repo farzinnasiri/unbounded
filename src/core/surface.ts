@@ -19,7 +19,16 @@ export function substance(m: Surface) {
 // deposited from fresh precipitation. It sticks in sheltered hollows
 // and is scoured from exposed slopes. Wind points downwind.
 // These coefficients also appear in surfacePhase in the terrain shader.
-export function classify(s: Signature, bed: number, n: V3, sun: V3, axis: V3, out: Surface) {
+export function classify(
+  s: Signature,
+  bed: number,
+  n: V3,
+  sun: V3,
+  axis: V3,
+  out: Surface,
+  pack = 0,
+  level = 0,
+) {
   const alt = Math.max(0, bed)
   const temp = s.temperature - 0.053 * alt + 2.8 * dot(n, sun) - 1.4
   const heat = smooth(0.34, 0.94, s.geothermal)
@@ -35,6 +44,13 @@ export function classify(s: Signature, bed: number, n: V3, sun: V3, axis: V3, ou
   out.brine = wet * (1 - frozen)
   out.powder = (1 - pool) * snow * hold * smooth(0.036, 1.25, alt)
   out.ice = wet * frozen + (1 - pool) * snow * (1 - hold) * smooth(0.37, 0.68, n.y) * 0.86
+  if (pack > 0) {
+    // Freshwater ice is exposed on the lids and lips. The wind-
+    // sheltered upper shelves retain a cap of resisting powder.
+    const cap = pack * smooth(-0.7, 0.28, bed - level) * (1 - smooth(1.51, 2.4, bed - level))
+    out.ice = mix(out.ice, 1, cap)
+    out.powder *= 1 - cap
+  }
   out.stone = clamp(1 - out.brine - out.powder - out.ice - out.melt)
   // Powder resists displacement, but lets the edge bite. Glassy ice
   // has weak lateral purchase. A hot viscous film damps sideways skid.

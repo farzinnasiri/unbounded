@@ -2,7 +2,7 @@ import { cos, sin, exp, positivePower } from './numeric'
 import { optics } from './optics'
 import { ArchField } from './arches'
 import { uplift } from './province'
-import { liquidLevel } from './fluid'
+import { iceCover, liquidLevel } from './fluid'
 import { classify, surface, type Surface } from './surface'
 import { type Signature, signature } from './config'
 import { PI, TAU, type V3, cell, clamp, mix, random, set, smooth, unit, v3 } from './math'
@@ -42,6 +42,7 @@ export class World implements Environment {
   readonly daylight: number
   readonly wing: number
   readonly glacial: number
+  readonly pack: number
   readonly mirror: boolean
   readonly sea: number
   readonly streams: boolean
@@ -75,7 +76,10 @@ export class World implements Environment {
     )
     if (s.undercut > 0 && s.relief > 8) this.arches = new ArchField(this)
     this.sea = liquidLevel(s)
-    this.mirror = this.sea <= 0.01 && s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83
+    this.pack = iceCover(s, this.sea)
+    this.mirror =
+      this.pack > 0.27 ||
+      (this.sea <= 0.01 && s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83)
     this.streams = s.density * s.lift > 0.48 && s.wind + s.convection > 1
     // Warmth, moisture and atmospheric shelter let grasses colonise
     // exposed dry sediment. The same envelope colours distant swales.
@@ -144,6 +148,50 @@ export class World implements Environment {
     return bed + rock * (Math.max(0, cap - Math.max(0, bed)) + 0.037 * ridge)
   }
 
+  // Wind shears a broken layer of compacted snow over a saline basin.
+  // Take the union of chipped, variably tilted plates. A plate falls off
+  // completely before it can leave the 3x3 neighbourhood. The field flares
+  // underwater to form sloping launch ramps between the steeper break faces.
+  private shelf(x: number, z: number, bed: number, flute: number, fine: number, region: number) {
+    const pack = this.pack
+    if (!pack || bed >= this.sea + 2) return bed
+    const a = this.air
+    const scale = 43 + this.spec.wavelength * 0.076
+    const u = ((x * a.x + z * a.z) * 0.89) / scale + 0.094 * flute + 0.067 * fine
+    const v = ((z * a.x - x * a.z) * 1.21) / scale + 0.24 * region - 0.058 * fine
+    const i = Math.floor(u),
+      j = Math.floor(v)
+    let side = -10
+    for (let dz = -1; dz <= 1; dz++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const h = cell(this.spec.seed + 173, i + dx, j + dz)
+        const px = u - i - dx - 0.245 - (0.51 * (h & 255)) / 255
+        const pz = v - j - dz - 0.245 - (0.51 * ((h >>> 8) & 255)) / 255
+        const axis = ((h >>> 16) & 255) / 255 - 0.5
+        const radius = 0.145 + (0.419 * (h >>> 24)) / 255
+        const ax = Math.abs(px + 0.63 * axis * pz),
+          az = Math.abs(pz - 0.63 * axis * px)
+        const cut = Math.max(ax, az, 0.69 * (ax + az), Math.abs(0.87 * px - 0.58 * pz) - 0.055)
+        side = Math.max(side, radius - cut)
+      }
+    const edge =
+      (side -
+        0.187 * (1 - pack) -
+        0.76 * (1 - smooth(0, 0.35, pack)) +
+        0.051 * flute +
+        0.087 * region +
+        0.008 * fine) *
+      scale
+    if (edge <= -6.1) return bed
+    const lip = smooth(-0.59, 0.66, flute + 0.46 * fine)
+    const cap = (0.33 + 1.1 * lip + 0.068 * fine + 0.083 * region) * (0.4 + 0.6 * pack)
+    const face = smooth(-1.59 + 0.99 * lip, 1.53 - 0.94 * lip, edge)
+    const base = smooth(-6.1, -0.53, edge)
+    const heel = 1 - smooth(-0.53, 1.69, edge)
+    const height = face * cap - 0.74 * heel
+    return Math.max(bed, mix(bed, this.sea + height, base))
+  }
+
   // Signed bed elevation also feeds salinity and wetness in the material.
   bed(x: number, z: number) {
     const s = this.spec,
@@ -165,7 +213,15 @@ export class World implements Environment {
     const rough = (1 - s.erosion) * (0.137 * fluting + 0.047 * fine)
     const province = s.uplift === 0 ? 0 : uplift(a, b, s.uplift, s.geothermal, s.seed, fluting, s.erosion)
     const raw = p + 0.42 * long - s.basin + rough + province
-    if (raw <= 0) return this.heightScale * this.remnant(u, v, raw, fluting, fine, raw * 0.45)
+    if (raw <= 0)
+      return this.shelf(
+        x,
+        z,
+        this.heightScale * this.remnant(u, v, raw, fluting, fine, raw * 0.45),
+        fluting,
+        fine,
+        long,
+      )
     const bank = (raw * raw) / (0.44 + raw)
     const stratum = smooth(0.17, 0.57, raw)
     // Alternating beds of soluble sediment and resistant limestone. A
@@ -189,10 +245,10 @@ export class World implements Environment {
     // Exposed peaks abrade fastest. A resistant surface wears toward
     // a broad table with a gently undulating cap above fluted walls.
     const tip = Math.max(0, strata - 1.12)
-    return (
+    const bed =
       this.heightScale *
       this.remnant(u, v, raw, fluting, fine, strata - (s.hardness * tip * tip) / (0.18 + tip))
-    )
+    return this.shelf(x, z, bed, fluting, fine, long)
   }
 
   // With no reference altitude this is the continuous bed sampled by
@@ -221,7 +277,7 @@ export class World implements Environment {
     const c = fromY === undefined ? undefined : this.arches?.column(x, z)
     let bed = this.bed(x, z)
     if (c && fromY! >= c.center && fromY! >= c.top - 1) bed = Math.max(bed, c.top)
-    return classify(this.spec, bed, n, this.sun, this.air, out)
+    return classify(this.spec, bed, n, this.sun, this.air, out, this.pack, this.sea)
   }
   grip(x: number, z: number, n: V3) {
     return this.surfaceAt(x, z, n, this.ground).grip
@@ -331,7 +387,8 @@ export class World implements Environment {
     let best = -Infinity,
       result = { x: 0, y: this.height(0, 0), z: 0, yaw: 0 }
     const air = this.wing > 0.5
-    const submerged = this.sea > 4
+    const pack = this.pack > 0.4
+    const submerged = this.sea > 4 && !pack
     // A cold mountain above a still-liquid pan offers a better
     // introduction to powder than the ice that may lie below it.
     const powder =
@@ -352,11 +409,13 @@ export class World implements Environment {
       const y = this.height(x, z)
       this.normal(x, z, n)
       if (
-        submerged
-          ? this.sea - y < 3.75 || n.y < 0.59
-          : powder
-            ? n.y < 0.959
-            : n.y < (air ? 0.984 : 0.972) || (!air && y > 1)
+        pack
+          ? y < this.sea + 0.26 || y > this.sea + 1.8 || n.y < 0.995
+          : submerged
+            ? this.sea - y < 3.75 || n.y < 0.59
+            : powder
+              ? n.y < 0.959
+              : n.y < (air ? 0.984 : 0.972) || (!air && y > 1)
       )
         continue
       if (this.arches?.contains(x, y, z, 4)) continue
@@ -370,7 +429,44 @@ export class World implements Environment {
           right = sample(105, 63),
           front = sample(125)
         let score = 0
-        if (submerged) {
+        if (pack) {
+          // Favour a dry run into a channel, open water in the sun,
+          // and distant walls. This ranks spawn points, never routes.
+          const h = this.sea
+          const corridor = Math.min(h - sample(35), h - sample(48), h - sample(64))
+          const opening = Math.min(h - sample(27), h - sample(54))
+          const mountains = Math.max(sample(180, -68), sample(180, 68), left, right)
+          const light =
+            (fx * this.sun.x + fz * this.sun.z) / Math.max(0.001, Math.sqrt(1 - this.sun.y * this.sun.y))
+          let sky = 1
+          // Keep the sun in the view rather than just aiming its way.
+          // Trace only promising candidates and stop at the first blocker.
+          if (light > 0.85 && this.sun.y > 0) {
+            for (let d = 19; d < 403; d *= 1.43) {
+              if (this.height(x + d * this.sun.x, z + d * this.sun.z) > y + d * this.sun.y + 1) {
+                sky = 0
+                break
+              }
+            }
+          } else sky = 0
+          const walls = Math.max(sample(77), sample(48), sample(38), sample(22), sample(110))
+          const narrow = Math.max(sample(47, -18), sample(47, 18))
+          const first = Math.min(sample(6), sample(12), sample(19))
+          score =
+            152 * light +
+            51 * sky +
+            Math.min(96, mountains - h) * 0.31 -
+            3 * Math.max(0, walls - h - 4) -
+            7 * Math.max(0, sample(-8) - y) -
+            4 * Math.max(0, front - h - 19) -
+            0.54 * Math.max(0, sample(240) - h - 56) +
+            18 * smooth(-0.5, 2, corridor) +
+            20 * smooth(-0.5, 3, opening) +
+            26 * smooth(-1, 0.11, first - h) +
+            9 * smooth(-1, 0.11, narrow - h) -
+            5 * Math.abs(y - h - 0.66) -
+            4 * Math.max(0, sample(13) - y - 1)
+        } else if (submerged) {
           // Start inside a current, with room for a diving stroke and
           // an unobstructed ascent. Reward underwater headlands nearby.
           const level = this.sea

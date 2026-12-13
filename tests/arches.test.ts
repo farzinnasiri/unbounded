@@ -66,6 +66,35 @@ describe('wind-eroded openings', () => {
         expect(w.normal(p.x, p.z, v3(), top).y).toBeGreaterThan(0)
       }
   })
+  it('uses the same quartic shoulders for a hard cap, its normals and its collision surface', () => {
+    const w = new World(defaults.wind),
+      f = w.arches!
+    let samples = 0
+    for (let i = -6; i <= 6; i++) {
+      const a = f.get(i, 0)
+      if (!a.active || !a.table) continue
+      const k = SECTIONS / 2,
+        z = a.sections[3 * k],
+        r = a.sections[3 * k + 2],
+        center = a.sections[3 * k + 1]
+      for (const depth of [-0.9, -0.6, 0, 0.4, 0.87]) {
+        const p = position(a, z + depth * r * a.ratio, 0, 0)
+        const c = f.column(p.x, p.z)!
+        const height = r * Math.sqrt(Math.sqrt(1 - depth ** 4))
+        expect(c.top).toBeCloseTo(center + height, 7)
+        expect(c.bottom).toBeCloseTo(center - height, 7)
+        const n = c.normal(c.top, v3())
+        const along = n.z * a.ax - n.x * a.az
+        expect(along / n.y).toBeCloseTo(((depth * r) / height) ** 3 / a.ratio, 6)
+        const top = c.top
+        expect(f.gap(p.x, top, p.z, v3())).toBeCloseTo(0, 7)
+        expect(f.contains(p.x, top - 0.0001, p.z)).toBe(true)
+        expect(f.contains(p.x, top + 0.0001, p.z)).toBe(false)
+        samples++
+      }
+    }
+    expect(samples).toBeGreaterThan(5)
+  })
   it('crosses an open channel, lands on its roof, and restores both positions', () => {
     const { world, stone, field } = site()
     const { x, z } = stone

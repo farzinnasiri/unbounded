@@ -42,7 +42,7 @@ fn stitchVertex(v:vec3f,tile:vec4f)->vec3f {
 // Float32 translation of World.bed. Keep the CPU collision evaluator as
 // the reference. The development probe checks this kernel by GPU readback.
 const bedCode = `
-fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec2f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
+fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle:vec2f,ice:vec2f,w0:vec4f,w1:vec4f,w2:vec4f,w3:vec4f,w4:vec4f,w5:vec4f)->f32{
  let wind=law.xy;
  let shear=law.z;
  let warp=law.w;
@@ -62,7 +62,10 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle
  let fine=field2(ab*14.3,seed+6u);
  let weather=1.-erosion;
  let raw=p+.42*region-basin+weather*(.137*fluting+.047*fine)+regional(ab,mantle,seed,fluting,erosion);
- if(raw<=0.){return scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);}
+ if(raw<=0.){
+   let base=scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,raw*.45);
+   return packIce(xz,wind,seed,ice,rock.w,base,fluting,fine,region);
+ }
  let bank=raw*raw/(.44+raw);
  let stratum=smoothstep(.17,.57,raw);
  let fault=field2(vec2f(a*3.1+v*.46,b*2.7),seed+7u)+.21*fluting+.07*fine;
@@ -74,7 +77,41 @@ fn deposit(xz:vec2f,seed:u32,law:vec4f,rock:vec4f,scale:f32,remaining:f32,mantle
    .09*smoothstep(.55,.604,raw+.026*fluting)+.12*smoothstep(.83,1.12,raw);
  let strata=mix(bank,shelf,hardness)+cap*weak+crag;
  let tip=max(0.,strata-1.12);
- return scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
+ let base=scale*resistant(offset,wind,seed,raw,fluting,fine,remaining,strata-hardness*tip*tip/(.18+tip));
+ return packIce(xz,wind,seed,ice,rock.w,base,fluting,fine,region);
+}
+// Keep the bevel, submerged heel and freeboard in sync with World.shelf.
+fn packIce(xz:vec2f,wind:vec2f,seed:u32,ice:vec2f,frequency:f32,bed:f32,flute:f32,fine:f32,region:f32)->f32{
+ let pack=ice.x;
+ let sea=ice.y;
+ if(pack<=0. || bed>=sea+2.){return bed;}
+ let unit=43.+.076/frequency;
+ let u=dot(xz,wind)*.89/unit+.094*flute+.067*fine;
+ let v=dot(xz,vec2f(-wind.y,wind.x))*1.21/unit+.24*region-.058*fine;
+ let uv=vec2f(u,v);
+ let address=vec2i(floor(uv));
+ var side=-10.;
+ for(var dz=-1;dz<=1;dz++){
+  for(var dx=-1;dx<=1;dx++){
+    let shift=vec2i(dx,dz);
+    let h=wordAt(address+shift,seed+173u);
+    let local=fract(uv)-vec2f(shift)-.245-.51*vec2f(f32(h&255u),f32((h>>8u)&255u))/255.;
+    let axis=f32((h>>16u)&255u)/255.-.5;
+    let r=.145+.419*f32(h>>24u)/255.;
+    let ax=abs(local.x+.63*axis*local.y);
+    let az=abs(local.y-.63*axis*local.x);
+    let cut=max(max(ax,az),max(.69*(ax+az),abs(.87*local.x-.58*local.y)-.055));
+    side=max(side,r-cut);
+  }
+ }
+ let edge=(side-.187*(1.-pack)-.76*(1.-smoothstep(.0,.35,pack))+.051*flute+.087*region+.008*fine)*unit;
+ if(edge<=-6.1){return bed;}
+ let lip=smoothstep(-.59,.66,flute+.46*fine);
+ let cap=(.33+1.1*lip+.068*fine+.083*region)*(.4+.6*pack);
+ let face=smoothstep(-1.59+.99*lip,1.53-.94*lip,edge);
+ let base=smoothstep(-6.1,-.53,edge);
+ let heel=1.-smoothstep(-.53,1.69,edge);
+ return max(bed,mix(bed,sea+face*cap-.74*heel,base));
 }
 fn regional(ab:vec2f,laws:vec2f,seed:u32,flute:f32,age:f32)->f32{
  if (laws.x==0.){return 0.;}
@@ -162,10 +199,11 @@ export class HeightAtlas {
     const scale = uniform(w.heightScale)
     const remaining = uniform(w.remnants)
     const mantle = vec2(uniform(s.uplift), uniform(s.geothermal))
+    const ice = vec2(uniform(w.pack), uniform(w.sea))
     const waves = Array.from({ length: 6 }, (_, i) => uniform(new Vector4().fromArray(w.waves, i * 4)))
     const deposit = wgslFn<Node[]>(bedCode)
     const bed = (coords: Node<'vec2'>) =>
-      deposit(coords, seed, laws, strata, scale, remaining, mantle, ...waves) as Node<'float'>
+      deposit(coords, seed, laws, strata, scale, remaining, mantle, ice, ...waves) as Node<'float'>
     this.sunlight = new Sunlight(w, bed)
     this.kernel = Fn(() => {
       const tile = work.element(instanceIndex.div(uint(STRIDE))).toVar()

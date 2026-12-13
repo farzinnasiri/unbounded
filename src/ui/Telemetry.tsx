@@ -48,7 +48,14 @@ function FrameGraph({ game, small = false }: { game: Game; small?: boolean }) {
 function pose(game: Game) {
   const { p, world } = game.sim
   return {
-    contact: p.immersion > 0.5 ? 'Swimming' : p.grounded ? substance(game.sim.surface) : 'Airborne',
+    contact:
+      p.planing > 0.42
+        ? 'Skimming'
+        : p.immersion > 0.5
+          ? 'Swimming'
+          : p.grounded
+            ? substance(game.sim.surface)
+            : 'Airborne',
     speed: speed(p).toFixed(1) + ' m/s',
     altitude: p.y.toFixed(1) + ' m',
     agl: Math.max(0, p.y - world.height(p.x, p.z)).toFixed(1) + ' m',
@@ -412,6 +419,7 @@ export function Overview({ game, onTest, dirty }: { game: Game; onTest: () => vo
       <Section>Traveler</Section>
       <Reading label={p.contact} value={p.speed} />
       <Reading label="Altitude" value={p.altitude} />
+      <Reading label="Cloak charge" value={Math.round(100 * game.sim.p.reserve) + '%'} />
       {game.sim.sea > 0 && (
         <Reading label="Depth" value={Math.max(0, game.sim.sea - game.sim.p.y).toFixed(1) + ' m'} />
       )}

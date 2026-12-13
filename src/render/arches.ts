@@ -29,12 +29,14 @@ import { type Pigments, shader } from './materials'
 // of chords around a ring changes. Neither axis nor span is estimated.
 const a = attribute('lintelA', 'vec4'),
   b = attribute('lintelB', 'vec4'),
-  d = attribute('lintelAxis', 'vec2')
+  d = attribute('lintelAxis', 'vec3')
 const position = shader<'vec3'>(
   `
-fn stone(p:vec3f,a:vec4f,b:vec4f,d:vec2f)->vec3f {
+fn stone(p:vec3f,a:vec4f,b:vec4f,d:vec3f)->vec3f {
  let column=mix(a,b,p.z);
- return column.xyz + column.w*vec3f(d.x*p.x,p.y,d.y*p.x);
+ let q=p.xy*p.xy;
+ let scale=mix(1.,inverseSqrt(sqrt(dot(q,q))),d.z);
+ return column.xyz + column.w*scale*vec3f(d.x*p.x,p.y,d.y*p.x);
 }`,
   positionGeometry,
   a,
@@ -43,16 +45,19 @@ fn stone(p:vec3f,a:vec4f,b:vec4f,d:vec2f)->vec3f {
 )
 const rockSection = shader<'vec4'>(
   `
-fn stoneField(p:vec3f,a:vec4f,b:vec4f,d:vec2f,s:vec3f,t:vec3f)->vec4f {
+fn stoneField(p:vec3f,a:vec4f,b:vec4f,d:vec3f,s:vec3f,t:vec3f)->vec4f {
  // Both spans meeting a station use the same local derivative. Keep
  // the silhouette on the actual rings without lighting every join.
  let slope=mix(s,t,p.z);
- let v=normalize(d);
+ let v=normalize(d.xy);
+ let q=p.xy*p.xy;
+ let rim=p.xy*mix(1.,inverseSqrt(sqrt(dot(q,q))),d.z);
+ let norm=mix(rim,rim*rim*rim,d.z);
  let tangent=vec3f(v.y+v.x*slope.x,slope.y,-v.x+v.y*slope.x);
- let ring=vec3f(d.x*p.x,p.y,d.y*p.x);
- let side=vec3f(-d.x*p.y,p.x,-d.y*p.y);
+ let ring=vec3f(d.x*rim.x,rim.y,d.y*rim.x);
+ let side=vec3f(-d.x*norm.y,norm.x,-d.y*norm.y);
  let n=normalize(cross(tangent+ring*slope.z,side));
- let h=mix(a.y+a.w*p.y,b.y+b.w*p.y,p.z);
+ let h=mix(a.y+a.w*rim.y,b.y+b.w*rim.y,p.z);
  return vec4f(n.xz,h,n.y);
 }`,
   positionGeometry,
@@ -101,7 +106,7 @@ class Rings {
       new InstancedBufferAttribute(new Float32Array(n * size), n).setUsage(DynamicDrawUsage)
     this.start = buffer(4)
     this.end = buffer(4)
-    this.directions = buffer(2)
+    this.directions = buffer(3)
     this.g.setAttribute('lintelA', this.start)
     this.g.setAttribute('lintelB', this.end)
     this.g.setAttribute('lintelAxis', this.directions)
@@ -142,7 +147,7 @@ class Rings {
       const k = j * SECTIONS + i
       if (i) {
         this.end.array.set(v, (k - 1) * 4)
-        this.directions.setXY(k - 1, -a.az * a.ratio, a.ax * a.ratio)
+        this.directions.setXYZ(k - 1, -a.az * a.ratio, a.ax * a.ratio, +a.table)
       }
       if (i < SECTIONS) this.start.array.set(v, k * 4)
       if (this.rise && this.fall) {

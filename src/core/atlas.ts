@@ -1,5 +1,5 @@
 import { type Signature, signature, titles } from './config'
-import { liquidLevel } from './fluid'
+import { iceCover, liquidLevel } from './fluid'
 import { clamp, hash, mix, random, smooth } from './math'
 
 // A code samples independent properties of a planet. The map below is a
@@ -88,6 +88,7 @@ export function synthesize(code: number): Signature {
 // These are observations used for naming and short UI hints. A cold,
 // windy ocean can contain ice, open water and enough lift for flight.
 export function region(s: Signature) {
+  if (iceCover(s) > 0.4) return 'Floes'
   if (liquidLevel(s) > 3.75) return 'Sea'
   if (s.geothermal > 0.658) return 'Caldera'
   if (s.temperature + 20 * s.salinity < 0.4 && s.precipitation + 0.22 * s.salinity > 0.44) return 'Ice'

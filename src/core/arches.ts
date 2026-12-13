@@ -20,6 +20,7 @@ export class Arch {
   az = 0
   span = 0
   ratio = 1
+  table = false
   crown = 0
   height = 0
   reach = 0
@@ -66,6 +67,11 @@ export class Arch {
     const shoulder = clamp(0.18 + 1.24 * random(h, 10) - 0.37 * s.erosion, 0.02, 1.38)
     const bank = (2 * random(h, 12) - 1) * (0.44 + 0.67 * s.hardness)
     const ledge = random(h, 13) * (1 - 0.52 * s.erosion)
+    // Strong cap rock leaves a table with broad shoulders. The
+    // softer arches keep the circular section of a wind-scoured bank.
+    this.table = s.hardness + 0.31 * random(h, 14) - 0.18 * s.erosion > 0.56
+    const capRock = this.table ? 0.56 + 0.41 * random(h, 15) : 0
+    const seam = 0.48 + 0.39 * random(h, 16)
     const foot = thickness * (2.65 + Math.abs(bank)) + 3.1
     // Keep every ring within its source cell, including the tilted bases.
     const lateralLimit = Math.sqrt((0.303 * pitch) ** 2 - this.span ** 2)
@@ -76,20 +82,32 @@ export class Arch {
       const u2 = u * u
       const t = u + tilt * (1 - u2)
       const q = t * t
-      const lobe = 1 - q * (shoulder + (1 - shoulder) * q ** 2)
+      const curve = 1 - q * (shoulder + (1 - shoulder) * q ** 2)
+      const abutment = smooth(seam - 0.16, 1, Math.abs(t))
+      const lobe = mix(curve, 1 - abutment * 0.91 - 0.09 * q, capRock)
       const grain =
         0.56 * sin(7.7 * t + fold) + 0.27 * cos(17.3 * t - 1.42 * fold) + 0.17 * sin(29.3 * t + fold)
       const strata = grain * (1 - s.erosion * 0.43)
       const shelf = ledge * smooth(-0.25, 0.36, sin(9.8 * t + fold + grain))
       const cut = (0.05 * sin(5.2 * u + fold) + 0.026 * strata + 0.084 * tilt * u) * this.span
-      const width =
-        0.773 + 0.19 * strata + 0.21 * sin(6.7 * u + fold) + 0.38 * shelf + 1.24 * q + bank * t
+      const block = smooth(0.26, 0.64, sin(7.6 * t + fold + 0.57 * grain))
+      const width = mix(
+        0.773 + 0.19 * strata + 0.21 * sin(6.7 * u + fold) + 0.38 * shelf + 1.24 * q + bank * t,
+        0.82 + 0.21 * block + 0.066 * grain + 1.36 * smooth(0.28, 0.92, Math.abs(t)) + 0.46 * bank * t,
+        capRock,
+      )
       const radius = Math.min(
         (lateralLimit - Math.abs(cut)) / this.ratio,
         thickness * Math.max(0.39, width),
       )
+      const top =
+        capRock *
+        thickness *
+        (0.19 * block + 0.25 * shelf - 0.055 * strata - 0.72 * (width - 1)) *
+        (1 - q)
       const mid =
-        -foot +
+        top -
+        foot +
         (centre + foot) * lobe +
         rise * (0.069 * strata + 0.085 * shelf + 0.118 * tilt * u) * (1 - q)
       const o = k * 3
@@ -141,15 +159,16 @@ export class Section {
     const a = this.arch,
       o = this.segment * 3,
       s = a.sections
-    // Gradient of (along/ratio)^2 + (y-centre)^2 - radius^2.
-    const vertical = y - this.center
-    const forward = this.depth / (a.ratio * a.ratio)
+    // The implicit section is q^k + v^k = r^k. Divide the
+    // gradient by k. k=4 gives chamfered corners on a table.
+    const q = this.depth / a.ratio
+    const v = y - this.center
+    const vertical = a.table ? v * v * v : v
+    const forward = (a.table ? q * q * q : q) / a.ratio
+    const radial = a.table ? this.radius ** 3 : this.radius
     const cross =
-      -(
-        forward * (s[o + 3] - s[o]) +
-        vertical * (s[o + 4] - s[o + 1]) +
-        this.radius * (s[o + 5] - s[o + 2])
-      ) / a.spacing
+      -(forward * (s[o + 3] - s[o]) + vertical * (s[o + 4] - s[o + 1]) + radial * (s[o + 5] - s[o + 2])) /
+      a.spacing
     return set(n, cross * a.ax - forward * a.az, vertical, cross * a.az + forward * a.ax)
   }
 }
@@ -198,7 +217,7 @@ export class ArchField {
     const c = this.sample
     if (Math.abs(c.depth) >= c.width) return
     const q = c.depth / c.width
-    const y = c.radius * Math.sqrt(1 - q * q)
+    const y = c.radius * (c.arch.table ? Math.sqrt(Math.sqrt(1 - q ** 4)) : Math.sqrt(1 - q * q))
     c.top = c.center + y
     c.bottom = c.center - y
     if (c.top <= 0) return
@@ -208,7 +227,7 @@ export class ArchField {
     const c = this.column(x, z)
     return !!c && y < c.top - 1e-6 && y + body > c.bottom + 1e-6
   }
-  // Local signed distance to the tangent plane of the elliptical rock.
+  // Local signed distance to the tangent plane of either section.
   // Used for the shoulder and head response, including just outside the
   // section where a vertical column has no real roots.
   gap(x: number, y: number, z: number, out: V3) {
@@ -221,6 +240,7 @@ export class ArchField {
     const length = Math.sqrt(out.x ** 2 + out.y ** 2 + out.z ** 2)
     if (length < 1e-8) return Infinity
     unit(out)
+    if (c.arch.table) return (q ** 4 + d ** 4 - c.radius ** 4) / (4 * length)
     return (q * q + d * d - c.radius * c.radius) / (2 * length)
   }
   flow(x: number, y: number, z: number, wind: V3) {

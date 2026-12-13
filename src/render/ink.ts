@@ -176,6 +176,10 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
       positionGeometry,
       this.eye,
     )
+    // During the reflected pass media.x is the negated free surface.
+    // A swimmer below it must not cast a floating second reflection.
+    if (palette.world.sea > 0.01 && palette.world.mirror)
+      m.maskNode = positionWorld.y.greaterThan(palette.media.x.negate())
     m.colorNode = shader<'vec3'>(
       inkCode,
       varying(positionGeometry),

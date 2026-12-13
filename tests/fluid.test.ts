@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { synthesize } from '../src/core/atlas'
 import { defaults, signature } from '../src/core/config'
 import { ContactCues, Resonance, type Cue } from '../src/core/feedback'
-import { liquidLevel } from '../src/core/fluid'
+import { iceCover, liquidLevel } from '../src/core/fluid'
 import { length, v3 } from '../src/core/math'
 import { HZ, Simulation, speed, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
@@ -69,6 +69,35 @@ describe('moving through a fluid boundary', () => {
     expect(ride.trace.ago(0).skim).toBe(0)
     expect(splash(15, 0.55).p.y).toBeLessThan(24)
     expect(splash(4, 0.04).p.y).toBeLessThan(25)
+  })
+  it('forms connected ice shelves over unfrozen brine and supports a dry to wet to dry run', () => {
+    const s = synthesize(19195),
+      world = new World(s)
+    expect(iceCover(s)).toBeGreaterThan(0.9)
+    expect(world.mirror && world.sea > 5).toBe(true)
+    expect(iceCover({ ...s, salinity: 0 })).toBe(0)
+    expect(iceCover({ ...s, temperature: 6 })).toBe(0)
+    expect(iceCover({ ...s, geothermal: 1 })).toBe(0)
+    const start = world.launch()
+    expect(start.y - world.sea).toBeGreaterThan(0.26)
+    expect(start).toEqual(new World(s).launch())
+    const sim = new Simulation(world, start, 0.57)
+    let ice = 0,
+      skim = 0,
+      back = 0
+    for (let i = 0; i < 1200; i++) {
+      sim.step({ ...neutral(0.57), drive: 1 })
+      if (sim.p.grounded && sim.surface.ice > 0.5) {
+        if (!skim) ice++
+        else back++
+      }
+      if (sim.p.planing > 0.5 && sim.p.y < world.sea) skim++
+      expect(sim.p.y).toBeGreaterThanOrEqual(world.height(sim.p.x, sim.p.z) - 1e-5)
+    }
+    expect(ice).toBeGreaterThan(80)
+    expect(skim).toBeGreaterThan(80)
+    expect(back).toBeGreaterThan(10)
+    expect(sim.recoveries).toBe(0)
   })
   it('stays exactly at equilibrium and can settle in a moving fluid without adding speed', () => {
     const s = still()

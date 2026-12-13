@@ -74,16 +74,16 @@ fn washSky(h:f32,loom:f32,day:f32,f:f32,elev:f32,optic:vec4f)->vec3f {
   light=mix(light,zenith,smoothstep(.13,.74,h));
   light=mix(light,vec3f(.015,.237,.57),smoothstep(.54,1.,h)*.82);
   light=mix(light,vec3f(.998,.47,.3),sunset*(.37+.53*f*f)*exp(-h*4.));
-  let crystal=mix(vec3f(1.,.809,.798),vec3f(.364,.412,.803),smoothstep(.0,.32,h));
-  light=mix(light,mix(crystal,vec3f(.061,.093,.463),smoothstep(.29,.84,h)),optic.x);
+  let crystal=mix(vec3f(1.,.914,.764),vec3f(.147,.564,.866),smoothstep(.0,.32,h));
+  light=mix(light,mix(crystal,vec3f(.066,.241,.598),smoothstep(.29,.84,h)),optic.x);
   let ochre=mix(vec3f(1.,.741,.427),vec3f(.169,.382,.461),smoothstep(.0,.52,h));
   light=mix(light,ochre,optic.y*.92);
   return mix(mix(vec3f(.135,.244,.421),vec3f(.015,.033,.125),smoothstep(.0,.34,h)),light,day);
 }
 fn disk(d:vec3f,sun:vec3f,day:f32,f:f32)->vec3f {
   let sunDist=length(d-sun);
-  let glow=vec3f(1.,.82,.48)*(.47*pow(f,20.)+.41*pow(f,340.)+(1.-smoothstep(.037,.0385,sunDist)))*day;
-  return glow+vec3f(.98,.89,.67)*.17*(1.-smoothstep(.0008,.0028,abs(sunDist-.064)))*day;
+  let glow=vec3f(1.,.832,.52)*(.25*pow(f,21.)+.21*pow(f,194.))*day;
+  return glow;
 }
 // Eye-space attenuation alone leaves the far edge of the height field
 // visible below the ocean horizon. The dome and rock converge to the
@@ -153,7 +153,7 @@ fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,
   let high=smoothstep(.4,.645,skyTex.y+.39*(wisp.g-.5)+.28*f);
   let chalk=mix(vec3f(.37,.826,.947),vec3f(.76,.958,.97),high);
   let warm=mix(vec3f(1.,1.,.984),vec3f(1.,.957,.776),loom);
-  let shade=chalk+optic.x*vec3f(.18,-.21,.045)+optic.y*vec3f(.34,-.131,-.33);
+  let shade=chalk+optic.x*vec3f(.06,-.078,.041)+optic.y*vec3f(.34,-.131,-.33);
   let tint=mix(shade,warm,clamp(.65*high+.61*rim+.27*f,0.,1.));
   let brume=smoothstep(.556,.661,wisp.r+.08*(skyTex.g-.5));
   c=mix(c,warm*(.18+.82*day),brume*clear*.20);
@@ -166,6 +166,13 @@ fn skyWash(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,eye:vec3f,media:vec2f,
   let veil=1.-smoothstep(.0008,.011,halo);
   c+=optic.x*day*(1.-cloud)*clear*veil*vec3f(.156,.121,.094);
   c+=disk(d,sun,day,f);
+  // A low sun is a disc cut out of the paint. Let a few wisps
+  // cross it and retain the silhouette at full daylight.
+  let size=mix(.065,.043,smoothstep(.04,.77,sun.y));
+  let corona=length(d-sun);
+  let disc=(1.-smoothstep(size-.0018,size+.0019,corona))*smoothstep(-.109,.035,sun.y);
+  let gild=mix(vec3f(1.,.671,.294),vec3f(1.02,.939,.621),smoothstep(-.02,.64,sun.y+.055*wisp.g));
+  c=mix(c,gild+.072*skyTex.x+.11*(wisp.g-.5),disc*(1.-.39*cloud));
   let under=step(.01,media.x)*smoothstep(.0,1.08,media.x-eye.y);
   if(under>.0){
     c=mix(c,inWater(d,eye,sun,media.x-eye.y,climate,optic),under);
@@ -193,7 +200,7 @@ fn firmament(dir:vec3f,sun:vec3f,climate:vec4f,screen:vec2f,wind:vec3f,eye:vec3f
 // Evaluate at shared surface vertices so a moving contact never chases
 // a screen-space noise threshold. Texture fibres only trim the edge.
 const phaseCode = `
-fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
+fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f,pack:f32,level:f32)->vec4f {
   let n=normalize(vec3f(a.x,a.w,a.y));
   let alt=max(0.,a.z);
   let temp=weather.x-.053*alt+2.8*dot(n,sun)-1.4;
@@ -207,7 +214,8 @@ fn surfacePhase(a:vec4f,weather:vec4f,sun:vec3f,wind:vec3f)->vec4f {
   let snow=smoothstep(.18,.83,weather.y)*(1.-smoothstep(-2.2,1.8,temp))*(1.-heat);
   let powder=(1.-pool)*snow*hold*smoothstep(.036,1.25,alt);
   let ice=wet*frozen+(1.-pool)*snow*(1.-hold)*smoothstep(.37,.68,n.y)*.86;
-  return vec4f(wet*(1.-frozen),ice,powder,melt);
+  let cap=pack*smoothstep(-.7,.28,a.z-level)*(1.-smoothstep(1.51,2.4,a.z-level));
+  return vec4f(wet*(1.-frozen),mix(ice,1.,cap),powder*(1.-cap),melt);
 }`
 
 const rockCode =
@@ -425,6 +433,29 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let indirect=bounce+lush*vec3f(.017,.041,.046);
   c=mix(c,c*fillSky+indirect,castWeight);
   c*=1.-enclosure*vec3f(1.,.79,.58);
+  // Ice faces break into planes of cobalt in shade and ivory on the
+  // sunny side. Keep the highest frequencies to the thin layer of rime.
+  let pack=0.;
+  let waterLevel=0.;
+  let polar=max(pack,optic.x*.91);
+  if(polar>0.){
+    let h=p.y-waterLevel;
+    let strut=dot(p.xz,vec2f(.056,.074))+.012*p.y+pigment*1.76+.15*chip+.47*patinaTex.z;
+    let tooth=abs(fract(strut)-.47);
+    let broken=smoothstep(.12,.27,tooth+.21*knot+.583*pigment);
+    let height=p.y*.103+dot(p.xz,vec2f(.017,-.011))+.27*pigment+.069*dry;
+    let ledge=smoothstep(.38,.47,fract(height));
+    let facet=smoothstep(-.44,.43,dot(n.xz,vec2f(.866,.5))+.44*wash+.73*pigment);
+    let dark=mix(vec3f(.159,.375,.582),vec3f(.443,.693,.862),.13+.14*broken+.063*ledge+.55*facet);
+    let cut=mix(dark,vec3f(.572,.798,.91),.063+.36*soleil);
+    let fire=mix(vec3f(.868,.786,.705),vec3f(1.,.929,.817),.18+.26*broken+.19*ledge+.33*facet);
+    let faceLight=smoothstep(.01,.19,direct+.042*wash+.041*chip-.071*broken)*clearSun;
+    let plane=mix(cut,fire,faceLight);
+    let cap=mix(vec3f(.677,.816,.962),vec3f(1.04,1.,.923),.13+.82*clearSun);
+    let uplift=mix(plane,cap,smoothstep(.49,.91,n.y+.043*wash+.063*slip));
+    let chisel=.096*pigment+.063*slip+.071*dry+.049*chip-.046*floorBand;
+    c=mix(c,uplift+chisel,polar*smoothstep(-.03,1.52,h)*(.76+.17*wall));
+  }
   // Snow compacts into a blue groove and a lip of loose crystals.
   // Ice picks up a bright scratch. The same cut opens hot clinker.
   let edgeFade=1.-smoothstep(.36,.495,max(abs(localUV.x),abs(localUV.y)));
@@ -453,6 +484,19 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let chipped=mix(strata*(1.-.41*fresh),sand,shelf*.53);
   let nearRock=(1.-smoothstep(.24,.69,n.y))*(1.-smoothstep(15.,61.,dist));
   c=mix(c,chipped,nearRock*(.44+.17*loom)*(1.-magma));
+  if(pack>.0){
+    // Carved blue-green edge, translucent ledge and a warm, dry crust.
+    let z=p.y-waterLevel;
+    let shelf=pack*smoothstep(-5.,-.2,z)*(1.-smoothstep(1.51,2.4,z));
+    let scarp=1.-smoothstep(.76,.97,n.y);
+    let cleft=smoothstep(.57,.65,plates.r+.31*(plates.g-.5));
+    let chalk=vec3f(1.06,1.022,.961)+.076*(wash+.62*brush+.3*dry)+.21*fractures;
+    let polish=mix(vec3f(.77,.89,1.),chalk,.59+.36*crisp);
+    let blueIce=mix(vec3f(.044,.439,.586),vec3f(.371,.811,.827),soleil*.81+.19*cleft);
+    let lip=mix(blueIce,polish,smoothstep(.071,.33,z+.081*brush)*(1.-scarp));
+    let glacier=lip*mix(vec3f(.71,.851,.993),vec3f(1.),clearSun)+.064*print.x;
+    c=mix(c,glacier,shelf*(.948-.11*scarp));
+  }
   // A receiver on any slope shares the projected silhouette of the live
   // drawn mesh. Two shorter-range probes retain contact in deep shade.
   let rel=p.xz-scout.xy;
@@ -481,7 +525,7 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   c+=vec3f(.07,.012,.013)*magma+vec3f(.47,.077,.016)*ember;
   c+=print.x*vec3f(.17,.14,.026)*magma;
   let blue=max(0.,c.b-min(c.r,c.g));
-  c+=blue*optic.x*vec3f(.248,-.124,.068);
+  c+=blue*optic.x*vec3f(.06,.018,.062);
   c+=optic.y*(vec3f(.41,.036,-.12)*blue+vec3f(.043,.011,-.081)*mesa);
   c*=mix(vec3f(1.),vec3f(.56,.71,.83),smoothstep(.0,.48,-n.y));
   let sea=0.;
@@ -582,7 +626,7 @@ export class Pigments {
     this.dome = new Mesh(new SphereGeometry(1, 36, 22), sky)
     this.dome.frustumCulled = false
     this.dome.renderOrder = 10
-    this.terrain = this.ground(world.mirror ? mirror : null, false)
+    this.terrain = this.ground(world.mirror && world.sea <= 0.01 ? mirror : null, false)
     this.reflected = this.ground(null, true)
     const { temperature, precipitation, salinity, geothermal } = world.spec
     this.chemistry.value.set(temperature, precipitation, salinity, geothermal)
@@ -610,16 +654,20 @@ export class Pigments {
     // The stone rings have a full normal, including a downward component.
     const normalBed = arch ? surface.field : vec4(surface.field.xyz, 1)
     const data = varying(normalBed)
-    if (reflection) m.maskNode = positionWorld.y.greaterThan(0.025)
+    if (reflection)
+      m.maskNode = positionWorld.y.greaterThan(
+        arch && this.world.sea > 0.01 ? this.media.x.negate() : this.world.sea + 0.025,
+      )
     const uv = positionWorld.xz.add(positionWorld.y.mul(vec2(0.38, 0.57)))
     const broad = texture(this.print, uv.mul(0.0028))
     const grain = texture(this.print, uv.mul(0.085).add(broad.xy.mul(0.14)))
     const streaks = texture(this.print, uv.mul(vec2(0.03, 0.36)).add(grain.xy.mul(0.052)))
     // The pore pattern changes the waterline, colour and reflected lobe
     // together. A deep pool stays glassy even under a rough salt print.
-    const damp = this.world.mirror
-      ? shader<'vec4'>(
-          `
+    const damp =
+      this.world.mirror && this.world.sea <= 0.01
+        ? shader<'vec4'>(
+            `
 fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
   let pore=grain.x-.5+.47*(grain.y-.5)-.14*(grain.z-.5);
   let edge=bed+.71*(patina.x-.5)+.46*pore;
@@ -630,13 +678,13 @@ fn brineFilm(bed:f32,p:vec3f,patina:vec4f,grain:vec4f,streak:vec4f)->vec4f {
   let rough=clamp(.035+.21*abs(ripple)+.14*scale+.58*exposure*scale+.56*(1.-wet),.04,1.);
   return vec4f(wet,rough,edge,ripple);
 }`,
-          data.z,
-          positionWorld,
-          broad,
-          grain,
-          streaks,
-        )
-      : vec4(0)
+            data.z,
+            positionWorld,
+            broad,
+            grain,
+            streaks,
+          )
+        : vec4(0)
     const water = mirror
       ? texture(
           mirror,
@@ -703,14 +751,24 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
     const phases =
       dry && s.geothermal <= 0.34
         ? vec4(0)
-        : varying(shader<'vec4'>(phaseCode, normalBed, this.chemistry, this.sun, this.wind))
+        : shader<'vec4'>(
+            phaseCode,
+            data,
+            this.chemistry,
+            this.sun,
+            this.wind,
+            float(this.world.pack),
+            float(this.world.sea),
+          )
     m.colorNode = shader<'vec3'>(
       // Only compile the relevant pigment stack. Uniform branches
       // would evaluate both sets of terrain chemistry on some backends.
       rockCode
         .replace('let loom=climate.x;', `let loom=${(1 - this.world.glacial).toFixed(4)};`)
+        .replace('let pack=0.;', `let pack=${this.world.pack.toFixed(5)};`)
+        .replace('let waterLevel=0.;', `let waterLevel=${this.world.sea.toFixed(5)};`)
         .replace('let growth=0.;', `let growth=${this.world.grass.toFixed(5)};`)
-        .replace('let sea=0.;', `let sea=${this.world.sea.toFixed(5)};`)
+        .replace('let sea=0.;', `let sea=${(reflection && !arch ? 0 : this.world.sea).toFixed(5)};`)
         .replace('let magma=cover.w;', s.geothermal <= 0.34 ? 'let magma=0.;' : 'let magma=cover.w;')
         .replace(
           'let heat=0.;',

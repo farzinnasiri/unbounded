@@ -1,5 +1,5 @@
-import { DoubleSide, Mesh, MeshBasicNodeMaterial, PlaneGeometry } from 'three/webgpu'
-import { cameraPosition, positionWorld, texture, vec2 } from 'three/tsl'
+import { DoubleSide, Mesh, MeshBasicNodeMaterial, PlaneGeometry, type Texture } from 'three/webgpu'
+import { cameraPosition, positionWorld, screenUV, texture, vec2, vec3, float } from 'three/tsl'
 import { waterLight } from './waterLight'
 import { noiseCode, shader, type Pigments } from './materials'
 
@@ -8,7 +8,7 @@ import { noiseCode, shader, type Pigments } from './materials'
 // whitecaps travel with projected wind. No full-size refraction target.
 const sheet =
   `
-fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f,rangeM:f32,heat:f32,shelter:f32) -> vec4f {
+fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f,rangeM:f32,heat:f32,shelter:f32,pack:f32,mirror:vec3f) -> vec4f {
   let d=normalize(p-eye);
   let ray=length(p-eye);
   let time=climate.w;
@@ -38,11 +38,12 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
   let splash=(1.-smoothstep(.0,.14,abs(ring)))*(1.-smoothstep(.3,1.67,abs(scout.z-p.y+.8)))*(1.-scout.w)*smoothstep(-.43,.17,g+.15*lip);
   var color=vec3f(0.);
   var opacity=.0;
-  if(eye.y>p.y){
-    let fresnel=pow(1.-clamp(facing,0.,1.),3.);
-    let high=mix(vec3f(.02,.521,.627),vec3f(.724,.925,.934),fresnel);
+  let fresnel=pow(1.-clamp(facing,0.,1.),3.);
+
     let island=1.-smoothstep(.003,.031,abs(.31*g+.48*fiber-.17));
     let spume=(.27*island+.14*glare+.72*salt)*near;
+  if(eye.y>p.y){
+    let high=mix(vec3f(.02,.521,.627),vec3f(.724,.925,.934),fresnel);
     color=high+vec3f(.08,.14,.12)*(1.5*g+.8*fiber+.19*lip+.82*swell.y)+spume*warm;
     opacity=clamp(.19+.79*fresnel+.26*spume,.0,.98);
     color=mix(color,vec3f(.98,.981,.875),splash*.92);
@@ -67,6 +68,16 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
     let back=clamp(dot(reflect(d,n),sun),0.,1.);
     let halo=pow(back,14.)*day*(1.-shelter);
     let glint=halo*(.32+.51*glare+.26*smoothstep(-.4,.43,lobe));
+    if(pack>.27){
+      let teal=mix(vec3f(.008,.376,.512),vec3f(.044,.751,.741),clamp(.65+.74*g+.37*fiber+.42*swell.x,0.,1.));
+      let frost=pow(max(mirror,vec3f(0.)),vec3f(.4545));
+      let sky=clamp(.17+.71*fresnel+.24*glare,.13,.86);
+      let broke=smoothstep(.04,.31,g+.66*fiber+.081*lip);
+      let polar=mix(teal*(.42+.58*day),frost,sky)+warm*(.26*spume+.071*broke);
+      color=mix(color,polar,pack);
+      opacity=mix(opacity,clamp(.61+.36*fresnel+.13*glare,.0,.98)*(1.-mapEdge(p.xz-eye.xz,rangeM)),pack);
+      color=mix(color,vec3f(.98,.981,.875),splash*.85);
+    }
     let path=airLayer(ray,exp(-.015*p.y)*.59,climate,heat,optic,
       pow(clamp(dot(d,sun),0.,1.),6.)*day*(1.-.64*shelter),1.);
     color*=mix(vec3f(1.),vec3f(.49,.65,.78),shelter);
@@ -82,7 +93,7 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
 
 export class Ocean {
   readonly mesh: Mesh<PlaneGeometry, MeshBasicNodeMaterial>
-  constructor(p: Pigments) {
+  constructor(p: Pigments, mirror?: Texture) {
     const geometry = new PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5)
     const m = new MeshBasicNodeMaterial({
       side: DoubleSide,
@@ -117,6 +128,18 @@ export class Ocean {
       p.vapor.z,
       p.media.y,
       p.atlas.sunlight.at(positionWorld).x,
+      float(p.world.pack),
+      mirror
+        ? texture(
+            mirror,
+            vec2(screenUV.x, screenUV.y.oneMinus()).add(
+              grain.xy
+                .sub(0.5)
+                .mul(vec2(0.003, 0.011))
+                .add(bank.yx.sub(0.5).mul(vec2(0.004, 0.006))),
+            ),
+          ).rgb
+        : vec3(0),
     )
     this.mesh = new Mesh(geometry, m)
     this.mesh.position.y = p.world.sea

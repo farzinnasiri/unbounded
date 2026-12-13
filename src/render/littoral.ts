@@ -88,7 +88,7 @@ export class DriftPatch {
       const slope = unit(set(this.normal, y - w.height(x + PITCH, z), PITCH, y - w.height(x, z + PITCH)))
       if (slope.y < (offshore ? 0.37 : 0.76) || (slope.y < 0.945 && bed > 0 && !offshore && a < 0.54))
         continue
-      const contact = classify(s, bed, slope, w.sun, w.air, this.deposit)
+      const contact = classify(s, bed, slope, w.sun, w.air, this.deposit, w.pack, w.sea)
       const exposure = clamp(0.47 - 0.47 * (slope.x * axis.x + slope.z * axis.z))
       let size = 0,
         style = 0
