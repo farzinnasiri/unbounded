@@ -4,7 +4,7 @@ PORT ?= 8081
 RECORD ?= false
 
 .PHONY: help install dev dev-portless expo-dev dev-client start expo web ios android \
-	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
+	check test typecheck doctor bench bench-hermes qa qa-ui qa-links qa-discover qa-cross qa-traverse qa-soar qa-floes qa-gully qa-faults qa-tide qa-surfaces qa-wardrobe qa-figures silhouettes qa-arches qa-motion qa-journey route-book qa-trial qa-stress profile film record replay atlas build-web deploy \
 	build-ios-dev build-ios-internal build-ios-sim test-ios-sim build-android-dev build-android-internal \
 	builds credentials
 
@@ -95,6 +95,9 @@ qa-surfaces: ## Check boot imprints and responses on powder, brine, ice, rock an
 
 silhouettes: ## Inspect the projected travelers as black silhouettes at phone scale
 	pnpm exec tsx scripts/silhouettes.ts
+
+qa-figures: ## Inspect eight azimuths of six poses from the running game
+	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa figures
 
 qa-wardrobe: ## Inspect each traveler from the front, back, side, in motion and aloft
 	QA_URL="$${QA_URL:-http://localhost:$(PORT)}" pnpm run qa wardrobe

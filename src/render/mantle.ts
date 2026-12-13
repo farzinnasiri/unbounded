@@ -31,9 +31,14 @@ const cut = Array.from({ length: bands + 1 }, (_, i) => {
     x: Math.sin(u * 1.17),
     dist: Math.cos(u * 1.17),
     // Distinct silhouettes on the trailing edge.
-    ibisWing: 0.523 - 0.332 * a2 + 0.053 * Math.sin(6.91 * u - 0.8),
-    siroccoWing: 0.593 + 0.169 * Math.sin(3.92 * Math.PI * a + 0.14) - 0.416 * a2 + 0.17 * blade,
-    kiteWing: 0.432 + 0.245 * Math.sin(Math.PI * a) - 0.211 * a2,
+    ibisWing: 0.628 - 0.35 * Math.pow(a, 1.43) + 0.032 * Math.sin(6.91 * u - 0.8),
+    siroccoWing:
+      0.644 -
+      0.46 * a2 +
+      0.198 * blade +
+      0.163 * Math.sin(4.62 * Math.PI * a - 0.8) -
+      0.072 * Math.sin(3.64 * Math.PI * a + 0.22),
+    kiteWing: 0.451 + 0.181 * Math.sin(Math.PI * a - 0.26) - 0.086 * a2 + 0.067 * u,
   }
 })
 const hems = Array.from({ length: rows + 1 }, (_, j) => {
@@ -44,6 +49,7 @@ const front = 0xef341d,
   back = 0xaa1623
 export class Mantle {
   private readonly point = new Vector3()
+  private readonly streamer = new Float32Array(33 * 4)
   private readonly wave = new Float32Array(bands + 1)
   private readonly curl = new Float32Array(bands + 1)
   readonly tips = [new Vector3(), new Vector3()]
@@ -87,6 +93,8 @@ export class Mantle {
     const feedback = 0.058 * Math.sin(t0 * 1.16) + 0.112 * Math.sin(t0 * 0.63 + 1.12)
     const foil = mix(1.44, r.span, wing)
     const line = neck.y
+    const bend = Math.max(0, r.pelvis.z - neck.z)
+    const shoulderRise = 0.085 * smooth(0.317, 0.561, bend)
     const a = 1 - 0.86 * active
     for (let i = 0; i <= bands; i++) {
       const { u } = cut[i]
@@ -159,9 +167,9 @@ export class Mantle {
           style === 'ibis' ? pattern.ibisWing : style === 'kite' ? pattern.kiteWing : pattern.siroccoWing
         const wy =
           -0.075 +
-          rise * (0.215 + feedback * 0.4 + 0.022 * kite - 0.16 * runner) +
+          rise * (0.32 + feedback * 0.34 - 0.38 * kite - 0.279 * runner) +
           0.08 * p.flare -
-          0.09 * toe * (1 - t) -
+          (0.086 - 0.23 * ibis) * toe * (1 - t) -
           t * hem * (1.14 + 0.27 * runner + 0.15 * ibis) * (1 - 0.78 * act.dive) +
           0.052 * h +
           waveY * (0.37 + 0.54 * p.flare) +
@@ -275,12 +283,29 @@ export class Mantle {
           const rootZ = mix(neck.z, a.z, inner)
           const centre = mix(mix(rootY, b.y, draw), c.y, extend)
           const aft = mix(mix(rootZ, b.z, draw), c.z, extend)
-          const crown = mix(0.052, 0.055 - 0.078 * runner + 0.022 * ibis, inner)
+          const crown = mix(0.044, 0.031 - 0.087 * runner + 0.013 * ibis - 0.057 * kite, inner)
           const pointX = mix(mix(mix(neck.x, a.x, inner), b.x, draw), c.x, extend)
-          const edge = 1 - smooth(0.78, 1.08, lateral)
+          const edge = kite ? 1 : 1 - smooth(0.78, 1.08, lateral)
           tx = mix(tx, pointX, edge * pin * 0.88)
-          ty = mix(ty, centre + crown + (0.033 + 0.036 * runner) * extend - 0.92 * t, pin)
+          ty = mix(
+            ty,
+            centre + crown + (0.016 + 0.021 * runner - 0.062 * kite) * extend - (0.79 - 0.19 * kite) * t,
+            pin,
+          )
           tz = mix(tz, aft + 0.102 + 0.148 * center + 0.96 * t, pin)
+        }
+        // Air pressure tensions the centre panel between the wearer's
+        // shoulder blades. The cloth can curl beyond that panel, but a
+        // returning fold cannot double the crest back on itself.
+        const panel = air * smooth(0.3, 0.88, wing) * (1 - act.dive) * (1 - smooth(0.16, 0.55, e))
+        if (panel > 0) {
+          const chord = 0.793 + 0.131 * runner - 0.235 * kite + 0.076 * blade - 0.197 * a2
+          const drop = t * chord - 0.019 + 0.07 * runner - 0.041 * wave * drag
+          // Follow the bent spine under the shoulder span, especially
+          // when Sirocco folds forward on a loaded wing.
+          const aft = 0.207 + 0.386 * t + 0.069 * h + 0.057 * waveY + bend * smooth(-0.21, 0.433, t)
+          ty = mix(ty, neck.y + shoulderRise * (1 - t) - cs * drop - sn * wx, panel)
+          tz = mix(tz, neck.z + aft, panel)
         }
         if (p.planing > 0) {
           // The fast blade trails a wind-filled arc above the free leg.
@@ -324,10 +349,13 @@ export class Mantle {
     const base = top ? r.head : r.chest
     const swim = r.action.swim
     const stream = clamp(0.67 * r.rush + 0.21 * r.gust + 0.39 * r.glide)
-    const side = (0.32 + 0.35 * stream) * r.wind + dir * (top ? 0.72 : kite ? 0.31 : 0.52)
+    const flick = 1 - 0.63 * swim - 0.46 * r.action.dive
+    const side =
+      (0.32 + 0.35 * stream) * r.wind +
+      dir * (top ? 0.69 + 0.81 * stream : kite ? 0.37 : 0.65 + 1.18 * stream) * flick
     const reach = 0.34 + stream * (kite ? 1.57 : 1.08)
     const wave = 0.059 + 0.069 * stream
-    const drop = (top ? 0.63 : kite ? 1.25 : 0.91) * (1 - 0.85 * stream)
+    const drop = (top ? 0.63 : kite ? 1.25 : 0.91) * (1 - 0.914 * stream)
     const follow = Math.sin(q * 0.44) * 0.229
     // Both edges grow from a pin in the traveler's frame. Changing the
     // viewing side never flips a pennant or swaps the two tails.
@@ -338,13 +366,17 @@ export class Mantle {
       const wavelet = Math.cos(9.3 * t - 0.86 * q)
       const arc = Math.sin(Math.PI * t)
       const dx =
-        (top ? 0 : kite ? dir * 0.037 : 0.129) + t * (side + follow + 0.133 * curl) + arc * dir * 0.17
+        (top ? 0 : kite ? dir * 0.037 : 0.18) +
+        t * (side + follow + 0.133 * curl) +
+        arc * dir * (0.17 - 0.21 * stream)
       const dy =
         (top ? 0.19 : kite ? -0.116 : 0.009) +
-        (top ? 0.26 : kite ? -0.14 : 0.22) * arc * (0.56 + stream) -
+        (top ? 0.245 : kite ? -0.14 : 0.31) * arc * (0.56 + stream) * flick +
+        (top ? 0.36 : kite ? -0.14 : 0.357) * stream * t * flick -
         drop * t +
         t * (wave * (curl * 0.54 + wavelet) + 0.123 * r.action.fall) +
-        0.12 * t * Math.sin(q * 0.35 - 4.2 * t)
+        0.092 * t * Math.sin(q * 0.35 - 6.1 * t) +
+        0.091 * stream * Math.sin(t * 8.6 - 0.43 * q) * t
       const dz = (top ? 0 : 0.19) + reach * t + 0.16 * arc * curl - 0.42 * r.action.dive * t
       const tail = this.point.set(
         base.x + dx,
@@ -363,10 +395,27 @@ export class Mantle {
         (kite ? 1.09 : top ? 0.92 : 0.76) *
         (0.28 + 0.72 * Math.abs(wavelet)) *
         smooth(1, 0.88, t)
-      const tilt = width * (0.42 * wavelet + 0.64 * (1 - stream)) * dir
-      const depth = mix(o.z, r.pin.z + 0.012, pin)
-      b.dot(x - tilt - 0.24 * width, y - width, back, 0, -1, depth)
-      b.dot(x + tilt + 0.24 * width, y + width, kite ? 0xff5424 : front, 0, -1, depth)
+      const points = this.streamer
+      points[4 * j] = x
+      points[4 * j + 1] = y
+      points[4 * j + 2] = mix(o.z, r.pin.z + 0.012, pin)
+      points[4 * j + 3] = width * (kite ? 0.87 : 0.78)
+    }
+    // A ribbon drawn along a fixed screen diagonal disappears entirely
+    // when it runs parallel to that diagonal. Brush across the projected
+    // tangent using the same continuous, wind-driven centre line.
+    const v = this.streamer
+    for (let j = 0; j <= 128; j += 4) {
+      const prev = Math.max(0, j - 4)
+      const next = Math.min(128, j + 4)
+      const dx = v[next] - v[prev],
+        dy = v[next + 1] - v[prev + 1]
+      const w = v[j + 3] / Math.max(0.013, Math.sqrt(dx * dx + dy * dy))
+      const x = v[j],
+        y = v[j + 1],
+        depth = v[j + 2]
+      b.dot(x + dy * w, y - dx * w, back, 0, -1, depth)
+      b.dot(x - dy * w, y + dx * w, kite ? 0xff5424 : front, 0, -1, depth)
       b.join()
     }
   }

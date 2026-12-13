@@ -6,7 +6,7 @@ import {
   MeshBasicNodeMaterial,
   Vector3,
 } from 'three/webgpu'
-import { attribute, positionGeometry, positionWorld, varying, uniform } from 'three/tsl'
+import { attribute, positionGeometry, positionWorld, cameraPosition, varying, uniform } from 'three/tsl'
 import { type Pigments, shader, noiseCode } from './materials'
 
 // Position the painted strokes at the depths of the articulated joints.
@@ -14,13 +14,15 @@ import { type Pigments, shader, noiseCode } from './materials'
 // seam follows the warp and the solar mark stays on the moving cloth.
 const inkCode =
   `
-fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32,point:vec3f,media:vec2f,optic:vec4f,sunDir:vec3f)->vec3f {
+fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32,style:f32,point:vec3f,media:vec2f,optic:vec4f,sunDir:vec3f,eye:vec3f)->vec3f {
  let front=step(2.,cut.x);
  let u=cut.x-4.*front;
  let t=cut.y;
  let wing=air.x*(1.-front);
  let breeze=air.y;
- let sheet=mix(pos.xy,vec2f(u,t),step(0.,t));
+ // The mantle carries positive warp coordinates. Wrapped strokes use
+ // the same derivative space below -1.5. Flat marks use the image plane.
+ let sheet=select(vec2f(u,t),pos.xy,t<0. && t> -1.5);
  // Surface tangents come from the displaced world positions. Reverse
  // the winding on the lining so the same panel keeps its sunlight
  // while the camera crosses the edge. All derivatives precede branches.
@@ -41,7 +43,19 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
  let drag=mix(.5,value2(fibre),1.-smoothstep(.009,.041,pixel));
  let light=.024*(value2(7.*sheet)-.5);
  var pigment=dye;
- if(t>=0.) {
+ if(t< -1.5) {
+   // Bold planes of colour, a dark brush on the silhouette and dry
+   // breaks in the halftone. Keep this legible on a 3-pixel-wide calf.
+   let lit=smoothstep(-.23,-.055,wash+.098*drag);
+   let bright=smoothstep(.61,.71,wash-.14*drag);
+   let shade=mix(vec3f(.59,.53,.74),vec3f(1.,.945,.941),lit);
+   let contour=1.-smoothstep(.102,.387,abs(dot(normal,normalize(eye-point))));
+   let part=sin(u*43.982+t*2.85+.44*drag);
+   let pleat=smoothstep(.78,.89,part)*.134;
+   let glint=(.054+.042*drag)*bright;
+   pigment=dye*(shade+glint-pleat)+vec3f(.071,.044,.024)*bright+.018*(drag-.5);
+   pigment=mix(pigment,vec3f(.088,.064,.126),.78*contour);
+ } else if(t>=0.) {
    // Three cuts of sail, lit like stacked washes of opaque pigment.
    let ibis=1.-step(.5,abs(style-1.));
    let kite=step(1.5,style);
@@ -98,7 +112,8 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let heel=1.-smoothstep(.0,.009,abs(lip-.033)+toothy);
    // Eclipse and trailing beads on Sirocco, a tilted crescent on Ibis.
    let centre=vec2f(mix(-.099,.129,rider)*(1.-wing)+.132*rider*wing,.386-.026*wing+.033*rider);
-   let r=vec2f(mix(.361,.086,wing),mix(.112,.148,wing)+.009*rider);
+   let r=vec2f(mix(.269-.011*rider,.079,wing),mix(.129+.018*rider,.158,wing));
+
    let moon=(vec2f(u-.074*(t-.217),t-(.116-.105*wing)*u)-centre)/r;
    let arc=length(moon);
    let rim=length(moon+vec2f(.063+.067*ibis,.057+.23*ibis));
@@ -107,6 +122,9 @@ fn travelerInk(pos:vec3f,dye:vec3f,cut:vec2f,climate:vec4f,air:vec2f,eclipse:f32
    let bead= min(length(moon-vec2f(-.64,1.21))-.177,
        min(length(moon-vec2f(-.99,1.57))-.118,length(moon-vec2f(-1.29,1.893))-.076));
    let paint=max(moonInk,rider*(1.-smoothstep(-.03,.024,bead+toothy)));
+   let flutter=.091*sin(u*6.+t*4.+breeze*.35)+.051*ridge;
+   let underHem=smoothstep(.71,.775,t+flutter+.22*abs(u))*kite*wing*(1.-front);
+   cloth=mix(cloth,mix(saffronHem,vec3f(1.,.959,.775),.59*shade),underHem);
    let stamp=mix(paint*(1.-front),max(seam,heel*.69),kite)*(1.-front*smoothstep(.15,.55,air.x));
    // Shadow hatching is printed along the weave. Suppress the small
    // breaks as soon as the projected marks approach a pixel.
@@ -193,6 +211,7 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
       palette.media,
       palette.optics,
       palette.sun,
+      cameraPosition,
     )
     g.setAttribute('position', new BufferAttribute(this.pos, 3))
     g.setAttribute('dye', new BufferAttribute(this.dyes, 3))
@@ -243,7 +262,7 @@ fn footing(p:vec3f,eye:vec3f) -> vec3f {
     const j = this.v++
     this.pos[j * 3] = x
     this.pos[j * 3 + 1] = y
-    this.pos[j * 3 + 2] = z + (t < 0 ? this.inset + this.stroke : 0)
+    this.pos[j * 3 + 2] = z + (t === -1 ? this.inset + this.stroke : 0)
     if (!this.redraw) return
     this.dyes[j * 3] = (color >> 16) / 255
     this.dyes[j * 3 + 1] = ((color >> 8) & 255) / 255

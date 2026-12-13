@@ -3,6 +3,7 @@ import { defaults } from '../src/core/config.ts'
 import { synthesize, chartTitle, region } from '../src/core/atlas.ts'
 import { pads } from '../src/core/controls.ts'
 import { rideInput } from '../src/core/ride.ts'
+import { inspectFigures } from './qa-figure.mjs'
 import { takeFilm } from './take.mjs'
 import { planRide } from './roam.ts'
 import { recordSound } from './record-sound.mjs'
@@ -1251,6 +1252,8 @@ try {
       await api('shadows', true)
       await api('camera', null)
     }
+  } else if (mode === 'figures') {
+    await inspectFigures({ page, api, defaults, output })
   } else if (mode === 'soar') {
     await api('pause')
     await api('load', defaults.wind)

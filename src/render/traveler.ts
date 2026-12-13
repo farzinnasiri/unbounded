@@ -6,13 +6,15 @@ import type { Attire } from '../core/config'
 import type { Pigments } from './materials'
 import { Rig } from './rig'
 import { Ink } from './ink'
-import { arm, collar, leg, portrait, tunic, wrap } from './costume'
+import { fingers, collar, portrait, wrap } from './costume'
+import { Tailor } from './tailor'
 import { Mantle } from './mantle'
 
 // All three drawings share the same limb lengths, ground probes and lift.
-// The view determines brush order. Body strokes and the sail use one mesh.
+// Physical depth orders the strokes. Only the positions change on orbit.
 export class Traveler {
   private readonly brush: Ink
+  private readonly tailor: Tailor
   readonly mesh: Ink['mesh']
   private readonly rig = new Rig()
   private readonly mantle = new Mantle()
@@ -22,6 +24,7 @@ export class Traveler {
     readonly palette: Pigments,
   ) {
     this.brush = new Ink(palette)
+    this.tailor = new Tailor(this.brush, this.rig)
     this.mesh = this.brush.mesh
   }
   update(p: Pose, wind: V3, normal: V3, time: number, cam: PerspectiveCamera, style: Attire = 'ibis') {
@@ -34,34 +37,23 @@ export class Traveler {
       const f = r.limbs[i].foot
       this.palette.soles[i].value.set(f.x, f.z, f.y)
     }
-    const near = +(r.side > 0.025),
-      far = 1 - near
-    const facing = r.view < -0.09,
-      profile = Math.abs(r.side) > 0.51
-    const sailFirst = r.backView < -0.09 || (profile && r.backView < 0.29)
     const design = style === 'sirocco' ? 0 : style === 'ibis' ? 1 : 2
-    b.begin(design * 16 + near + +facing * 2 + +profile * 4 + +sailFirst * 8)
+    b.begin(design)
     b.style.value = design
     this.palette.fabric.value.set(r.fold, r.phase * 0.42)
     b.eye.value.copy(r.eye)
-    if (sailFirst) {
-      this.mantle.draw(b, r, p, style)
-      if (style !== 'ibis') this.mantle.ribbon(b, r, style, false)
+    this.tailor.tunic(style)
+    for (let k = 0; k < 2; k++) {
+      this.tailor.leg(k, style)
+      this.tailor.arm(k, style)
+      fingers(b, r, k, style)
     }
-    leg(b, r, far, style, false)
-    leg(b, r, near, style, true)
-    arm(b, r, far, style)
-    tunic(b, r, style)
-    if (!profile) arm(b, r, near, style)
-    if (!sailFirst) wrap(b, r, style)
-    if (!sailFirst) this.mantle.draw(b, r, p, style)
-    if (sailFirst) wrap(b, r, style)
-    if (profile) arm(b, r, near, style)
-    if (!sailFirst && style !== 'ibis') this.mantle.ribbon(b, r, style, false)
-    if (style === 'kite') this.mantle.ribbon(b, r, style, true)
+    wrap(b, r, style)
+    this.mantle.draw(b, r, p, style)
     portrait(b, r, style)
     collar(b, r, style)
-    if (style === 'ibis') this.mantle.ribbon(b, r, style, false)
+    this.mantle.ribbon(b, r, style, false)
+    if (style === 'kite') this.mantle.ribbon(b, r, style, true)
     b.finish()
   }
   dispose() {

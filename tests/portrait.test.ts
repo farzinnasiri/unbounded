@@ -341,7 +341,66 @@ it('previews grip and opening at rest and sheds tuning dust even at zero ground 
   }
 })
 
-it('reuses ink through a pose change and repaints after a change of foot or heel exposure', () => {
+it('keeps the crest over the spine through a dive, hard flare and loaded turns', () => {
+  const w = new World(defaults.wind),
+    sim = new Simulation(w, w.launch(), 0.79)
+  const scene = new Landscape(w),
+    rig = new Rig()
+  const { traveler, camera } = scene
+  const local = new Vector3(),
+    relative = new Vector3(),
+    axis = new Vector3()
+  let nearest = Infinity,
+    samples = 0
+  for (let i = 0; i < 1450; i += 12) {
+    const input = {
+      ...neutral(0.94),
+      drive: i < 245 ? 0 : i < 528 ? 1 : i < 760 ? -0.78 : 0.19,
+      jump: i < 191,
+      steer: i < 528 ? 0 : Math.cos(i * 0.009) * 0.813,
+      burst: i > 523 && i < 754,
+    }
+    for (let n = 0; n < 12; n++) sim.step(input)
+    const p = sim.p,
+      time = sim.tick * DT
+    camera.update(w, p, preferences, 0.1, 0.46)
+    for (const style of ['sirocco', 'ibis', 'kite'] as const) {
+      rig.pose(w, p, sim.wind, sim.n, time, camera.lens, style)
+      if (rig.fold < 0.89 || rig.glide < 0.8 || rig.action.dive > 0.03) continue
+      traveler.update(p, sim.wind, sim.n, time, camera.lens, style)
+      const g = traveler.mesh.geometry,
+        pos = g.getAttribute('position'),
+        uv = g.getAttribute('cut')
+      axis.subVectors(rig.pelvis, rig.chest)
+      // The centre seam, from just behind the collar to the bottom
+      // of the printed crest. Invert the projection as in the shader.
+      let count = 0
+      for (let j = 0; j < g.drawRange.count && count < 12; j++) {
+        const v = g.index!.getX(j)
+        if (uv.getY(v) < 0.04 || uv.getY(v) > 0.64 || Math.abs(uv.getX(v)) > 0.01) continue
+        if (uv.getY(v) < (count + 0.9) / 20) continue
+        count++
+        local.set(pos.getX(v), pos.getY(v), 0).lerp(rig.eye, pos.getZ(v) / rig.eye.z)
+        relative
+          .set(0, 0, 0)
+          .addScaledVector(rig.right, local.x)
+          .addScaledVector(rig.up, local.y)
+          .addScaledVector(rig.back, local.z)
+          .sub(rig.chest)
+        const along = axis.dot(relative) / axis.lengthSq()
+        const distance = relative.addScaledVector(axis, -Math.min(1, Math.max(0, along))).length()
+        nearest = Math.min(nearest, distance)
+        samples++
+      }
+      expect(count).toBe(12)
+    }
+  }
+  expect(samples).toBeGreaterThan(1800)
+  expect(nearest).toBeGreaterThan(0.155)
+  scene.dispose()
+})
+
+it('changes only positions on orbit, repainting exactly once per costume change', () => {
   const w = new World(defaults.wind)
   const sim = new Simulation(w, w.launch(), 0.79)
   const scene = new Landscape(w)
@@ -357,7 +416,8 @@ it('reuses ink through a pose change and repaints after a change of foot or heel
     sim.step(input)
     camera.update(w, p, preferences, 1 / 60, 402 / 874)
     const last = revision('cut')
-    const draw = (t: Traveler) => t.update(p, sim.wind, sim.n, sim.tick * DT, camera.lens)
+    const style = frame < 300 ? 'ibis' : frame < 600 ? 'sirocco' : 'kite'
+    const draw = (t: Traveler) => t.update(p, sim.wind, sim.n, sim.tick * DT, camera.lens, style)
     draw(traveler)
     const version = revision('cut')
     expect(g.index!.version).toBe(version)
@@ -387,8 +447,8 @@ it('reuses ink through a pose change and repaints after a change of foot or heel
     }
     reference.dispose()
   }
-  expect(repainted).toBeGreaterThan(2)
-  expect(reused).toBeGreaterThan(800)
+  expect(repainted).toBe(3)
+  expect(reused).toBe(897)
   scene.dispose()
 })
 

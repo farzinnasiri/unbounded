@@ -15,14 +15,12 @@ const legReach = 2 * legSegment - 0.002
 
 class Limb {
   readonly foot = print()
-  readonly ankle = new Vector3()
-  readonly toe = new Vector3()
-  readonly hip = new Vector3()
-  readonly knee = new Vector3()
-  readonly shoulder = new Vector3()
   readonly elbow = new Vector3()
   readonly hand = new Vector3()
   readonly ankle3 = new Vector3()
+  readonly hip3 = new Vector3()
+  readonly socket3 = new Vector3()
+  readonly direction = new Vector3()
   readonly knee3 = new Vector3()
   readonly hand3 = new Vector3()
   readonly elbow3 = new Vector3()
@@ -68,7 +66,6 @@ class ContactPlane {
 export class Rig {
   readonly action = new Gesture()
   readonly limbs = [new Limb(), new Limb()]
-  readonly hip = new Vector3()
   readonly neck = new Vector3()
   readonly brow = new Vector3()
   readonly pin = new Vector3()
@@ -101,7 +98,6 @@ export class Rig {
   faceView = 1
   blink = 0
   glance = 0
-  backView = 1
   lean = 0
   glide = 0
   fold = 0
@@ -357,7 +353,6 @@ export class Rig {
       hy = Math.min(hy, mix(ceiling, hy, trailing))
     }
     const pelvis = this.pelvis.set(hx, hy, hz)
-    this.project(this.hip, hx, hy, hz)
     // The spine rotates about the hips. Its length stays constant through
     // both edge changes and the release of a loaded turn.
     const tip =
@@ -380,10 +375,6 @@ export class Rig {
       )
       .normalize()
       .multiplyScalar(0.584)
-    // The painter's order follows the back of the torso even in a dive.
-    // Looking from underneath should put the body in front of the mantle.
-    const facing = (spine.y * dz - spine.z * v.y) / Math.max(0.0001, 0.584 * v.length())
-    this.backView = mix(this.view, facing, glide)
     const neck = this.chest.copy(pelvis).add(spine)
     this.project(this.neck, neck.x, neck.y, neck.z)
     // The gaze follows the dive, but a change of heading must not
@@ -420,8 +411,8 @@ export class Rig {
         a.set(hipX + axis.x, hipY + axis.y - 0.058, hipZ + axis.z)
       }
       const legPitch = mix(rise, swimTip, p.immersion)
-      this.project(l.ankle, a.x, a.y, a.z)
-      this.project(l.hip, hipX, hipY, hipZ)
+      l.hip3.set(hipX, hipY, hipZ)
+      l.socket3.set(a.x, a.y + 0.058, a.z)
       // Two bone knee with a forward, slightly outward bending plane.
       axis.multiplyScalar(1 / Math.max(0.001, length))
       const hinge = l.knee3.set(
@@ -440,16 +431,18 @@ export class Rig {
         this.floor.bend(knee, axis, socket, length * 0.5, 0.071)
         this.pier.bend(knee, axis, socket, length * 0.5, 0.071)
       }
-      this.project(l.knee, knee.x, knee.y, knee.z)
       // A planted shoe follows the heading. In the air the toes
       // point along the actual shin, even when the knee folds sharply.
       const pointed = clamp(0.79 * tuck + trailing)
-      this.project(
-        l.toe,
-        a.x + side * (0.049 - 0.041 * pointed) + (a.x - knee.x) * 0.27 * pointed,
-        a.y - 0.018 + (a.y + 0.058 - knee.y) * 0.327 * pointed,
-        a.z - 0.146 * (1 - pointed) + (a.z - knee.z) * 0.329 * pointed,
-      )
+      // Roll from the contact tangent onto a pointed toe. A high knee
+      // draws the heel back. The two feet never borrow the lens bearing.
+      const toeOut = side * (0.28 + 0.095 * rest) - 0.14 * p.carveLoad
+      const nx = cy * n.x + sy * n.z,
+        nz = cy * n.z - sy * n.x
+      const tilt = (nx * toeOut - nz) / (1 + n.y)
+      const flex = l.direction.set(toeOut - nx * tilt, nz - nx * toeOut, -1 - nz * tilt)
+      const point = this.delta.subVectors(l.socket3, knee).normalize()
+      flex.normalize().lerp(point, pointed).normalize()
 
       const clavicle = 0.208 + 0.042 * runner - 0.032 * ibis - 0.065 * kite
       const shoulder = l.shoulder3.set(
@@ -467,7 +460,6 @@ export class Rig {
               act.windup),
       )
       if (this.nearRock) this.slide(shoulder, 0.076)
-      this.project(l.shoulder, shoulder.x, shoulder.y, shoulder.z)
       const inside = Math.max(0, side * p.carveLoad),
         outside = Math.max(0, -side * p.carveLoad)
       const spread = clamp(width * 1.12 + 0.13 * (1 - width) * p.spread + 0.32 * ibis * sit)
