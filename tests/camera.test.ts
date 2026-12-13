@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sightlines } from '../scripts/sightlines'
 import { synthesize } from '../src/core/atlas'
 import { rideInput } from '../src/core/ride'
 import { Vector3 } from 'three/webgpu'
@@ -9,6 +10,23 @@ import { World, type Environment } from '../src/core/world'
 import { ChaseCamera } from '../src/render/camera'
 
 describe('chase camera', () => {
+  it('finds the start of the longest obstruction between saved images', () => {
+    const w = new World(defaults.salt)
+    const s = new Simulation(w, w.launch())
+    const { report, sample } = sightlines(w, preferences)
+    for (let tick = 1; tick <= 20; tick++) {
+      s.step(neutral())
+      // Inject two short occlusions in the view only. Neither affects
+      // the following tick or the traveler's actual path.
+      const y = s.p.y
+      if (tick === 4 || (tick >= 10 && tick <= 15)) s.p.y -= 5
+      sample(s)
+      s.p.y = y
+    }
+    expect(report.samples).toBe(10)
+    for (const point of report.joints)
+      expect(point).toMatchObject({ blocked: 4, longest: 3, sinceTick: 10 })
+  })
   it('holds a chosen orbit while parked, then comes behind the moving rider', () => {
     const w = new World(defaults.salt)
     const s = new Simulation(w, w.launch())

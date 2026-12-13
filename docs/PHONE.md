@@ -21,11 +21,17 @@ Dev and Internal install side by side and keep separate saves. The LAN commands 
 4. On the same Wi-Fi, run `make expo-dev` and scan **Metro’s QR**. This second code opens the running project in Unbounded Dev. Allow local network access. If Portless is unavailable, use `make start`.
 5. Rebuild the client after changing native dependencies or configuration. JavaScript and asset edits normally arrive directly through Metro.
 
-Both builds have a procedural stereo instrument. Turn off Silent Mode, turn up the phone and move the left pad. Turn the right ring slowly and feel for short pulses at its detents. Turn **FPS → View → Haptics** off to isolate the sound. Enabling haptics again gives a test pulse. **Stats → Audio & touch** shows the available API, the native count of successful and failed pattern starts since launch on supported iOS hardware, and the largest sampled audio signal level since the last clear. That reading is upstream of the physical speaker, mute switch and volume buttons.
+Both builds have a procedural stereo instrument. Turn off Silent Mode, turn up the phone and move the left pad. Slide the right thumb control and feel for small pulses. Tap Jump, hold Brake, then try a landing and a turn on ice. Turn **FPS → View → Haptics** off to isolate the sound. Enabling haptics again gives a test pulse. **Stats → Audio & touch** shows the available API, the native count of successful and failed pattern starts since launch on supported iOS hardware, and the largest sampled audio signal level since the last clear. That reading is upstream of the physical speaker, mute switch and volume buttons.
 
 For a disconnected test, run `make build-ios-internal` and install the app using its own QR. Close Metro, enable Airplane Mode, launch Unbounded Internal, play, quit and relaunch. Check that the world and progress survive.
 
 Use `make builds` to find GitHub run IDs. If a cloud build succeeded and the local step was interrupted, use `make build-ios-dev BUILD=<run-id>` or `make build-ios-internal BUILD=<run-id>` at the matching commit within one day. The private link and terminal QR are saved in `~/.config/unbounded/install-<run-id>.txt` with a scannable PNG beside it. Anyone with the link can download the IPA, which contains the provisioning profile. Keep the file and QR private.
+
+## Try the three travelers
+
+Tap the world name and select Sirocco, Ibis or Kite. Change travelers mid-ride, reopen the sheet, then quit and relaunch. Check that the selected traveler and position survive. The portraits change the drawing and cloth cut. The controls and physics stay the same.
+
+For a repeatable comparison choose **Enter code** and type 734, then **Return to start**. Ride straight at the rock opening and drag above the thumb controls to look up. For a second test, choose Wind Loom and hold Jump. In Amlis Sea (code 5), pull the slider down to dive and hold Kick with the slider up to surface. For a continuous transition from swimming to gliding, enter 6534 and hold **Kick** for about 18 seconds. The rising air can carry the wing high above the sea. Drag upward with a second finger to look down. The [first rides](../README.md#take-a-first-ride) link to the web equivalents.
 
 ## Take a measurement
 
@@ -35,7 +41,9 @@ Use Internal for device timing. Tap **FPS → Stats → Run 30 s test**. When th
 
 ### Simulator evidence
 
-`make test-ios-sim` builds an unsigned Release app on a fresh public macOS runner. An isolated XCUITest target runs each world in turn. It uses the on-screen Copy button after each ride and reads the simulated device pasteboard after the test exits. The [validator](../scripts/ios-ui/report.py) checks for a release report with the right family, seed, recipe, tick count, nonzero output, no recoveries and the expected timing history. The GitHub artifact contains data from the fresh Simulator only. A physical phone never publishes reports through this workflow.
+`make test-ios-sim` builds an unsigned Release app on a fresh public macOS runner. An isolated XCUITest target runs the two measured rides in turn. When `RECORD=true`, a separate gesture pass selects each traveler, orbits the camera, adjusts the slider, jumps in moving air and swims in world 5. It uses the on-screen Copy button after each ride and reads the simulated device pasteboard after the test exits. The [validator](../scripts/ios-ui/report.py) checks for a release report with the right family, seed, recipe, tick count, nonzero output, no recoveries and the expected timing history. The GitHub artifact contains data from the fresh Simulator only. A physical phone never publishes reports through this workflow.
+
+The gesture test scans the painted handle in the screenshot until it reaches each end of the slider. It uses portrait coordinates for the reference Simulator size. If the control proportions or palette change, adjust the measurement in [Traversal.swift](../scripts/ios-ui/Traversal.swift) and the web bounds check in [qa.mjs](../scripts/qa.mjs) together.
 
 ## How builds work
 

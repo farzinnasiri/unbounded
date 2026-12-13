@@ -7,11 +7,13 @@ import path from 'node:path'
 import { chartTitle } from '../src/core/atlas.ts'
 import { HZ, Simulation } from '../src/core/sim.ts'
 import { World } from '../src/core/world.ts'
+import { sightlines } from './sightlines.ts'
 
 const dir = process.env.QA_OUT ?? 'artifacts/browser'
 const files = (await readdir(dir)).filter((f) => /^(?:salt|wind|\d+)-route\.json$/.test(f))
 assert(files.length, 'No completed rides. Run make qa-journey first with the same QA_OUT.')
 const album = []
+const views = {}
 const round = (n) => Math.round(n * 10) / 10
 
 for (const file of files) {
@@ -22,6 +24,7 @@ for (const file of files) {
   assert.equal(String(first.world.atlas ?? first.world.family), name)
   assert(first.tick === 0 && trace.length >= 2)
   const sim = new Simulation(w, w.launch(), first.pose.tune)
+  const sight = sightlines(w, first.options)
   const samples = [],
     stops = [],
     cells = new Set()
@@ -74,6 +77,7 @@ for (const file of files) {
   for (const segment of route) {
     for (let i = 0; i < segment.ticks; i++) {
       sim.step(segment.input)
+      sight.sample(sim)
       if (sim.tick % (HZ / 4) === 0) record()
     }
   }
@@ -82,7 +86,17 @@ for (const file of files) {
   assert.equal(sim.distance, summary.distance)
   assert.equal(sim.recoveries, 0)
   album.push({ name, title: chartTitle(first.world), traveler: first.options.traveler, stops, samples })
-  console.log(name, stops.length, 'images', cells.size, 'cells at 4 Hz')
+  views[name] = sight.report
+  const hidden = sight.report.joints.map((joint) => joint.blocked).join('/')
+  console.log(
+    name,
+    stops.length,
+    'images',
+    cells.size,
+    'cells at 4 Hz',
+    hidden,
+    'blocked head/chest/hip samples',
+  )
 }
 const order = (name) => (name === 'wind' ? -2 : name === 'salt' ? -1 : Number(name))
 album.sort((a, b) => order(a.name) - order(b.name))
@@ -95,4 +109,5 @@ await writeFile(
   out,
   template.replace(slot, () => data),
 )
+await writeFile(path.join(dir, 'Sightlines.json'), JSON.stringify(views, null, 2) + '\n')
 console.log(out)
