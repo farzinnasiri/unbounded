@@ -1,5 +1,5 @@
 import type { Ink } from './ink'
-import type { Rig } from './rig'
+import { brimRadius, type Rig } from './rig'
 import type { Attire } from '../core/config'
 import { clamp, mix, smooth } from '../core/math'
 
@@ -354,6 +354,45 @@ export function arm(b: Ink, r: Rig, k: number, style: Attire) {
     xx + 0.1 * u - 0.038 * v,
     yy + 0.1 * v + 0.038 * u,
   )
+  if (style === 'ibis') {
+    // The long black sleeve flares past the elbow and falls below the
+    // reaching arm. Pull it taut when the sail is open.
+    const hem = 0.137 + 0.043 * (1 - r.glide)
+    const cuff = mix(c.x, f.x, 0.29),
+      cuffY = mix(c.y, f.y, 0.29)
+    const drag = 0.081 + 0.069 * r.glide
+    const px = cuff + hem * u * side + 0.041 * r.wind,
+      py = cuffY + hem * v * side - drag
+    b.quad(
+      ink,
+      a.x + u * 0.092 * side,
+      a.y + v * 0.092 * side,
+      px,
+      py,
+      cuff - u * 0.072 * side,
+      cuffY - v * 0.072 * side,
+      c.x - u * 0.044 * side,
+      c.y - v * 0.044 * side,
+    )
+    b.quad(
+      dusk,
+      a.x + u * 0.059 * side,
+      a.y + v * 0.059 * side,
+      px,
+      py,
+      cuff + 0.024 * u * side,
+      cuffY + 0.024 * v * side,
+    )
+    b.quad(
+      0x574055,
+      c.x + 0.076 * u * side,
+      c.y + 0.076 * v * side,
+      px,
+      py,
+      cuff + 0.06 * u * side,
+      cuffY + 0.06 * v * side,
+    )
+  }
   b.layer(c, f)
   b.oval(c.x, c.y, 0.055, 0.057, runner ? deep : cloth, 7)
   const wx = mix(c.x, f.x, 0.83),
@@ -609,7 +648,7 @@ function face(b: Ink, r: Rig, hidden: boolean) {
   const front = smooth(0.41, -0.48, r.faceView)
   const turn = -r.faceSide,
     t = turn * 0.081
-  const color = hidden ? 0x51202b : skin
+  const color = hidden ? 0x9b4832 : skin
   b.layer(h)
   b.oval(x, y + 0.002, 0.112, 0.127, 0x51202b, 10)
   b.quad(
@@ -635,7 +674,7 @@ function face(b: Ink, r: Rig, hidden: boolean) {
     x + t * 0.47,
     y - 0.064,
   )
-  b.quad(hidden ? 0x60302e : amber, x + t * 0.41, y - 0.055, nose, y - 0.027, x + 0.061 * t, y - 0.059)
+  b.quad(hidden ? 0xcb7344 : amber, x + t * 0.41, y - 0.055, nose, y - 0.027, x + 0.061 * t, y - 0.059)
   b.quad(
     hidden ? dark : deep,
     x + t * 0.38,
@@ -645,31 +684,61 @@ function face(b: Ink, r: Rig, hidden: boolean) {
     x + t * 0.67 + 0.018 * front,
     y - 0.074,
   )
-  const width = front * 0.102
+  const width = front * 0.085
   if (hidden) {
+    // Orange light reflected from the mantle reaches the underside of
+    // the chin. Leave only a fine sliver of light under the hat shadow.
+    const cheek = x + t * 0.7
     b.quad(
-      ink,
-      x + t - width,
-      y + 0.061,
-      x + t + width,
-      y + 0.066,
-      x + t + 0.061 * front,
-      y - 0.031,
-      x + t - width,
-      y - 0.009,
+      0xd4844f,
+      cheek - 0.058 * front,
+      y - 0.055,
+      nose,
+      y - 0.032,
+      cheek + 0.086 * front,
+      y - 0.021,
+      cheek + 0.026 * front,
+      y - 0.096,
+    )
+    b.quad(
+      0x65302f,
+      x + t * 0.5 - width,
+      y + 0.058,
+      x + t * 0.5 + width,
+      y + 0.075,
+      x + t * 0.63 + 0.075 * front,
+      y - 0.017,
+      x + t * 0.58 - width,
+      y - 0.032,
     )
     b.leaf(
-      x + t - 0.042 * front,
+      cheek - 0.049 * front,
       y - 0.066,
-      x + t,
-      y - 0.078,
-      x + t + 0.025 * front,
-      y - 0.084,
-      x + t + 0.046 * front,
-      y - 0.062,
-      leather,
-      3,
+      cheek,
+      y - 0.081,
+      cheek + 0.012 * front,
+      y - 0.064,
+      cheek + 0.032 * front,
+      y - 0.06,
+      0x331627,
+      4,
     )
+    for (let i = -1; i <= 1; i += 2) {
+      const px = x + t + 0.045 * i * front
+      const w = 0.026 * front * (1 - 0.65 * Math.max(0, i * turn))
+      b.leaf(
+        px - w,
+        y - 0.005,
+        px - 0.003 * front,
+        y - 0.016,
+        px + 0.011 * front,
+        y - 0.001,
+        px + w,
+        y + 0.001,
+        ink,
+        4,
+      )
+    }
   } else {
     // A single lit cheek, bridge of the nose and two independent brows.
     b.quad(
@@ -731,18 +800,20 @@ function hat(b: Ink, r: Rig) {
     x = c.x,
     y = c.y + 0.087
   const slope =
-    0.058 * r.lean + 0.032 * r.faceSide + 0.011 * Math.sin(0.63 * r.phase) + 0.038 * r.glance + 0.017
-  const rise = clamp((r.back.y + 0.048 + 0.049 * r.rush) * 0.245, -0.205, 0.196)
-  const radius = 0.411
+    0.068 * r.lean + 0.057 * r.faceSide + 0.011 * Math.sin(0.63 * r.phase) + 0.047 * r.glance + 0.029
+  const rise = r.brim
+  const radius = brimRadius
   const peak = Math.max(0, rise)
+  const cy = r.pin.y
   // A small dark nape and windblown locks keep the rear silhouette
   // separate from the brim and the high collar.
   b.layer(c)
   const back = smooth(-0.52, 0.47, r.faceView)
-  b.oval(x - 0.052 * r.faceSide, c.y + 0.027, 0.113, 0.041 + 0.091 * back, ink, 9)
+  const nape = x + 0.058 * r.faceSide
+  b.oval(nape, c.y + 0.045, 0.105, 0.033 + 0.118 * back, ink, 9)
   for (let i = 0; i < 5; i++) {
-    const d = i * 0.042 - 0.115
-    const z = c.y + 0.029 - 0.16 * back + 0.021 * Math.sin(2.7 * i)
+    const d = i * 0.035 - 0.071 + 0.068 * r.faceSide
+    const z = c.y + 0.044 - 0.164 * back + 0.021 * Math.sin(2.7 * i)
     b.leaf(
       x + d,
       c.y + 0.04,
@@ -750,12 +821,16 @@ function hat(b: Ink, r: Rig) {
       c.y + 0.031,
       x + d + 0.031,
       c.y - 0.127 * back,
-      x + d - 0.043 + 0.065 * r.wind,
+      x + d - 0.029 + 0.082 * r.wind,
       z,
       i % 2 ? ink : dark,
       4,
     )
   }
+  const ear = x - 0.086 * r.faceView + 0.052 * r.faceSide
+  const glint = smooth(0.36, -0.35, r.faceView)
+  b.oval(ear, c.y - 0.026, 0.019 * glint, 0.031 * glint, skin, 7)
+  b.halo(ear - 0.003, c.y - 0.065, 0.017 * glint, 0.006 * glint, gold)
   // Two continuously curved edges with a black underside visible below.
   b.start()
   for (let i = 0; i <= 28; i++) {
@@ -773,31 +848,41 @@ function hat(b: Ink, r: Rig) {
       h = Math.sqrt(Math.max(0, 1 - u * u))
     const x0 = x + u * radius,
       y0 = y - u * slope
-    const hi = y0 + Math.max(peak * h, (1 - Math.abs(u)) * 0.119)
+    const hi = y0 + Math.max(Math.abs(rise) * h, (1 - Math.abs(u)) * (cy - y))
     const lo = y0 - rise * h
     b.dot(x0, hi, i < 16 ? 0xff5425 : 0xb31720)
-    b.dot(
-      x0,
-      Math.max(lo, hi - 0.003) - Math.max(0, hi - lo),
-      i < 11 ? red : i < 17 ? 0xd92318 : 0x971525,
-    )
+    b.dot(x0, Math.min(lo, hi) - 0.003, i < 11 ? red : i < 17 ? 0xd92318 : 0x971525)
     b.join()
   }
-  b.quad(hot, x - radius, y + slope, x + 0.003, y + 0.121, x - 0.064, y + 0.082 - peak * 0.77)
-  b.line(
-    x - radius,
-    y + slope,
+  const reveal = smooth(0, 0.084, rise)
+  b.quad(
+    hot,
+    x - radius * reveal,
+    y + slope * reveal,
     x,
-    y - 2 * rise - 0.006,
-    x + radius,
-    y - slope,
-    0.002,
-    0.006,
-    0.003,
-    0x531623,
-    16,
+    mix(y, cy, reveal),
+    x - 0.064 * reveal,
+    y + (0.082 - peak * 0.49) * reveal,
   )
-  const cy = y + Math.max(0.123, peak * 0.97)
+  b.quad(
+    0xf94023,
+    x,
+    mix(y, cy, reveal),
+    x - 0.236 * reveal,
+    y + (slope * 0.56 - peak * 0.78) * reveal,
+    x - 0.142 * reveal,
+    y + (slope * 0.34 - peak * 0.9) * reveal,
+  )
+  // A folded paper edge, with the rim light falling off on the right.
+  b.start()
+  for (let i = 0; i <= 32; i++) {
+    const u = i / 16 - 1,
+      h = Math.sqrt(1 - u * u)
+    const rim = y - u * slope - Math.abs(rise) * h
+    b.dot(x + u * radius, rim - 0.007 * h, i < 8 ? 0xeb642f : 0x471321)
+    b.dot(x + u * radius, rim + 0.006 * h, i < 14 ? 0xff9842 : 0x921624)
+    b.join()
+  }
   b.oval(x, cy, 0.024, 0.021, hide, 8)
   b.oval(x - 0.004, cy + 0.006, 0.015, 0.013, gold, 6)
   b.oval(x - 0.008, cy + 0.011, 0.006, 0.007, white, 5)

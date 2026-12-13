@@ -337,6 +337,37 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   loomRock+=vec3f(.123,.078,.011)*smoothstep(.36,.79,direct)*mesa;
   let mist=exp(-max(0.,p.y)*.015)*.59;
   loomRock=mix(loomRock,vec3f(.005,.258,.644),mist);
+  // In a warm basin each harder seam forms a pale lip. Its windward
+  // face catches drifting seeds, while bare flutes hold cool sky light.
+  // Read the same bed and normal as the plant roots, including at the
+  // floor of a canyon where direct light may never reach the slope.
+  let growth=0.;
+  if(growth>0.) {
+    let windward=-dot(n.xz,vapor.xy)/max(1.,length(vapor.xy));
+    let scarp=clamp(slope*1.58,0.,1.);
+    let slab=bed*.042+.14*slip+.097*dry+.12*pigment;
+    let vein=abs(fract(slab)-.32);
+    let lip=1.-smoothstep(.032,.071+aa*.39,vein);
+    let reef=1.-smoothstep(.09,.24+aa*.37,vein);
+    let grove=smoothstep(-.19,.16,pigment+.54*slip+.16*knot+.2*windward);
+    let washout=smoothstep(.72,.93,n.y+.066*slip+.08*pigment);
+    let sward=smoothstep(-.07,.15,pigment+.61*wash+.16*brush+.092*seam);
+    let rise=smoothstep(8.,154.,p.y+31.*pigment+11.*slip);
+    let jade=vec3f(.047,.544,.535)+vec3f(.005,.204,.062)*grove;
+    let cobalt=vec3f(.074,.262,.567)+vec3f(.052,.15,.07)*rise;
+    let stone=mix(cobalt,jade,.17+.5*grove+.22*soleil);
+    var faceRock=mix(stone,vec3f(.44,.872,.753),.34*reef+.17*grove+.17*rise);
+    faceRock=mix(faceRock,vec3f(.995,.872,.567),lip*(.22+.25*rise+.16*windward));
+    let swale=mix(vec3f(.111,.438,.392),vec3f(.224,.721,.503),.49*sward+.43*grove);
+    let grainland=mix(vec3f(.968,.684,.281),vec3f(1.,.945,.707),.3+.64*sward);
+    let crest=smoothstep(.57,.84,rise+.47*grove+.11*wash);
+    var table=mix(swale,grainland,clamp(.17*sward+.87*crest+.19*seam,0.,1.));
+    table+=vec3f(.18,.239,.045)*sward*soleil;
+    let alt=mix(faceRock,table,washout);
+    let cuts=clamp(.056*seam+.086*striae*scarp+.108*lip-.071*splits,-.1,.23);
+    let light=alt*(.76+.18*soleil+.12*crisp)+cuts+.13*pigment+.162*wash+.11*chip+.085*dry;
+    loomRock=mix(loomRock,light,growth*(.57+.32*(1.-rise)));
+  }
   var c=mix(basin,loomRock,loom);
   // A lake on the ochre tables can be half frozen. The scoured face
   // reflects the same horizon as the liquid beside it, with a much
@@ -389,7 +420,10 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let castWeight=shadow*(1.-.66*wet*(1.-loom));
   let cool=mix(vec3f(.42,.695,.90),vec3f(.235,.54,.754),loom);
   let bounce=mix(vec3f(.018,.056,.084),vec3f(.002,.067,.117),loom);
-  c=mix(c,c*cool+bounce,castWeight);
+  let lush=growth*loom*(1.-wet)*(1.-snow)*(1.-frozen);
+  let fillSky=mix(cool,vec3f(.395,.724,.857),lush);
+  let indirect=bounce+lush*vec3f(.017,.041,.046);
+  c=mix(c,c*fillSky+indirect,castWeight);
   c*=1.-enclosure*vec3f(1.,.79,.58);
   // Snow compacts into a blue groove and a lip of loose crystals.
   // Ice picks up a bright scratch. The same cut opens hot clinker.
@@ -654,6 +688,7 @@ fn imprints(map:texture_2d<f32>,s:sampler,p:vec3f,uv:vec2f,person:vec4f,sun:vec3
       // would evaluate both sets of terrain chemistry on some backends.
       rockCode
         .replace('let loom=climate.x;', `let loom=${(1 - this.world.glacial).toFixed(4)};`)
+        .replace('let growth=0.;', `let growth=${this.world.grass.toFixed(5)};`)
         .replace('let sea=0.;', `let sea=${this.world.sea.toFixed(5)};`)
         .replace('let magma=cover.w;', s.geothermal <= 0.34 ? 'let magma=0.;' : 'let magma=cover.w;')
         .replace(

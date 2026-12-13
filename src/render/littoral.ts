@@ -72,7 +72,7 @@ export class DriftPatch {
         depth = w.sea - y
       // Unbroken films of salt are left open. In a flooded canyon,
       // light and wave exposure confine the tall growth to the shelves.
-      if (depth < 0.12 && bed < 0.06) continue
+      if (depth < 0.12 && bed < 0.06 && w.grass < 0.09) continue
       const offshore = depth > 0.73
       const axis = w.air
       const along = x * axis.x + z * axis.z,
@@ -121,7 +121,14 @@ export class DriftPatch {
           const growth =
             (0.35 + 0.65 * dry) * (0.48 + 0.52 * dense) * smooth(-2, 9, contact.temperature) * (1 - heat)
           if (growth < 0.08 || contact.brine > 0.3) continue
-          size = (0.42 + 0.93 * b * b) * (0.45 + 0.93 * clamp(belt)) * (0.4 + 0.84 * exposure) * growth
+          const root = bed >= 0.06 ? 1 : w.grass
+          size =
+            (0.42 + 0.93 * b * b) *
+            (0.45 + 0.93 * clamp(belt)) *
+            (0.4 + 0.84 * exposure) *
+            growth *
+            root *
+            (1 + w.grass * (0.09 + 0.24 * b))
         }
       }
       if (size < 0.072) continue
@@ -152,6 +159,8 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let fan=select(0.,1.,k==3.);
  let sea=kelp+fan;
  let variety=fract(h*37.19+blade*.1627);
+ let reed=select(0.,1.,k==0.);
+ let tuft=reed*smoothstep(.58,.8,variety);
  let a=h*17.+blade*2.3999;
  let skew=vec2f(cos(a),sin(a));
  let u=length(local.xy);
@@ -164,12 +173,13 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let stroke=climate.w*(.94+.079*u)+.27*dot(root.xz,wind)+.21*blade;
  let bend=.65*sin(stroke)+.29*sin(2.4*stroke+h*6.2)+.16*sin(stroke*.68-t*3.);
  let sway=wind*(.26+.49*clamp(u*.069,0.,1.)+.25*bend);
- let lean=skew*(.14+.27*variety+.21*fan)+sway*(1.-.94*salt);
- let lift=t*(.66+.46*variety);
+ let lean=skew*(.14+.27*variety+.21*fan+.16*reed)+sway*(1.+.21*reed-.94*salt);
+ let lift=t*(.66+.46*variety+.126*tuft);
  let height=lift*(1.-.31*dot(lean,lean)*.5);
  let current=kelp*vec2f(sin(.69*stroke-t*5.3),cos(.51*stroke-t*5.3))*.147;
  let side=skew*(.12*blade/5.+.028)*(.19+.55*(1.-sea));
  let offset=side+lean*t*(.18+.79*t)+current*t+width*sea*.078*sin(9.*t+stroke)*t;
+ let whip=skew*(.19+.13*variety)*sin(t*3.14)+wind*t*t*(.033+.21*t+.077*sin(stroke+4.4*t));
  let radial=root.xz-scout.xy;
  let behind=clamp(-dot(radial,pressure.xy),0.,pressure.z);
  let loaded=radial+pressure.xy*behind;
@@ -180,10 +190,12 @@ fn grow(p:vec3f,root:vec4f,local:vec4f,eye:vec3f,scout:vec4f,climate:vec4f,press
  let push=loaded/max(.16,near)+pressure.xy*.34;
  let bow=touch*t*(1.-.68*salt);
  // A flexible stem and a loose crust have different responses to a boot.
- let pressed=offset+push*bow*.54;
+ let pressed=offset+push*bow*.54+reed*whip;
  let y=height*(1.-touch*(.73+.26*salt));
  let pennant=1.-smoothstep(.0,.27,abs(t-.8));
- let shape=mix(.76+.31*sin(3.14*t)-.63*t+.79*pennant*smoothstep(.55,.82,variety),1.-.3*t,salt);
+ let brush=.54+.32*sin(4.1*t)-.24*t;
+ let sheaf=mix(brush,.18+1.12*pennant,tuft);
+ let shape=mix(mix(.76+.31*sin(3.14*t)-.63*t,sheaf,reed),1.-.3*t,salt);
  let tip=mix(.032,.105,salt)+.156*fan;
  let frond=.42+.41*sin(3.14*t)+.18*variety+.09*sin(28.*t+stroke+blade);
  let lace=.78*sin(2.79*t)+.12*sin(12.*t+.37*blade);
@@ -231,6 +243,15 @@ fn glaze(leaf:vec3f,root:vec4f,local:vec4f,p:vec3f,eye:vec3f,solar:f32,climate:v
  var c=mix(dark,middle,smoothstep(.03,.61,lit));
  c=mix(c,light,smoothstep(.6,1.,lit)*(.58+.35*facet));
  c+=.07*(facet-.5);
+ if(k==0.){
+    let awn=smoothstep(.58,.8,detail)*smoothstep(.59,.83,t);
+    let hair=abs(leaf.x);
+    let glint=smoothstep(.74,.97,hair)+.64*(1.-smoothstep(.0,.17,hair));
+    let barb=.5+.5*cos(t*117.-hair*5.+14.*seed);
+    let sunlit=mix(vec3f(.968,.541,.134),vec3f(1.,.992,.784),.38+.43*barb+.15*facet);
+    c=mix(c,sunlit,awn);
+    c+=vec3f(.14,.125,.061)*glint*smoothstep(.04,.77,t);
+ }
  if(k==2.){
     let axis=abs(leaf.x+.065*sin(17.*t+detail));
     let vein=(1.-smoothstep(.0,.15,axis))+.61*smoothstep(.7,.98,axis);
@@ -274,7 +295,7 @@ export class Littoral {
     const g = new InstancedBufferGeometry()
     const vertices: number[] = [],
       indices: number[] = []
-    const divisions = world.sea > 1 ? 10 : 5
+    const divisions = world.sea > 1 ? 10 : world.grass > 0.22 ? 7 : 5
     for (let j = 0; j < 5; j++) {
       for (let i = 0; i <= divisions; i++) {
         const off = vertices.length / 3

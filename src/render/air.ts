@@ -54,7 +54,7 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:v
   let flooded=water*(1.-smoothstep(-2.,1.,eye.y-media.x));
   let submerged=water*(1.-smoothstep(-3.,3.,p.y-media.x));
   let path=1.-abs(submerged-flooded);
-  let view=smoothstep(13.,47.,dist)*(1.-smoothstep(119.,254.,dist))*path*mix(1.,.53,flooded);
+  let view=smoothstep(9.,36.,dist)*(1.-smoothstep(119.,254.,dist))*path*mix(1.,.53,flooded);
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
   return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
@@ -95,7 +95,13 @@ fn loom(f:vec4f,life:vec4f,climate:vec4f,band:vec4f,shade:f32,media:vec2f) -> ve
   alpha*=band.z*fringe;
   let cinder=mix(vec3f(.489,.052,.059),vec3f(1.,.886,.52),clamp(.19*core+.83*up+.65*glint+.2*beam,0.,1.));
   c=mix(c,cinder,media.y);
-  let glancing=mix(c,c*vec3f(.51,.76,.98),shade);
+  // A pair of short golden ripples travels along real rising air. Let
+  // it keep some sky light even in the blue shadow below a ridge.
+  let bead=up*smoothstep(.87,.999,.5+.5*cos(flow*2.15+seed*3.9-3.*u));
+  let stitch=(.52*glint+.72*core+.39*second)*bead;
+  alpha+=band.z*fringe*stitch*.5;
+  c=mix(c,vec3f(1.,.936,.475),clamp(stitch+.23*up*core,0.,1.));
+  let glancing=mix(c,c*vec3f(.51,.76,.98),shade*(1.-.72*up));
   return vec4f(glancing*(.36+.73*climate.y),clamp(alpha*(1.-.18*shade),0.,.78));
 }
 `
@@ -147,10 +153,10 @@ class AirCell {
     const { x: i, z: j, rng } = this
     const s = streams - this.pending
     const line = this.lines[s]
-    const originX = (line.x = (i + rng()) * side),
-      originZ = (line.z = (j + rng()) * side)
+    let originX = (i + rng()) * side,
+      originZ = (j + rng()) * side
     const floor = world.height(originX, originZ)
-    const altitude =
+    let altitude =
       s === 0
         ? floor + 9 + 22 * rng()
         : s === 1
@@ -161,6 +167,26 @@ class AirCell {
     const phase = (line.phase = rng() * TAU)
     const width = 9 + rng() * 16
     const step = 5.7 + 2.6 * rng()
+    // Spend one of the four strands on the most readable rising
+    // current in this cell. A buried seed used to hide valley exits.
+    if (s === 2) {
+      let best = -Infinity
+      for (let k = 0; k < 4; k++) {
+        const x = k ? (i + rng()) * side : originX,
+          z = k ? (j + rng()) * side : originZ
+        const base = k ? world.height(x, z) : floor
+        const y = k ? base + 14 + 31 * rng() : Math.max(altitude, base + 9)
+        const lift = world.windAt(x, y, z, wind).y
+        if (lift > best) {
+          best = lift
+          originX = x
+          originZ = z
+          altitude = y
+        }
+      }
+    }
+    line.x = originX
+    line.z = originZ
     const { min, max } = line.bounds.makeEmpty()
     const r = (stations - 1) / 2
     for (let dir = -1; dir <= 1; dir += 2) {

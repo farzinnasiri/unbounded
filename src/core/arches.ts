@@ -135,6 +135,9 @@ export class Section {
   top = 0
   bottom = 0
   normal(y: number, n: V3) {
+    return unit(this.gradient(y, n))
+  }
+  gradient(y: number, n: V3) {
     const a = this.arch,
       o = this.segment * 3,
       s = a.sections
@@ -147,7 +150,7 @@ export class Section {
         vertical * (s[o + 4] - s[o + 1]) +
         this.radius * (s[o + 5] - s[o + 2])
       ) / a.spacing
-    return unit(set(n, cross * a.ax - forward * a.az, vertical, cross * a.az + forward * a.ax))
+    return set(n, cross * a.ax - forward * a.az, vertical, cross * a.az + forward * a.ax)
   }
 }
 
@@ -204,6 +207,21 @@ export class ArchField {
   contains(x: number, y: number, z: number, body = 0) {
     const c = this.column(x, z)
     return !!c && y < c.top - 1e-6 && y + body > c.bottom + 1e-6
+  }
+  // Local signed distance to the tangent plane of the elliptical rock.
+  // Used for the shoulder and head response, including just outside the
+  // section where a vertical column has no real roots.
+  gap(x: number, y: number, z: number, out: V3) {
+    if (!this.locate(x, z)) return Infinity
+    const c = this.sample
+    if (Math.abs(c.depth) > c.width + 3 || Math.abs(y - c.center) > c.radius + 3) return Infinity
+    const q = c.depth / c.arch.ratio
+    const d = y - c.center
+    c.gradient(y, out)
+    const length = Math.sqrt(out.x ** 2 + out.y ** 2 + out.z ** 2)
+    if (length < 1e-8) return Infinity
+    unit(out)
+    return (q * q + d * d - c.radius * c.radius) / (2 * length)
   }
   flow(x: number, y: number, z: number, wind: V3) {
     if (!this.locate(x, z)) return wind

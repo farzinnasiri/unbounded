@@ -9,6 +9,21 @@ import { DriftPatch } from '../src/render/littoral'
 import { Landscape } from '../src/render/scene'
 
 describe('shore streaming', () => {
+  it('allows reeds on warm valley floors while leaving salt and ice sheets open', () => {
+    const patch = new DriftPatch()
+    for (const spec of [defaults.wind, defaults.salt, synthesize(40), synthesize(47)]) {
+      const field = new World(spec)
+      field.bed = () => -2
+      patch.settle(field, 0, 0)
+      if (spec === defaults.wind) {
+        expect(patch.count).toBeGreaterThan(5)
+        for (let i = 0; i < patch.count; i++) {
+          expect(patch.roots[4 * i + 1]).toBe(0)
+          expect(patch.flow[4 * i + 2]).toBe(0)
+        }
+      } else expect(patch.count).toBe(0)
+    }
+  })
   it('pins repeatable roots to the visible surface and keeps fronds underwater', () => {
     const patch = new DriftPatch()
     const seen = new Set<number>()

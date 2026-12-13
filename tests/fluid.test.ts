@@ -128,6 +128,29 @@ describe('moving through a fluid boundary', () => {
     }
     expect(launch().peak).toBeLessThan(16)
   })
+  it('pushes off the rock once at a steep, partly submerged shore', () => {
+    // At 13:33 in the Amlis Sea ride the swimmer used to tread water
+    // against the same rock even with Kick held and trim fully open.
+    const w = new World(synthesize(5))
+    const x = 896.24,
+      z = 224.27
+    const s = new Simulation(w, { x, y: w.height(x, z), z, yaw: 2.71 }, 0.44)
+    expect(s.p.immersion).toBeGreaterThan(0.45)
+    expect(s.n.y).toBeLessThan(0.42)
+    const input = { ...neutral(1), jump: true }
+    let pushes = 0
+    for (let i = 0; i < 5 * HZ; i++) {
+      s.step(input)
+      if (length(s.forces.jump) > 0) pushes++
+      if (i === HZ - 1) expect(s.p.clearance).toBeGreaterThan(6)
+    }
+    expect(pushes).toBe(1)
+    expect(Math.hypot(s.p.x - x, s.p.z - z)).toBeGreaterThan(12)
+    const floating = still()
+    floating.step(input)
+    expect(length(floating.forces.jump)).toBe(0)
+    expect(length(floating.forces.stroke)).toBeGreaterThan(0)
+  })
   it('finds a repeatable submerged starting point over the actual field', () => {
     const world = new World(reef)
     const start = world.launch()

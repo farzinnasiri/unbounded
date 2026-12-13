@@ -8,6 +8,7 @@ import { print, setFeet } from '../core/stance'
 // Positions in the rig are in metres, relative to the rider. X is right,
 // Y is up, and Z is aft. Project once per joint to place the brush strokes.
 // Keep their distance to the viewing plane for occlusion and reflections.
+export const brimRadius = 0.421
 const legSegment = 0.49
 // A slight bend keeps the knee facing forward at full extension.
 const legReach = 2 * legSegment - 0.002
@@ -41,6 +42,7 @@ export class Rig {
   readonly right = new Vector3()
   readonly up = new Vector3()
   readonly back = new Vector3()
+  private readonly rock = new Vector3()
   private readonly ray = new Vector3()
   private readonly delta = new Vector3()
   cy = 1
@@ -49,6 +51,7 @@ export class Rig {
   view = 1
   faceSide = 0
   faceView = 1
+  brim = 0
   blink = 0
   glance = 0
   backView = 1
@@ -104,7 +107,15 @@ export class Rig {
     const along = (p.vx - w.x) * sy - (p.vz - w.z) * cy
     const cross = (w.x - p.vx) * cy + (w.z - p.vz) * sy
     const velocity = speed(p)
-    const wall = (this.wall = smooth(0.82, 0.31, n.y) * smooth(1.05, 0.06, p.clearance))
+    // The support line can pass beneath the rock while a forward lean
+    // puts the head through it. Bow under the soffit or set a shoulder
+    // against the wall, leaving the planted feet on their actual marks.
+    const facingRock = this.rock.set(0, 0, 0)
+    const gap = world.arches?.gap(p.x, p.y + 1.63, p.z, facingRock) ?? Infinity
+    const pressure = smooth(0.85, 0, gap)
+    const duck = pressure * Math.max(0, -facingRock.y)
+    const slopeBrace = smooth(0.82, 0.31, n.y) * smooth(1.05, 0.06, p.clearance)
+    const wall = (this.wall = Math.max(slopeBrace, pressure))
     const flight = p.airborneBlend
     const glide = (this.glide = flight * mix(world.wing, 1, p.immersion) * (1 - wall * 0.87))
     const fast = (this.fast = smooth(2, 14, velocity))
@@ -183,16 +194,18 @@ export class Rig {
       0.064 * transfer +
       rest * 0.011 * Math.sin(time * 0.77 + runner)
     const bank = lean * (0.32 + 0.34 * sprint + 0.47 * glide)
-    const braceX = wall * (n.x * cy + n.z * sy),
-      braceZ = wall * (n.z * cy - n.x * sy)
+    const repelX = slopeBrace * n.x + pressure * facingRock.x
+    const repelZ = slopeBrace * n.z + pressure * facingRock.z
+    const braceX = repelX * cy + repelZ * sy,
+      braceZ = repelZ * cy - repelX * sy
     const hx =
       0.139 * bend +
       0.121 * p.carveLoad -
       (0.044 + 0.025 * runner - 0.029 * kite) * rest -
       0.14 * glide * bend +
       sway +
-      0.132 * braceX
-    const hz = 0.009 + 0.108 * sprint + 0.112 * sit + 0.137 * glide + 0.125 * braceZ
+      0.183 * braceX
+    const hz = 0.009 + 0.108 * sprint + 0.112 * sit + 0.137 * glide + 0.183 * braceZ
     const breath = 0.009 * Math.sin(time * 2.35) + 0.022 * stride * Math.cos(2 * p.gait)
     let hy =
       1.048 +
@@ -204,6 +217,7 @@ export class Rig {
       blade * (0.037 + 0.041 * Math.cos(p.stride * 2)) -
       0.085 * grip -
       0.117 * wall -
+      0.21 * duck -
       0.047 * glide
     for (let k = 0; k < 2; k++) {
       const l = this.limbs[k],
@@ -263,9 +277,9 @@ export class Rig {
       swimTip * swim
     const spine = this.delta
       .set(
-        0.6 * bend + 0.185 * braceX + 0.038 * rest,
+        0.6 * bend + 0.39 * braceX + 0.038 * rest,
         Math.max(0.32 - swim, Math.cos(lean) * Math.cos(tip)),
-        -Math.sin(tip) + 0.3 * braceZ,
+        -Math.sin(tip) + 0.43 * braceZ,
       )
       .normalize()
       .multiplyScalar(0.584)
@@ -284,7 +298,15 @@ export class Rig {
     this.head.y -= 0.029 * Math.abs(sn) + 0.018 * runner * rest
     this.head.setLength(0.184).add(neck)
     this.project(this.brow, this.head.x, this.head.y, this.head.z)
-    this.project(this.pin, this.head.x + 0.022 * bend, this.head.y + 0.175, this.head.z)
+    // The streamer starts at the same projected finial as the painted
+    // brim, including the view from above in a dive.
+    this.brim = clamp(
+      (this.back.y - 0.055 + 0.111 * this.faceView + 0.07 * this.rush) * 0.357,
+      -0.23,
+      0.294,
+    )
+    this.pin.copy(this.brow)
+    this.pin.y += 0.087 + 0.123 * Math.sqrt(1 - (this.brim / brimRadius) ** 2)
     for (let k = 0; k < 2; k++) {
       const l = this.limbs[k],
         side = k * 2 - 1

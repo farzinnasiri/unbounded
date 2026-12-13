@@ -9,6 +9,8 @@ import { STRIDE, CAPACITY } from '../src/render/elevation'
 import { defaults, signature } from '../src/core/config'
 import { random, v3, length } from '../src/core/math'
 import { World } from '../src/core/world'
+import { Simulation, HZ } from '../src/core/sim'
+import { makeRider } from '../scripts/roam'
 import {
   BASE,
   CELLS,
@@ -22,6 +24,40 @@ import {
 } from '../src/render/terrain'
 
 describe('world fields', () => {
+  it('turns approaching wind up a cliff even when the immediate ground is level', () => {
+    const field = (side: number, wind = defaults.wind.wind) => {
+      const w = new World({ ...defaults.wind, convection: 0, undercut: 0, bearing: 0, wind })
+      w.height = (_x, z) => (z * side < -37 ? 132 : 0)
+      return (y: number) => w.windAt(0, y, 0, v3())
+    }
+    const plain = field(0),
+      approaching = field(1),
+      behind = field(-1)
+    expect(approaching(28).y).toBeGreaterThan(plain(28).y + 5)
+    expect(Math.abs(approaching(28).z)).toBeLessThan(Math.abs(plain(28).z) * 0.66)
+    expect(behind(28).y).toBeLessThan(plain(28).y)
+    expect(approaching(150)).toEqual(plain(150))
+    expect(field(1, 0)(28)).toEqual(v3())
+  })
+
+  it('reaches new ground on a sustained Wind Loom ride instead of orbiting the first canyon', () => {
+    const w = new World(defaults.wind),
+      start = w.launch()
+    const sim = new Simulation(w, start, 0.79)
+    const next = makeRider(w.spec),
+      cells = new Set<string>()
+    let radius = 0
+    for (let i = 0; i < 4 * 60 * HZ; i++) {
+      sim.step(next(sim))
+      if (sim.tick % HZ) continue
+      const { x, z } = sim.p
+      cells.add(Math.floor(x / 170) + ',' + Math.floor(z / 170))
+      radius = Math.max(radius, Math.hypot(x - start.x, z - start.z))
+    }
+    expect(cells.size).toBeGreaterThan(18)
+    expect(radius).toBeGreaterThan(1300)
+    expect(sim.recoveries).toBe(0)
+  })
   it('reconstructs the same elevations, normals, wetness, wind and spawn independent of sample order', () => {
     for (const family of ['salt', 'wind'] as const) {
       const a = new World(defaults[family]),

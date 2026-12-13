@@ -207,7 +207,7 @@ export class Mantle {
       extreme,
     )
     const startX = anchor.x + (top ? 0 : kite ? 0.067 * drift : 0.188 * r.view)
-    const startY = anchor.y + (top ? 0.028 : kite ? -0.184 : -0.014)
+    const startY = anchor.y + (top ? 0 : kite ? -0.184 : -0.014)
     const stop = top ? 0.37 : kite ? 1.49 : 1.04
     b.start()
     for (let j = 0; j <= 25; j++) {

@@ -264,7 +264,13 @@ describe('jumping and contact', () => {
     const world = new World({ ...defaults.wind, seed: 1957 })
     const s = new Simulation(world, world.launch(), 0.79)
     run(s, 3, { drive: 1 })
-    run(s, 9, { brake: true })
+    // Trigger off the actual strike. Stronger incoming wind can still
+    // have the traveler twenty metres above the wall at twelve seconds.
+    const brake = { ...neutral(0.79), brake: true }
+    while (s.impactTick < 0 && s.tick < 16 * HZ) s.step(brake)
+    expect(s.impactTick).toBe(s.tick)
+    expect(s.p.grounded).toBe(false)
+    expect(s.p.grace).toBeGreaterThan(0)
     expect(s.n.y).toBeLessThan(0.4)
     run(s, 0.22, { jump: true })
     expect(s.p.clearance).toBeGreaterThan(1.2)
@@ -331,11 +337,19 @@ describe('aerodynamic response', () => {
     const strike = s.p.y
     run(s, 0.065, { brake: true })
     expect(s.p.landing).toBeGreaterThan(0.2)
+    // A second shelf can produce a fresh contact before the first
+    // compression fades. Each impulse has its own one-second envelope.
+    const first = s.impactTick
     run(s, 1.1, { brake: true })
-    expect(s.p.landing).toBe(0)
+    if (s.impactTick === first) expect(s.p.landing).toBe(0)
+    else {
+      expect(s.p.landing).toBeGreaterThan(0)
+      expect(s.tick - s.impactTick).toBeLessThan(HZ)
+    }
     expect(s.p.y).toBeLessThan(strike - 4)
     run(s, 15, { brake: true })
     expect(s.p.grounded).toBe(true)
+    expect(s.p.landing).toBe(0)
     expect(s.n.y).toBeGreaterThan(0.57)
     expect(speed(s.p)).toBeCloseTo(0)
   })

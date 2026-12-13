@@ -8,8 +8,35 @@ import { rideInput } from '../src/core/ride'
 import { Simulation, DT, neutral } from '../src/core/sim'
 import { World } from '../src/core/world'
 import { Landscape } from '../src/render/scene'
+import { ChaseCamera } from '../src/render/camera'
+import { makeRider } from '../scripts/roam'
+import { v3 } from '../src/core/math'
 
 describe('portrait view on steep approaches', () => {
+  it('tucks the upper body clear of the arch pier even when the boots fit underneath', () => {
+    const w = new World(defaults.salt)
+    const sim = new Simulation(w, w.launch(), 0.38)
+    const ride = makeRider(w.spec),
+      camera = new ChaseCamera(),
+      rig = new Rig()
+    const q = new Vector3(),
+      normal = v3()
+    let close = 0
+    // At 76.68 s this left the head inside the pier for over a second.
+    while (sim.tick < 80 * 120) {
+      sim.step(ride(sim))
+      if (sim.tick % 2 !== 0 || sim.tick < 76 * 120) continue
+      const { p } = sim
+      camera.update(w, p, preferences, 1 / 60, 402 / 874)
+      rig.pose(w, p, sim.wind, sim.n, sim.tick / 120, camera.lens, 'sirocco')
+      if (w.arches!.gap(p.x, p.y + 1.63, p.z, normal) < 0.3) close++
+      for (const joint of [rig.head, rig.chest, rig.pelvis]) {
+        rig.worldPoint(q, p, joint.x, joint.y, joint.z)
+        expect(w.arches!.contains(q.x, q.y, q.z)).toBe(false)
+      }
+    }
+    expect(close).toBeGreaterThan(10)
+  })
   // The salt lip at 58.6 s and the canyon wall at 52.5 s used to rotate
   // the view 44 and 29 degrees in a single frame. The first bank on 421
   // also let the rear foot cross the front foot in screen space.

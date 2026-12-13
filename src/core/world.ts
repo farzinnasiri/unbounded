@@ -44,6 +44,7 @@ export class World implements Environment {
   readonly mirror: boolean
   readonly sea: number
   readonly streams: boolean
+  readonly grass: number
   private readonly ground = surface()
   readonly heightScale: number
   readonly waves = new Float64Array(24)
@@ -51,6 +52,9 @@ export class World implements Environment {
   readonly shear: number
   readonly remnants: number
   private readonly heating: number
+  private readonly blocking: number
+  private readonly ridgeSpan: number
+  private readonly ridgeGain: number
 
   constructor(input: Signature) {
     const s = (this.spec = signature(input))
@@ -72,11 +76,25 @@ export class World implements Environment {
     this.sea = liquidLevel(s)
     this.mirror = this.sea <= 0.01 && s.precipitation + 0.22 * s.salinity > 0.25 && s.geothermal < 0.83
     this.streams = s.density * s.lift > 0.48 && s.wind + s.convection > 1
+    // Warmth, moisture and atmospheric shelter let grasses colonise
+    // exposed dry sediment. The same envelope colours distant swales.
+    this.grass =
+      smooth(0.82, 2.45, s.density) *
+      smooth(-1, 16, s.temperature) *
+      (1 - smooth(0.12, 0.79, s.geothermal)) *
+      (1 - this.glacial) *
+      smooth(0, 0.13, s.precipitation)
     this.heating = s.convection * (0.15 + 0.85 * smooth(-0.12, 0.65, this.sun.y))
     this.wing = smooth(0.25, 1.65, s.density * s.lift)
     this.inv = 1 / s.wavelength
     this.heightScale =
       s.relief * positivePower(9.81 / s.gravity, 0.29 - 0.18 * s.hardness) * (1.12 - 0.36 * s.erosion)
+    this.ridgeSpan = 0.34 * s.wavelength
+    this.blocking =
+      smooth(1.2, 2.4, s.density) *
+      smooth(0.42, 3.2, s.wind) *
+      smooth(0.06, 0.26, this.heightScale * this.inv)
+    this.ridgeGain = 1.68 - 0.8 * (1 - clamp(this.heating / Math.max(0.1, s.wind)))
     this.remnants = (1 - smooth(0.22, 0.72, s.hardness)) * smooth(0.08, 0.43, s.erosion)
     this.shear = clamp(s.wind * s.density * 0.012, 0, 0.38)
     let frequency = 1,
@@ -280,7 +298,28 @@ export class World implements Environment {
         wz,
       )
     } else set(out, wx, vertical, wz)
-    return this.arches?.flow(x, y, z, out) ?? out
+    this.arches?.flow(x, y, z, out)
+    // A tangent at the foot of a cliff cannot see the pressure building
+    // ahead of it. Sample the obstruction angle over two longer fetches.
+    // Redirect the incident current uphill and leave a weaker descending
+    // wake behind the crest. Heating strengthens the rising sheet.
+    if (this.blocking > 0 && (!this.sea || y > this.sea)) {
+      const along = this.ridgeSpan
+      const near = this.height(x + a.x * 0.41 * along, z + a.z * 0.41 * along) - y
+      const ridge = this.height(x + a.x * along, z + a.z * along) - y
+      const rear = this.height(x - a.x * 0.77 * along, z - a.z * 0.77 * along) - y
+      const angle = Math.max(near * 1.78, ridge) / along
+      const contact = this.sea ? this.blocking * smooth(0, 3, y - this.sea) : this.blocking
+      const uphill = contact * smooth(0, 0.97, angle)
+      const lee = contact * smooth(0, 0.98, rear / along)
+      const turn = uphill - 0.1 * lee * (1 - uphill)
+      const into = out.x * a.x + out.z * a.z
+      const loss = into * (0.43 + 0.06 * this.ridgeGain) * uphill
+      out.x -= a.x * loss
+      out.z -= a.z * loss
+      out.y = out.y * (1 - 0.27 * uphill) + s.wind * turn * this.ridgeGain
+    }
+    return out
   }
 
   // Select a view on the actual field. Nothing here changes the landscape.

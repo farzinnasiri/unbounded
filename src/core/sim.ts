@@ -326,23 +326,33 @@ export class Simulation {
     p.pressed = input.jump ? 1 : 0
     p.kick = Math.max(0, p.kick - DT)
     p.grace = p.grounded ? 0.09 : Math.max(0, p.grace - DT)
-    if (wet < 0.28 && p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
-      // Push off towards the leading foot. The same limited work becomes
-      // either a standing broad jump or a pop normal to a fast edge.
-      const speed = length(v)
-      const reach = 1 - smooth(2, 15, speed)
-      const tissue = smooth(0.15, 1.45, s.density * s.lift)
-      const spring = 6.8 + 2.45 * tissue
-      const step = reach * (2.1 + 6.3 * tissue + 1.1 * Math.max(0, drive))
-      const onFace = p.grounded || (p.clearance < 0.18 && n.y < 0.5)
-      const weight = onFace ? 0.73 : 0
-      const footing = onFace ? smooth(0.35, 0.84, n.y) : 1
-      set(
-        f.jump,
-        (sin(p.yaw) * step * footing + n.x * spring * weight) / DT,
-        (spring * mix(1, n.y, weight * footing)) / DT,
-        (-cos(p.yaw) * step * footing + n.z * spring * weight) / DT,
-      )
+    // A swimmer against a steep shore can plant both soles and kick
+    // away. Near the waterline an upward stroke alone can hold the
+    // swimmer against the face indefinitely. Require solid contact,
+    // even during the jump grace period.
+    const bankKick = wet >= 0.28 && p.clearance < 0.035 && n.y < 0.72
+    if ((wet < 0.28 || bankKick) && p.buffer > 0 && p.grace > 0 && !input.brake && !p.kick) {
+      if (bankKick) {
+        const impulse = mix(6.6, 4.6, wet) / DT
+        set(f.jump, n.x * impulse, n.y * impulse, n.z * impulse)
+      } else {
+        // Push off towards the leading foot. The same limited work becomes
+        // either a standing broad jump or a pop normal to a fast edge.
+        const speed = length(v)
+        const reach = 1 - smooth(2, 15, speed)
+        const tissue = smooth(0.15, 1.45, s.density * s.lift)
+        const spring = 6.8 + 2.45 * tissue
+        const step = reach * (2.1 + 6.3 * tissue + 1.1 * Math.max(0, drive))
+        const onFace = p.grounded || (p.clearance < 0.18 && n.y < 0.5)
+        const weight = onFace ? 0.73 : 0
+        const footing = onFace ? smooth(0.35, 0.84, n.y) : 1
+        set(
+          f.jump,
+          (sin(p.yaw) * step * footing + n.x * spring * weight) / DT,
+          (spring * mix(1, n.y, weight * footing)) / DT,
+          (-cos(p.yaw) * step * footing + n.z * spring * weight) / DT,
+        )
+      }
       add(v, f.jump, DT)
       p.kick = 0.45
       p.buffer = p.grace = 0
