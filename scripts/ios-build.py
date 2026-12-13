@@ -35,6 +35,15 @@ def require(condition, message):
 def run(*args, data=None):
     # Keep certificate details, device identifiers and credentials out of logs.
     result = subprocess.run(args, cwd=ROOT, input=data, capture_output=True)
+    if result.returncode and args[0] == "codesign":
+        # Surface actionable, allowlisted diagnostics without logging the signing identity.
+        error = result.stderr.decode(errors="replace").lower()
+        reason = next((hint for hint in (
+            "unable to build chain", "errsecinternalcomponent", "user interaction is not allowed",
+            "no identity found", "resource fork", "bundle format", "ambiguous", "expired",
+            "errseccs", "invalid signature", "no space left", "operation not permitted",
+        ) if hint in error), "unspecified signing error")
+        raise SystemExit(f"codesign {args[1]} failed on {Path(args[-1]).name} ({reason})")
     require(result.returncode == 0, f"{args[0]} {args[1]} failed (exit {result.returncode})")
     return result.stdout
 
