@@ -43,7 +43,7 @@ const wind = v3()
 // Low-frequency terms are resolved at each station. Fine strokes still
 // use screen derivatives at native resolution, including within a fold.
 const envelope = `
-fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:vec2f) -> vec4f {
+fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:vec2f,born:f32) -> vec4f {
   let dist=distance(eye,p);
   let v=f.y;
   let time=climate.w;
@@ -61,7 +61,7 @@ fn gather(p:vec3f,eye:vec3f,f:vec4f,life:vec4f,climate:vec4f,focus:vec2f,media:v
   let view=smoothstep(11.,36.,dist)*(1.-smoothstep(145.,251.,dist))*path*mix(1.,.53,flooded);
   let window=smoothstep(.0,.28,v)*(1.-smoothstep(.72,1.,v));
   let drift=sin(10.*v+.17*time+seed*3.)*.085+sin(18.*v+seed*6.)*.11;
-  return vec4f(drift,.27*sin(6.6*v+seed),window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
+  return vec4f(drift,.27*sin(6.6*v+seed),smoothstep(.0,.34,time-born)*window*view*coverage*speed*(.63+.52*up+.22*down),up-down);
 }
 `
 const veil = `
@@ -131,6 +131,7 @@ class Stream {
   x = 0
   z = 0
   phase = 0
+  born = -1
   depth = 0
   constructor(readonly slot: number) {}
 }
@@ -270,6 +271,7 @@ export class Air {
   private readonly frustum = new Frustum()
   private readonly view = new Matrix4()
   private readonly records = new StorageBufferAttribute(new Float32Array(stride * capacity), 4)
+  private readonly birth = new InstancedBufferAttribute(new Float32Array(capacity), 1)
   private readonly meta = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
   private readonly fabric = new MeshBasicNodeMaterial({
     side: DoubleSide,
@@ -285,6 +287,7 @@ export class Air {
     palette: Pigments,
   ) {
     this.root.geometry.setAttribute('stream', this.meta)
+    this.root.geometry.setAttribute('born', this.birth)
     this.root.layers.set(1)
     this.root.renderOrder = 1
     this.root.frustumCulled = false
@@ -324,6 +327,7 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
         palette.climate,
         palette.focus,
         palette.media,
+        attribute('born', 'float'),
       ),
     )
     this.fabric.colorNode = shader<'vec4'>(
@@ -336,13 +340,15 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
       palette.media,
     )
   }
-  update(x: number, z: number, cam: PerspectiveCamera, immediate = false) {
+  update(x: number, z: number, cam: PerspectiveCamera, immediate = false, time = 0, speed = 0) {
+    const first = !Number.isFinite(this.sx)
     const sx = Math.floor(x / side),
       sz = Math.floor(z / side)
     const sky = Math.floor((cam.position.y - firstCrest) / spacing)
     if (sx !== this.sx || sz !== this.sz || sky !== this.sky) {
       immediate ||=
-        Math.abs(this.sx - sx) > 1 || Math.abs(this.sz - sz) > 1 || Math.abs(this.sky - sky) > 1
+        !first &&
+        (Math.abs(this.sx - sx) > 1 || Math.abs(this.sz - sz) > 1 || Math.abs(this.sky - sky) > 1)
       this.sky = sky
       this.active.length = 0
       this.queue.length = 0
@@ -350,6 +356,9 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
       this.sz = sz
       for (let j = sz - half; j <= sz + half; j++)
         for (let i = sx - half; i <= sx + half; i++) {
+          // The nearest point of a corner cell is 272 m from this
+          // entire centre cell, past the 255 m emission cutoff.
+          if (Math.abs(i - sx) === half && Math.abs(j - sz) === half) continue
           const key = (((i % n) + n) % n) + n * (((j % n) + n) % n)
           for (let row = -1; row < layers; row++) {
             const layer = row < 0 ? -1 : sky - 1 + row
@@ -363,9 +372,14 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
             if (c.pending) this.queue.push(c)
           }
         }
+      // Resolve the opening view first. Points behind the lens and
+      // layers far above a valley can be integrated during the ride.
+      const m = cam.matrixWorldInverse.elements
+      const aheadX = x - 83 * m[2],
+        aheadZ = z - 83 * m[10]
       const d = (c: AirCell) =>
-        ((c.x + 0.5) * side - x) ** 2 +
-        ((c.z + 0.5) * side - z) ** 2 +
+        ((c.x + 0.5) * side - aheadX) ** 2 +
+        ((c.z + 0.5) * side - aheadZ) ** 2 +
         (c.layer < 0
           ? Math.max(0, cam.position.y - 257)
           : firstCrest + c.layer * spacing - cam.position.y) **
@@ -376,12 +390,13 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
     // display update. Speed and diagonal crossings can bring in two
     // edges at once. Allow a second line to keep the nearest cells ahead.
     // Warps and paused test views are resolved at once.
-    let budget = this.queue.length > 13 ? 2 : 1
+    let budget = first ? 12 : speed > 72 && this.queue.length > 13 ? 2 : 1
     while (this.queue.length) {
       const c = this.queue[this.queue.length - 1]
       c.weave(this.world, this.records.array as Float32Array)
       if (!c.pending) {
         this.queue.pop()
+        for (const line of c.lines) line.born = first || immediate ? -1 : time
         // A hidden debug layer may miss uploads. Keep even a full
         // trip across a disabled layer bounded and correct on return.
         if (immediate || this.records.updateRanges.length >= this.cells.length) {
@@ -392,6 +407,9 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
       }
       if (!immediate && --budget === 0) break
     }
+    // A paused still or replay seeks directly to the fully resolved
+    // scene, independent of how many display frames reached this tick.
+    if (immediate) for (const c of this.active) for (const line of c.lines) line.born = -1
     this.cull(x, z, cam)
   }
   private cull(x: number, z: number, cam: PerspectiveCamera) {
@@ -425,9 +443,10 @@ fn expandRibbon(spine:vec3f,across:vec3f,bow:vec3f,eye:vec3f,f:vec4f,life:vec4f,
     for (let i = 0; i < sorted.length; i++) {
       const s = sorted[i]
       this.meta.setXYZW(i, s.slot * stations * 3, s.phase, s.x, s.z)
+      this.birth.setX(i, s.born)
     }
     this.root.geometry.instanceCount = sorted.length
-    if (sorted.length) this.meta.needsUpdate = true
+    if (sorted.length) this.meta.needsUpdate = this.birth.needsUpdate = true
   }
   dispose() {
     this.root.geometry.dispose()

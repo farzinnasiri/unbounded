@@ -25,7 +25,8 @@ import { noiseCode, shader, type Pigments } from './materials'
 // An 11 by 11 moving window. Each entry owns a small, irregular patch of
 // the shore. Generate a couple of incoming strips at a time; assemble only
 // the ones visible to the lens into one opaque, double-sided instanced draw.
-const side = 12,
+const patchMargin = 5,
+  side = 12,
   half = 5,
   n = 2 * half + 1,
   rows = 7,
@@ -144,8 +145,8 @@ export class DriftPatch {
       low = Math.min(low, y)
       top = Math.max(top, y + size)
     }
-    this.box.min.set(i * side - 5, low - 1, j * side - 5)
-    this.box.max.set((i + 1) * side + 5, top + 1, (j + 1) * side + 5)
+    this.box.min.set(i * side - patchMargin, low - 1, j * side - patchMargin)
+    this.box.max.set((i + 1) * side + patchMargin, top + 1, (j + 1) * side + patchMargin)
   }
 }
 const growth = `
@@ -284,6 +285,7 @@ export class Littoral {
   private readonly patches = Array.from({ length: n * n }, () => new DriftPatch())
   private readonly pressure = uniform(new Vector4())
   private readonly bounds = new Frustum()
+  private readonly patchBounds = new Box3()
   private readonly transform = new Matrix4()
   private x = Infinity
   private z = Infinity
@@ -343,11 +345,33 @@ export class Littoral {
     const sp = Math.hypot(p.vx, p.vz)
     const div = 1 / Math.max(1, sp)
     this.pressure.value.set(p.vx * div, p.vz * div, Math.min(3.2, sp * 0.16), range)
+    this.bounds.setFromProjectionMatrix(
+      this.transform.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+      cam.coordinateSystem,
+    )
+    const first = !Number.isFinite(this.x)
     if (this.x !== cx || this.z !== cz) {
-      immediate ||= Math.abs(this.x - cx) > 1 || Math.abs(this.z - cz) > 1
+      immediate ||= !first && (Math.abs(this.x - cx) > 1 || Math.abs(this.z - cz) > 1)
       this.x = cx
       this.z = cz
       this.pending = 0
+    }
+    // Only settle patches that can contribute to the first image.
+    // The usual rolling window will fill in behind the camera.
+    if (first && !immediate) {
+      const box = this.patchBounds
+      for (const key of vicinity) {
+        const i = cx + key[0],
+          j = cz + key[1]
+        box.min.set(i * side - patchMargin, cam.position.y - range - 9, j * side - patchMargin)
+        box.max.set(
+          (i + 1) * side + patchMargin,
+          cam.position.y + range + 9,
+          (j + 1) * side + patchMargin,
+        )
+        if (box.distanceToPoint(cam.position) > range || !this.bounds.intersectsBox(box)) continue
+        this.patches[(((j % n) + n) % n) * n + (((i % n) + n) % n)].settle(this.world, i, j)
+      }
     }
     let budget = immediate ? Infinity : sp > 37 ? 2 : 1
     while (this.pending < vicinity.length) {
@@ -359,10 +383,6 @@ export class Littoral {
       patch.settle(this.world, i, j)
       if (--budget <= 0) break
     }
-    this.bounds.setFromProjectionMatrix(
-      this.transform.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
-      cam.coordinateSystem,
-    )
     let used = 0,
       dirty = false
     for (let k = 0; k < this.patches.length; k++) {

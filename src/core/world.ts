@@ -459,41 +459,42 @@ export class World implements Environment {
       const x = Math.round((rng() - 0.5) * 1400),
         z = Math.round((rng() - 0.5) * 1400)
       const y = this.height(x, z)
-      this.normal(x, z, n)
       if (
         pack
-          ? y < this.sea + 0.26 || y > this.sea + 1.8 || n.y < 0.995
+          ? y < this.sea + 0.26 || y > this.sea + 1.8
           : submerged
-            ? this.sea - y < 3.75 || n.y < 0.59
-            : powder
-              ? n.y < 0.959
-              : n.y < (air ? 0.984 : 0.972) || (!air && y > 1)
+            ? this.sea - y < 3.75
+            : !air && !powder && y > 1
       )
         continue
+      this.normal(x, z, n)
+      const minUp = pack ? 0.995 : submerged ? 0.59 : powder ? 0.959 : air ? 0.984 : 0.972
+      if (n.y < minUp) continue
       if (this.arches?.contains(x, y, z, 4)) continue
-      this.windAt(x, y + 3, z, wind)
+      if (submerged || (air && !pack)) this.windAt(x, y + 3, z, wind)
+      if (powder || frozen) this.surfaceAt(x, z, n, this.ground)
+      // Reject a view only if even the best possible remaining terms
+      // cannot win. Draw all headings in their original order so a
+      // quicker search never changes an address or the next candidate.
       for (let j = 0; j < 10; j++) {
         const yaw = ((j + rng() * 0.4) * TAU) / 10
         const fx = sin(yaw),
           fz = -cos(yaw)
         const sample = (d: number, q = 0) => this.height(x + d * fx - q * fz, z + d * fz + q * fx)
-        const left = sample(105, -63),
-          right = sample(105, 63),
-          front = sample(125)
         let score = 0
         if (pack) {
           // Favour a dry run into a channel, open water in the sun,
           // and distant walls. This ranks spawn points, never routes.
           const h = this.sea
-          const corridor = Math.min(h - sample(35), h - sample(48), h - sample(64))
-          const opening = Math.min(h - sample(27), h - sample(54))
-          const mountains = Math.max(sample(180, -68), sample(180, 68), left, right)
           const light =
             (fx * this.sun.x + fz * this.sun.z) / Math.max(0.001, Math.sqrt(1 - this.sun.y * this.sun.y))
+          const sunshine = light > 0.85 && this.sun.y > 0
+          const upper = 152 * light + (sunshine ? 51 : 0) + 96 * 0.31 + 18 + 20 + 26 + 9
+          if (upper < best - 1e-8) continue
           let sky = 1
           // Keep the sun in the view rather than just aiming its way.
           // Trace only promising candidates and stop at the first blocker.
-          if (light > 0.85 && this.sun.y > 0) {
+          if (sunshine) {
             for (let d = 19; d < 403; d *= 1.43) {
               if (this.height(x + d * this.sun.x, z + d * this.sun.z) > y + d * this.sun.y + 1) {
                 sky = 0
@@ -501,7 +502,12 @@ export class World implements Environment {
               }
             }
           } else sky = 0
-          const walls = Math.max(sample(77), sample(48), sample(38), sample(22), sample(110))
+          const h48 = sample(48)
+          const corridor = Math.min(h - sample(35), h - h48, h - sample(64))
+          const opening = Math.min(h - sample(27), h - sample(54))
+          const mountains = Math.max(sample(180, -68), sample(180, 68), sample(105, -63), sample(105, 63))
+          const front = sample(125)
+          const walls = Math.max(sample(77), h48, sample(38), sample(22), sample(110))
           const narrow = Math.max(sample(47, -18), sample(47, 18))
           const first = Math.min(sample(6), sample(12), sample(19))
           score =
@@ -524,6 +530,9 @@ export class World implements Environment {
           const level = this.sea
           const depth = level - y
           const waterline = level - 12
+          const current = wind.x * fx + wind.z * fz + 4 * (fx * this.sun.x + fz * this.sun.z)
+          const upper = 1.7 * 22 + 1.48 * 24 - 2.92 * Math.abs(depth - 16) + current
+          if (upper < best - 1e-8) continue
           const clearing = Math.min(level - sample(12), level - sample(24), level - sample(43))
           const ridge = Math.max(sample(27, -16), sample(27, 16))
           const shelf = Math.max(sample(7, -6), sample(7, 6))
@@ -539,7 +548,11 @@ export class World implements Environment {
             wind.z * fz +
             4 * (fx * this.sun.x + fz * this.sun.z)
         } else if (powder) {
-          const quality = this.surfaceAt(x, z, n, this.ground).powder
+          const quality = this.ground.powder
+          if (quality * 135 + 0.34 * y + 0.18 * 120 < best - 1e-8) continue
+          const left = sample(105, -63),
+            right = sample(105, 63),
+            front = sample(125)
           const dip1 = y - sample(16),
             dip2 = y - sample(42),
             dip3 = y - sample(84)
@@ -555,9 +568,23 @@ export class World implements Environment {
             Math.max(0, front - y) -
             6 * Math.max(0, sample(-8) - y - 2)
         } else if (air) {
+          const left = sample(105, -63),
+            right = sample(105, 63),
+            front = sample(125)
           const ridge = Math.max(0, sample(4) - y, sample(9) - y, sample(16) - y, sample(30) - y)
           const channel = Math.min(left, right) * 0.42 + Math.max(left, right) * 0.17
           const tail = wind.x * fx + wind.z * fz
+          const upper =
+            0.05 * y +
+            0.84 * Math.min(128, y) +
+            0.44 * Math.min(122, y - front) +
+            channel -
+            22 * ridge +
+            0.74 * Math.min(45, y) +
+            wind.y * 2.4 -
+            9 * Math.abs(tail - 2.8) +
+            132 * 0.28
+          if (upper < best - 1e-8) continue
           score =
             0.05 * y +
             0.84 * Math.min(128, y - sample(60)) +
@@ -574,6 +601,17 @@ export class World implements Environment {
           // Gliding on blades needs space to push and recover. Seek a broad
           // patch of actual ice with contrasting banks. A ramp straight
           // ahead, desirable in slush, would end the first stride here.
+          const left = sample(105, -63),
+            right = sample(105, 63),
+            front = sample(125)
+          const upper =
+            82 * this.ground.ice +
+            0.54 * Math.min(77, Math.max(left, right)) +
+            0.31 * Math.min(79, Math.abs(left - right)) +
+            0.29 * 112 +
+            0.14 * 85 -
+            21 * Math.min(12, front)
+          if (upper < best - 1e-8) continue
           const ledge = Math.max(
             sample(-9),
             sample(14),
@@ -594,7 +632,7 @@ export class World implements Environment {
           )
           const valley = Math.max(left, right)
           score =
-            82 * this.surfaceAt(x, z, n, this.ground).ice +
+            82 * this.ground.ice +
             0.54 * Math.min(valley, 77) +
             0.31 * Math.min(79, Math.abs(left - right)) +
             0.29 * Math.min(112, Math.max(sample(222, -65), sample(222, 65))) +
@@ -605,12 +643,17 @@ export class World implements Environment {
         } else {
           // Prefer an open pan with one bank, a convex shoulder and a
           // visible landing. Only the initial viewpoint is selected.
+          const near = sample(27)
+          const upper = 14 + 0.6 * 32 + 0.32 * 72 + 6 * 5 - 15 * y - 7 * near
+          if (upper < best - 1e-8) continue
           const b = sample(54),
             c = sample(72),
             d = sample(90),
             e = sample(110),
             f = sample(139)
           const rise = Math.max(0, c - (b + d) * 0.5, d - (c + e) * 0.5, e - (d + f) * 0.5)
+          const penalty = 2 * Math.abs(12 - Math.max(c, d, e)) + 2 * f + 6 * (5 - Math.min(5, rise))
+          if (upper - penalty < best - 1e-8) continue
           score =
             Math.min(14, Math.max(sample(65, -14), sample(65, 14))) +
             0.6 * Math.min(32, Math.abs(sample(110, 25) - sample(110, -25))) +
@@ -619,7 +662,7 @@ export class World implements Environment {
             2 * Math.abs(12 - Math.max(c, d, e)) -
             2 * f -
             15 * y -
-            7 * sample(27) -
+            7 * near -
             2 * sample(38)
         }
         if (score > best) {

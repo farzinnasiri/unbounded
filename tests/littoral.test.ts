@@ -62,6 +62,29 @@ describe('shore streaming', () => {
     }
     expect(seen).toEqual(new Set([0, 1, 2, 3, 4]))
   })
+  it('settles the visible shore immediately and can fill the rest behind the lens', () => {
+    const w = new World(synthesize(5))
+    const { x, y, z } = w.launch()
+    const scene = new Landscape(w)
+    try {
+      const p = new Simulation(w, w.launch()).p
+      const lens = new PerspectiveCamera(65, 0.46, 0.08, 1900)
+      lens.position.set(x, y + 3, z + 5)
+      lens.lookAt(x, y - 3, z - 11)
+      lens.updateMatrixWorld()
+      const a = scene.littoral
+      const visible = (immediate: boolean) => {
+        a.update(x, z, p, lens, 'ultra', immediate)
+        const g = a.mesh.geometry
+        return g.getAttribute('anchor').array.slice(0, g.instanceCount * 4)
+      }
+      const first = visible(false)
+      expect(first.length).toBeGreaterThan(0)
+      expect(visible(true)).toEqual(first)
+    } finally {
+      scene.dispose()
+    }
+  })
   it('converges to the same packed draw after turns, teleports and tile replacement', () => {
     const w = new World(synthesize(5))
     const { x, y, z } = w.launch()
@@ -98,4 +121,42 @@ describe('shore streaming', () => {
       scene.dispose()
     }
   })
+})
+
+it('weaves a bounded number of ribbons per frame and resolves the same curves on a seek', () => {
+  const w = new World(defaults.wind),
+    at = w.launch()
+  const scene = new Landscape(w)
+  const original = w.windAt.bind(w)
+  let calls = 0
+  w.windAt = (x, y, z, v) => {
+    calls++
+    return original(x, y, z, v)
+  }
+  try {
+    const air = scene.air!
+    const cam = new PerspectiveCamera(67, 0.46, 0.08, 1900)
+    cam.position.set(at.x, at.y + 4, at.z + 5)
+    cam.lookAt(at.x + 29 * Math.sin(at.yaw), at.y - 6, at.z - 29 * Math.cos(at.yaw))
+    cam.updateMatrixWorld()
+    const g = air.root.geometry
+    const visible = () => g.getAttribute('stream').array.slice(0, g.instanceCount * 4)
+    for (let i = 0; i < 320; i++) {
+      calls = 0
+      air.update(at.x, at.z, cam, false, i / 60)
+      expect(calls).toBeLessThanOrEqual((i === 0 ? 12 : 1) * 42)
+      if (!i) expect(calls).toBeGreaterThan(0)
+    }
+    const gradual = visible()
+    expect(gradual.length).toBeGreaterThan(0)
+    air.update(at.x, at.z, cam, true)
+    expect(visible()).toEqual(gradual)
+    air.update(at.x + 771, at.z - 819, cam, true)
+    air.update(at.x, at.z, cam, true)
+    expect(visible()).toEqual(gradual)
+    const start = g.getAttribute('born').array.slice(0, g.instanceCount)
+    for (const t of start) expect(t).toBeLessThan(-0.3)
+  } finally {
+    scene.dispose()
+  }
 })
