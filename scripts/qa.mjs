@@ -777,16 +777,33 @@ const stepUI = async () => {
     await api('reset')
     // The top and bottom labels also work as one-tap extremes. A
     // cancelled pointer must release its claim without selecting a level.
+    const expectTrim = async (target) => {
+      await page.waitForFunction(
+        ({ target, slider }) => {
+          const rect = document.querySelector('[data-testid="tune-handle"]')?.getBoundingClientRect()
+          return (
+            rect &&
+            Math.abs(rect.y + rect.height / 2 - target) < 1.5 &&
+            Math.abs(rect.x + rect.width / 2 - slider) < 1.5
+          )
+        },
+        { target, slider },
+      )
+    }
     const top = { x: slider, y: center - rail / 2 - 17, id: 17 }
     await send('touchStart', [top])
     await send('touchEnd', [])
     await waitInput(() => globalThis.__unbounded.state().input.tune === 1)
+    await expectTrim(center - rail / 2)
+    await snapshot('grip')
     await send('touchStart', [right])
     await send('touchCancel', [])
     assert.equal((await api('state')).input.tune, 1)
     await send('touchStart', [{ ...top, y: center + rail / 2 + 17 }])
     await send('touchEnd', [])
     await waitInput(() => globalThis.__unbounded.state().input.tune === 0)
+    await expectTrim(center + rail / 2)
+    await snapshot('drift')
     await api('reset')
     const cameraDrag = { x: 34, y: 229, id: 4 }
     await send('touchStart', [cameraDrag])

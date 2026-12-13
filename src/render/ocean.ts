@@ -8,7 +8,7 @@ import { noiseCode, shader, type Pigments } from './materials'
 // whitecaps travel with projected wind. No full-size refraction target.
 const sheet =
   `
-fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f,rangeM:f32) -> vec4f {
+fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:vec4f,hatch:vec4f,scout:vec4f,optic:vec4f,rangeM:f32,heat:f32,shelter:f32) -> vec4f {
   let d=normalize(p-eye);
   let ray=length(p-eye);
   let time=climate.w;
@@ -61,7 +61,20 @@ fn tide(p:vec3f,eye:vec3f,sun:vec3f,climate:vec4f,wind:vec3f,bank:vec4f,grain:ve
   let water=returnLight(.88,optic);
   color+=(water-vec3f(.034,.634,.636))*clamp(1.33*color.g,.09,.93);
   color=mix(mix(vec3f(.27,.612,.673),water,.55),color,near);
-  return vec4f(toLinear(color*(.42+.58*day)),opacity);
+  color*=.42+.58*day;
+  if(eye.y>p.y){
+    // Wind tears the reflection of the low sun into short gold strokes.
+    let back=clamp(dot(reflect(d,n),sun),0.,1.);
+    let halo=pow(back,14.)*day*(1.-shelter);
+    let glint=halo*(.32+.51*glare+.26*smoothstep(-.4,.43,lobe));
+    let path=airLayer(ray,exp(-.015*p.y)*.59,climate,heat,optic,
+      pow(clamp(dot(d,sun),0.,1.),6.)*day*(1.-.64*shelter),1.);
+    color*=mix(vec3f(1.),vec3f(.49,.65,.78),shelter);
+    color=mix(color,vec3f(1.10,.922,.651),clamp(glint,0.,.86));
+    opacity=max(opacity,glint*.75*(1.-mapEdge(p.xz-eye.xz,rangeM)));
+    color=mix(color,path.rgb,path.a);
+  }
+  return vec4f(toLinear(color),opacity);
 }
 ` +
   noiseCode +
@@ -102,6 +115,8 @@ export class Ocean {
       p.scout,
       p.optics,
       p.vapor.z,
+      p.media.y,
+      p.atlas.sunlight.at(positionWorld).x,
     )
     this.mesh = new Mesh(geometry, m)
     this.mesh.position.y = p.world.sea

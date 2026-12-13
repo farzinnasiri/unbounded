@@ -466,23 +466,18 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
   let blue=max(0.,c.b-min(c.r,c.g));
   c+=blue*optic.x*vec3f(.248,-.124,.068);
   c+=optic.y*(vec3f(.41,.036,-.12)*blue+vec3f(.043,.011,-.081)*mesa);
-  let fogColor=mix(mix(vec3f(.163,.714,.914),vec3f(.102,.553,.701),loom),vec3f(.817,.251,.175),heat);
-  let horizon=mix(vec3f(.729,.943,.991),vec3f(1.,.945,.755),loom);
-  let fog=1.-exp(-dist*climate.z*(1.+loom*mist*1.6));
   c*=mix(vec3f(1.),vec3f(.56,.71,.83),smoothstep(.0,.48,-n.y));
-  let sundust=pow(f,6.)*day*(1.-.64*shadow);
-  let tinted=fogColor+optic.x*vec3f(.42,-.22,.017)+optic.y*vec3f(.481,.016,-.345);
-  let rimLight=horizon+optic.x*vec3f(.226,-.155,-.069)+optic.y*vec3f(.143,-.11,-.23);
-  let haze=mix(tinted,rimLight,clamp(.45*fog+sundust*.55,0.,1.));
-  c=mix(c,haze*mix(vec3f(.24,.31,.52),vec3f(1.),day),fog);
-  // Absorb light over the length of the ray that is actually in liquid,
-  // then add light returned from particles along it. A submerged canyon
-  // viewed from its rim and the same canyon seen by a diver share this path.
   let sea=0.;
-  if (sea>.01){
-    let depth=max(0.,sea-p.y);
-    let lens=max(0.,sea-eye.y);
-    let waterDist=dist*clamp(max(depth,lens)/max(.001,abs(p.y-eye.y)),0.,1.);
+  let depth=max(0.,sea-p.y);
+  let lens=max(0.,sea-eye.y);
+  // Sort air and water along the viewing ray. Air over a deep bay
+  // scatters the light returning from the water. A diver looking at a
+  // distant peak sees the reverse order.
+  let waterDist=select(0.,dist*clamp(max(depth,lens)/max(.001,abs(p.y-eye.y)),0.,1.),sea>.01);
+  let sundust=pow(f,6.)*day*(1.-.64*shadow);
+  let coast=select(0.,1.-smoothstep(.0,37.,p.y-sea),sea>.01);
+  let veil=airLayer(dist-waterDist,select(mist,.59*exp(-.015*sea),depth>0.),climate,heat,optic,sundust,coast);
+  if(sea>.01){
     let absorption=transmission(waterDist,optic);
     let silt=inWater(d,eye,sun,lens,climate,optic);
     let caustic=p.xz+sun.xz*depth*.72;
@@ -494,10 +489,19 @@ fn printRock(p:vec3f,eye:vec3f,a:vec4f,sun:vec3f,climate:vec4f,vapor:vec3f,scree
     let refraction=clearSun*day*bottom*exp(-depth*.032)*(.61*net+.132*max(0.,swell));
     let rockTint=mix(vec3f(.146,.688,.725),vec3f(.46,1.,.876),crisp);
     let material=mix(c,c*rockTint+.044*grainIce,bottom*.71)+refraction*vec3f(.53,.71,.47);
-    c=mix(silt,material,absorption);
-    let surf=(1.-smoothstep(.0,.24,abs(p.y-sea)+.15*wash))*(1.-smoothstep(62.,168.,dist));
-    c=mix(c,vec3f(.87,1.,.91),.54*surf);
+    // The wet band climbs the face with the incident swell.
+    // The projected footprint keeps the pale edge legible at range.
+    let lap=.19*wash+.068*sin(.58*climate.w+2.*swell);
+    let margin=abs(p.y-sea+lap);
+    let band=.26+min(1.37,.96*fwidth(p.y));
+    let surf=1.-smoothstep(.0,band,margin);
+    let foamLight=mix(vec3f(.46,.79,.77),vec3f(.993,1.,.874),clearSun)*(.27+.73*day);
+    let wetBand=smoothstep(.35,1.76,margin);
+    let shore=mix(material*(.81+.19*wetBand),foamLight,.73*surf);
+    let incoming=mix(shore,veil.rgb,veil.a*step(.00001,lens));
+    c=mix(silt,incoming,absorption);
   }
+  if(lens<=0.){c=mix(c,veil.rgb,veil.a);}
   // Air is between the eye and the water. Applying absorption after
   // this fade painted silhouettes of the submerged tiles in the sky.
   let far=mapEdge(dir.xz,vapor.z);

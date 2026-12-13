@@ -272,9 +272,13 @@ export function Pad({ game, width, height, bottom, onLab, onWorld }: Props) {
             />
           ))}
           <Animated.View
+            testID="tune-handle"
             style={[
               styles.thumb,
               {
+                // Share the track origin. A percentage inside the padded track
+                // placed the handle nine points too high on iOS.
+                top: 33 + p.rail / 2 - 13,
                 transform: [
                   { translateY: slideY },
                   { scale: touched.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) },
@@ -390,7 +394,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(12,40,58,.51)',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 9,
+    paddingVertical: 6,
   },
   action: { borderWidth: 1.45, borderColor: '#fffce6da', backgroundColor: 'rgba(12,40,58,.52)', gap: 2 },
   label: {
@@ -407,8 +411,6 @@ const styles = StyleSheet.create({
   bar: { width: 3, height: '100%', backgroundColor: gold },
   thumb: {
     position: 'absolute',
-    top: '50%',
-    marginTop: -13,
     width: 40,
     height: 26,
     borderRadius: 13,
