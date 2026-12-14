@@ -71,13 +71,51 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Generate the native project
         run: pnpm exec expo prebuild --platform "$PLATFORM" --no-install
+      - name: Restore CocoaPods downloads
+        if: inputs.platform == 'ios'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: cocoapods-
+      - name: Install ccache
+        if: inputs.platform == 'ios'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install ccache >/dev/null
+      - name: Restore compiled files
+        if: inputs.platform == 'ios'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ccache
+          # One cache holds every profile's files, so any build keeps them all alive:
+          # GitHub drops a cache nobody has used for a week. The profile is in the key
+          # because a key is saved only once, and two profiles often build one commit.
+          key: ccache-all-${{ inputs.profile }}-${{ github.sha }}
+          restore-keys: ccache-all-
       - name: Install pods
         if: inputs.platform == 'ios'
         working-directory: ios
         env:
+          USE_CCACHE: '1'
           RCT_USE_PREBUILT_RNCORE: '1'
           RCT_USE_RN_DEP: '1'
         run: pod install
+      - name: Point React Native's compiler wrapper at ccache
+        # The wrapper runs `$CCACHE_BINARY clang`, but Xcode keeps that build setting
+        # to itself, so every file would go straight to clang. Write the paths in.
+        if: inputs.platform == 'ios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ccache=$(command -v ccache)
+          ccache --zero-stats >/dev/null
+          for f in node_modules/react-native/scripts/xcode/ccache-clang{,++}.sh; do
+            sed -i '' "s#exec \$CCACHE_BINARY #export CCACHE_DIR=\"$HOME/Library/Caches/ccache\"; exec \"$ccache\" #" "$f"
+            # React Native changed the wrapper: say so, rather than go back to slow builds unnoticed.
+            grep -q "exec \"$ccache\" clang" "$f" || { echo "::error::$f no longer runs \$CCACHE_BINARY clang"; exit 1; }
+          done
       - name: Build unsigned iOS app
         if: inputs.platform == 'ios'
         shell: bash
@@ -93,6 +131,8 @@ jobs:
             destination="generic/platform=iOS Simulator"
           fi
           xcodebuild -version
+          # Explicit modules make Xcode 27 compile Apple's frameworks again for each
+          # library's flags. Only the .app is kept, so symbol files would be thrown away.
           xcodebuild build -quiet -jobs 3 \
             -workspace "${workspaces[0]}" -scheme "$scheme" \
             -configuration "$CONFIGURATION" -sdk "$sdk" -destination "$destination" \
@@ -100,6 +140,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO ENABLE_DEBUG_DYLIB=NO \
             COMPILER_INDEX_STORE_ENABLE=NO SKIP_BUNDLING_METRO_IP=1 \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO DEBUG_INFORMATION_FORMAT=dwarf \
             > "$RUNNER_TEMP/xcode.log" 2>&1 || {
               grep -E 'error:|fatal:|Undefined symbols|Command .* failed' "$RUNNER_TEMP/xcode.log" | tail -25
               exit 1
@@ -114,6 +155,12 @@ jobs:
           if [[ "$PROFILE" == simulator-internal ]]; then
             echo "SIM_APP=$app" >> "$GITHUB_ENV"
           fi
+      - name: Show cache hits and trim the cache
+        if: always() && inputs.platform == 'ios'
+        shell: bash
+        run: |
+          ccache --show-stats || true
+          ccache --max-size=2G >/dev/null && ccache --cleanup >/dev/null || true
       - name: Check startup on a fresh Simulator
         if: inputs.platform == 'ios' && inputs.profile == 'simulator-internal'
         timeout-minutes: 40
